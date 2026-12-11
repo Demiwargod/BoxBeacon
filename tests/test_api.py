@@ -8,7 +8,7 @@ in. Then agent reports, the dashboard data and forgetting a device.
 from tests.conftest import TOKEN_HEADER
 
 
-# ------------------------------------------------------------------ login (rule 7)
+# ------------------------------------------------------------------ login is always required
 def test_dashboard_needs_login(client):
     assert client.get("/").status_code == 401
     assert client.get("/api/state").status_code == 401

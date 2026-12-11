@@ -1,79 +1,118 @@
-<p align="center"><img src="assets/logo-icon.svg" width="96" alt="Box Beacon logo"></p>
+<p align="center"><img src="assets/logo-icon.svg" width="112" alt="Box Beacon logo: a lighthouse on a network switch"></p>
 
-# Box Beacon
+<h1 align="center">Box Beacon</h1>
 
-**A traffic-light dashboard for your home lab.** One page shows every Pi, NAS, switch, access point, Home Assistant install and Windows PC as a green / amber / red heat map. Each kind of device also gets its own tab with the details.
+<p align="center"><strong>See the health of every device on your network at a glance.</strong><br>
+A traffic-light dashboard for homes and small businesses, running on a Raspberry Pi.</p>
 
-It's built to run in Docker on a Raspberry Pi, and you can reach it from anywhere through a Cloudflare Tunnel.
+<p align="center"><a href="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml"><img src="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml/badge.svg" alt="Tests"></a></p>
 
-![Overview heat map](docs/overview.png)
+![Box Beacon overview: a heat map of every device, grouped by type](docs/overview.png)
 
-| Network tab | On a phone |
+Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Home Assistant and Windows PCs, and shows each one as a green, amber or red tile. Click any tile for the detail, or open a device type's tab to see them all. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
+
+| The Network tab | On a phone |
 |---|---|
-| ![Network tab](docs/network.png) | <img src="docs/mobile.png" width="260"> |
+| ![Network tab showing switches and access points](docs/network.png) | <img src="docs/mobile.png" width="260" alt="Box Beacon on a phone"> |
+
+## Contents
+
+- [What it watches](#what-it-watches)
+- [What you need](#what-you-need)
+- [Install](#install)
+- [Connect your devices](#connect-your-devices)
+- [Remote access](#remote-access)
+- [Settings](#settings)
+- [Updating](#updating)
+- [Security](#security)
+- [Licence](#licence)
 
 ## What it watches
 
-| Tab | How it gets the data | What it checks |
+| Tab | How it connects | What it checks |
 |---|---|---|
-| **Network** | UniFi Network API (API key or local account) | Each gateway, switch and AP: online/offline, CPU, memory, firmware updates. Also how many devices are online, client counts, and WAN/internet health and latency (classic login only) |
-| **Raspberry Pi** | Python agent | CPU, memory, temperature, disk space, **under-voltage and throttling**, reboot required, failed systemd units, **unhealthy or restart-looping Docker containers** |
-| **QNAP** | QTS web API (nothing to install on the NAS) | System health, CPU, memory, temperature, volume space, **SMART status and temperature for each disk**, fan alerts, firmware updates |
-| **Home Assistant** | REST API with a long-lived token | API up, **errors in the log** (grouped, with the messages), unavailable entities, pending updates for Core, OS and add-ons |
-| **Windows** | PowerShell agent (nothing to install) | CPU, memory, disks, pending reboot, stopped automatic services, critical events and error floods in the event log, Defender real-time protection and signature age |
-| **Linux** | Python agent | Same as the Pi tab, without the Pi-specific checks |
-| **Services** | Built-in checks | Ping, TCP port, or HTTP check for anything else (DNS, web UIs, printers, cameras, the DVR) |
+| **Network** | UniFi Network (API key or local account) | Every gateway, switch and access point: online or offline, CPU, memory, firmware updates, clients, and internet health and latency |
+| **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, failed services, unhealthy Docker containers |
+| **QNAP** | QNAP's own web interface (nothing to install) | System health, CPU, memory, temperature, free space on each volume, disk health and temperature, fan alerts, firmware updates |
+| **Home Assistant** | Home Assistant API | Errors in the log (with the messages), unavailable devices, waiting updates for Core, OS and add-ons |
+| **Windows** | Box Beacon agent (nothing to install) | CPU, memory, disks, reboot pending, stopped services, critical event log entries, Microsoft Defender status |
+| **Linux** | Box Beacon agent | The same as a Pi, without the Pi-only power checks |
+| **Services** | Built in | Ping, port or web-page checks for anything else: printers, cameras, recorders, DNS, web apps |
 
-Every device ends up with a list of checks, and the tile takes the colour of its worst check:
-**✓ green = OK · ! amber = warning · ✕ red = critical · ? grey = unknown**.
-If an agent stops reporting for 5 minutes, its tile turns red.
+Each device gets a list of checks, and its tile shows the worst one:
 
-## Quick start (Raspberry Pi)
+| Tile | Meaning |
+|---|---|
+| ✓ Green | Everything is fine |
+| ! Amber | Worth a look soon |
+| ✕ Red | Needs attention now |
+| ? Grey | No data yet |
 
-You need a Pi 4 or 5 (or any Linux box) with Docker and the Docker Compose plugin installed.
+A device that stops reporting for 5 minutes turns red, and every colour change is listed under **Recent changes**.
+
+## What you need
+
+| | |
+|---|---|
+| **Hardware** | Raspberry Pi 4 or 5 (64-bit), or any computer that runs Docker |
+| **Software** | Docker with the Docker Compose plugin |
+| **Network** | The Pi needs to reach the devices you want to watch |
+| **Optional** | A Cloudflare account and domain, for viewing it away from home |
+
+## Install
 
 ```bash
-git clone https://github.com/YOUR-NAME/boxbeacon.git
-cd boxbeacon
+git clone https://github.com/Demiwargod/BoxBeacon.git
+cd BoxBeacon
 cp .env.example .env
 cp config/config.example.yaml config/config.yaml
 ```
 
-1. In `.env`, set `AGENT_TOKEN` to a long random string (make one with `openssl rand -hex 32`), and set `UI_USERNAME` and a `UI_PASSWORD` of at least 12 characters. The dashboard will not open without them.
-2. In `config/config.yaml`, fill in your UniFi, Home Assistant and QNAP details, or delete the sections you don't use.
-3. Start it:
+1. **Set your passwords** in `.env`:
+   - `UI_USERNAME` and `UI_PASSWORD` – your dashboard login. The password must be at least 12 characters; the dashboard will not open without it.
+   - `AGENT_TOKEN` – a long random string that agents use to prove who they are. Make one with `openssl rand -hex 32`.
+2. **Choose what to watch** in `config/config.yaml`. Fill in the sections for the devices you have and delete the rest.
+3. **Start it:**
 
-```bash
-docker compose up -d --build
-```
+   ```bash
+   docker compose up -d --build
+   ```
 
-Then open `http://<pi-ip>:8080`. The Pi it runs on shows up straight away, because the compose file also starts an agent for the host.
+4. Open `http://<your-pi's-address>:8080` and sign in. The Pi itself appears within a minute.
 
-> **Prebuilt image:** if you fork this repo, the included GitHub Action builds `ghcr.io/<you>/boxbeacon` for arm64 and amd64 on every push. To use it, replace `build: .` with that image in `docker-compose.yml`.
+## Connect your devices
 
-## Setting up each source
+### UniFi network
 
-### UniFi
-**Recommended: API key.** Requires UniFi Network 9 or newer. In the Network app go to *Settings → Control Plane → Integrations → Create API key*. Put the key in `.env` as `UNIFI_API_KEY`.
+In the UniFi Network app, go to **Settings → Control Plane → Integrations → Create API key** (UniFi Network 9 or newer). Put the key in `.env` as `UNIFI_API_KEY`, then:
 
 ```yaml
 unifi:
   - name: UniFi
-    url: https://192.168.1.1          # UniFi OS console (UDM, UCG, Cloud Key Gen2+...)
-    # url: https://192.168.1.5:8443   # self-hosted Network server
+    url: https://192.168.1.1          # UniFi console (UDM, UCG, Cloud Key)
+    # url: https://192.168.1.5:8443   # self-hosted UniFi Network server
     api_key: ${UNIFI_API_KEY}
     verify_ssl: false
 ```
 
-**Alternative: a local read-only admin.** Use `username` and `password` instead of `api_key`. This also adds an *Internet* tile with WAN status, latency and speed test results. Use a **local** account, not your Ubiquiti cloud login.
+Prefer a username and password? Use a **local**, read-only UniFi account (not your Ubiquiti cloud login) with `username` and `password` instead of `api_key`. This also adds an **Internet** tile with your connection status and speed test results.
 
 ### Home Assistant
-Sign in as an **admin** user, open *Profile → Security → Long-lived access tokens → Create token*, and put the token in `.env` as `HA_TOKEN`. Admin rights are needed to read the error log.
 
-Noisy entities that are meant to be unavailable can be skipped with `ignore_entities` (wildcards work).
+Sign in to Home Assistant as an **administrator**, open your **Profile → Security → Long-lived access tokens → Create token**, and put the token in `.env` as `HA_TOKEN`. Administrator access is needed to read the error log.
 
-### QNAP
-Create a dedicated **admin** user on each NAS, with 2-step verification turned off for that user. Then add one block per NAS:
+```yaml
+homeassistant:
+  - name: Home Assistant
+    url: http://192.168.1.20:8123
+    token: ${HA_TOKEN}
+    ignore_entities:
+      - "sensor.*_firmware"            # skip devices that are meant to be unavailable
+```
+
+### QNAP storage
+
+Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user, and put its password in `.env` as `QNAP_PASSWORD`.
 
 ```yaml
 qnap:
@@ -83,102 +122,102 @@ qnap:
     password: ${QNAP_PASSWORD}
 ```
 
-### Raspberry Pis and Linux machines: the Python agent
-**Option A – Docker.** On each extra Pi, copy the `agent:` service from `docker-compose.yml` and change `BOXBEACON_URL` to `http://<boxbeacon-pi-ip>:8080`.
+### Raspberry Pis and Linux computers
 
-**Option B – systemd service (no Docker).**
+The Pi running Box Beacon is watched automatically. For each other Pi or Linux computer, pick one:
 
-```bash
-cd agents/python
-sudo ./install.sh http://<boxbeacon-pi-ip>:8080 YOUR_AGENT_TOKEN "Kitchen Pi"
-```
+- **With Docker:** copy the `agent:` section from `docker-compose.yml` to that machine and set `BOXBEACON_URL` to `http://<box-beacon-pi>:8080`.
+- **Without Docker:**
 
-To see what the agent would send without sending it, run `python3 boxbeacon_agent.py --print`.
+  ```bash
+  cd agents/python
+  sudo ./install.sh http://<box-beacon-pi>:8080 YOUR_AGENT_TOKEN "Kitchen Pi"
+  ```
 
-### Windows PCs: the PowerShell agent
-Copy the `agents/windows` folder to the PC. Then, from an **elevated** PowerShell window:
+To see exactly what the agent reports, without sending anything, run `python3 boxbeacon_agent.py --print`.
+
+### Windows PCs
+
+Copy the `agents/windows` folder to the PC, open **PowerShell as administrator** in that folder, and run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -Url http://<boxbeacon-pi-ip>:8080 -Token YOUR_AGENT_TOKEN -Name "Office PC"
+powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -Url http://<box-beacon-pi>:8080 -Token YOUR_AGENT_TOKEN -Name "Office PC"
 ```
 
-This creates a Scheduled Task, *Box Beacon Agent*, that runs every minute as SYSTEM. The token is stored in `C:\ProgramData\BoxBeacon`, and only SYSTEM and Administrators can read that folder. To remove it, run `.\install-task.ps1 -Uninstall`.
-
-If a service is meant to be stopped, add it to `IgnoreServices` in `C:\ProgramData\BoxBeacon\config.json`.
+The PC reports every minute. Its settings are kept in `C:\ProgramData\BoxBeacon`, readable only by administrators. If a Windows service is meant to be stopped, add its name to `IgnoreServices` in that folder's `config.json`. To remove the agent, run `.\install-task.ps1 -Uninstall`.
 
 ### Anything else
+
 ```yaml
 ping:
   targets:
-    - { name: DNS server, host: 192.168.1.40, port: 53 }
-    - { name: Printer, host: 192.168.1.60 }
-    - { name: Grafana, url: "http://192.168.1.50:3000", category: service }
+    - { name: Printer, host: 192.168.1.60 }                                # ping
+    - { name: DNS server, host: 192.168.1.40, port: 53 }                   # port check
+    - { name: Recorder web page, url: "http://192.168.1.50", category: network }  # web check
 ```
 
-## Remote access with Cloudflare
+`category` chooses the tab: `network`, `pi`, `qnap`, `homeassistant`, `windows`, `linux` or `service` (the default).
 
-You don't need to open any ports on your router.
+## Remote access
 
-1. In Cloudflare go to **Zero Trust → Networks → Tunnels → Create a tunnel** (choose *Cloudflared*). Copy the token into `.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
-2. Add a **public hostname**, for example `status.example.com`, pointing to **`http://boxbeacon:8080`**.
-3. Start the tunnel together with Box Beacon:
+View Box Beacon away from home without opening any ports on your router:
+
+1. In Cloudflare, go to **Zero Trust → Networks → Tunnels → Create a tunnel** and choose **Cloudflared**. Copy the token into `.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
+2. Add a **public hostname**, for example `status.example.com`, pointing to `http://boxbeacon:8080`.
+3. Start Box Beacon with the tunnel:
+
    ```bash
    docker compose --profile tunnel up -d
    ```
-4. **Protect it.** Go to **Zero Trust → Access → Applications → Add → Self-hosted** for `status.example.com`, with a policy that allows only your email address. Cloudflare will then ask for a one-time code before anyone can see the dashboard.
-5. *(Only if agents outside your home will report over the internet.)* Add a second self-hosted Access application for the path `status.example.com/api/agent/report` with a **Bypass** policy. That path is still protected by your `AGENT_TOKEN`. Agents inside your home should just use the Pi's LAN address.
 
-Cloudflare Access is a second lock on the door. The Box Beacon login from `.env` is always required as well.
+4. **Add a second lock:** in **Zero Trust → Access → Applications**, add a **Self-hosted** application for `status.example.com` that only allows your email address. Cloudflare then asks for a one-time code before the Box Beacon login.
 
-## Security notes
-- Every page needs a login. Until `UI_USERNAME` and `UI_PASSWORD` are set, the dashboard shows a setup page instead.
-- Agents can only *send* data, and only with the correct `AGENT_TOKEN`. Box Beacon never sends commands to anything.
-- Collectors only read. Use read-only or dedicated accounts wherever the product allows it.
-- The host agent mounts `/`, `/proc` and `/sys` **read-only**. Optionally it also mounts the Docker socket, so it can spot unhealthy containers. If you'd rather not allow that, delete the docker.sock line.
-- Secrets belong in `.env`, which git ignores. Never commit it.
+Agents outside your home can report over the internet too: add a second Access application for the path `status.example.com/api/agent/report` with a **Bypass** policy. That path still needs your `AGENT_TOKEN`.
 
-## Tuning
-Thresholds are written as `[amber, red]` in `config.yaml` and apply to every device:
+## Settings
+
+Warning levels are set as `[amber, red]` in `config/config.yaml` and apply to every device:
 
 ```yaml
 thresholds:
   cpu_percent: [85, 95]
+  mem_percent: [85, 95]
   disk_percent: [80, 90]
-  temp_c: [70, 80]
+  temp_c: [70, 80]        # a Raspberry Pi 5 slows itself down at 85 °C
+  disk_temp_c: [50, 60]   # NAS hard drives
+  latency_ms: [100, 500]
 ```
 
-## How this project is run
-Box Beacon follows ten rules, set out in [CONTRIBUTING.md](CONTRIBUTING.md): nothing is committed until the owner says so, every change is tested twice, every change goes in the [changelog](CHANGELOG.md), Python wherever possible, every file explains itself, and help ships with every feature. New to the code? Start with the guide in [docs/learn](docs/learn/README.md).
+After changing settings, restart with `docker compose restart boxbeacon`.
 
-## Development
+## Updating
+
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-UI_USERNAME=admin UI_PASSWORD=change-me-please BOXBEACON_CONFIG=config/config.yaml BOXBEACON_DATA_DIR=./data uvicorn app.main:app --reload --port 8080
+cd BoxBeacon
+git pull
+docker compose up -d --build
 ```
 
-```
-app/
-  main.py            web server + API + background loops
-  models.py          Device / Check / Status - the shared data model
-  agents.py          turns agent reports into devices (thresholds applied here)
-  collectors/        one file per thing we pull from (unifi, homeassistant, qnap, ping)
-  static/            the dashboard (plain HTML/CSS/JS, no build step)
-agents/
-  python/            Pi / Linux agent (+ systemd installer)
-  windows/           PowerShell agent (+ scheduled task installer)
-```
+Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
-**Adding a new source:** create a file in `app/collectors/` with a class that inherits `Collector` and implements `async def collect(self) -> list[Device]`. Register it in `collectors/__init__.py`. Ideas: Proxmox, Synology, AdGuard Home, Pi-hole, UPS via NUT, Victron, certificate expiry.
+## Security
 
-## API
-| Method | Path | |
-|---|---|---|
-| GET | `/api/state` | Everything the dashboard shows |
-| GET | `/api/events?limit=50` | Recent colour changes |
-| POST | `/api/agent/report` | Agent reports (`Authorization: Bearer <AGENT_TOKEN>`) |
-| DELETE | `/api/devices/{id}` | Forget an agent |
-| GET | `/healthz` | Health check |
+- **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard.
+- **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
+- **Agents can only report.** They need your `AGENT_TOKEN`, and they cannot read anything back.
+- **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also check your Docker containers' health; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
+- **Your secrets stay in `.env`**, which is never uploaded anywhere.
+
+Found a security problem? Please report it privately – see [SECURITY.md](SECURITY.md).
 
 ## Licence
-Copyright © 2026. All rights reserved while the free and paid edition licences are chosen.
+
+Copyright © 2026 Demiwargod.
+
+Box Beacon is licensed under the [PolyForm Strict License 1.0.0](LICENSE). In short:
+
+- ✓ You may **use** Box Beacon for personal and other noncommercial purposes, including charities, schools and public bodies.
+- ✕ You may not **copy, share or redistribute** it, or **change** it or build other software from it.
+- ✕ Commercial use needs a separate licence from the copyright holder.
+
+The [full licence text](LICENSE) is what applies; this summary is only a guide.

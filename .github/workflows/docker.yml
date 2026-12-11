@@ -1,7 +1,6 @@
 # Builds a multi-arch image (Raspberry Pi arm64 + amd64) and publishes it to
 # GitHub Container Registry as ghcr.io/<you>/boxbeacon.
-# Runs ONLY when a release tag such as v0.2.0 is pushed on the owner's go-ahead, after both
-# test passes (rule 2) - never on ordinary pushes.
+# Runs ONLY when a release tag such as v0.2.0 is pushed, never on ordinary pushes.
 name: docker
 on:
   push:

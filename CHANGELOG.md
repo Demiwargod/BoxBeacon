@@ -1,6 +1,6 @@
 # Changelog
 
-Every change to Box Beacon is recorded here, newest first.
+Every change to the Box Beacon product is recorded here, newest first.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/):
@@ -10,24 +10,20 @@ features, and PATCH fixes bugs.
 ## [Unreleased]
 
 ### Added
-- Project rules: `CLAUDE.md`, `CONTRIBUTING.md`, a pull request checklist,
-  a clean-install release checklist and a security policy.
-- Automated test suite (`pytest`) covering thresholds, agent reports and the
-  web API, plus a GitHub Actions workflow that runs it on every push.
-- Learning area in `docs/learn/`: a plain-English guide to every code file and
-  the first two numbered Python lessons.
 - Box Beacon logo: a lighthouse on a six-port network switch. Shown in the
   dashboard header and the browser tab; SVG and PNG files in `assets/`.
 
 ### Changed
+- New README: what Box Beacon watches, what you need, a step-by-step install,
+  how to connect each kind of device, remote access, settings and updating.
 - Renamed the project from LabPulse to Box Beacon. Settings are now
   `BOXBEACON_*`, agent files are `boxbeacon_agent.py` and
   `boxbeacon-agent.ps1`, and the Windows agent installs to
   `C:\ProgramData\BoxBeacon`.
-- Licence is now "all rights reserved" until the free and paid edition
-  licences are chosen (was MIT).
-- Docker images are now published only when a release tag is pushed, never
-  on ordinary pushes.
+- Licence is now the PolyForm Strict License 1.0.0: free to use for
+  noncommercial purposes; no copying, sharing, changing or commercial use
+  without a separate licence (was MIT).
+- Docker images are now published only for tagged releases.
 
 ### Security
 - Login is now compulsory. Until `UI_USERNAME` and a `UI_PASSWORD` of at
