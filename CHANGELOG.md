@@ -22,7 +22,7 @@ features, and PATCH fixes bugs.
   `C:\ProgramData\BoxBeacon`.
 - Licence is now the PolyForm Strict License 1.0.0: free to use for
   noncommercial purposes; no copying, sharing, changing or commercial use
-  without a separate licence (was MIT).
+  without a separate licence (was MIT). Copyright: Demi War Gods Software.
 - Docker images are now published only for tagged releases.
 
 ### Security

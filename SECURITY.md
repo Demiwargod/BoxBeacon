@@ -1,5 +1,7 @@
 # Security policy
 
+Box Beacon is made by Demi War Gods Software.
+
 Box Beacon watches people's home and business networks, so security problems
 are treated as the top priority.
 

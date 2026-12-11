@@ -212,12 +212,12 @@ Found a security problem? Please report it privately – see [SECURITY.md](SECUR
 
 ## Licence
 
-Copyright © 2026 Demiwargod.
+Copyright © 2026 Demi War Gods Software.
 
 Box Beacon is licensed under the [PolyForm Strict License 1.0.0](LICENSE). In short:
 
 - ✓ You may **use** Box Beacon for personal and other noncommercial purposes, including charities, schools and public bodies.
 - ✕ You may not **copy, share or redistribute** it, or **change** it or build other software from it.
-- ✕ Commercial use needs a separate licence from the copyright holder.
+- ✕ Commercial use needs a separate commercial licence from Demi War Gods Software.
 
 The [full licence text](LICENSE) is what applies; this summary is only a guide.
