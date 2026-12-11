@@ -1,5 +1,14 @@
-// Box Beacon dashboard - plain JavaScript, no build step.
-// It fetches /api/state every few seconds and redraws the current tab.
+/*
+  Box Beacon dashboard - what makes the page work.
+
+  What it does: asks the server for the latest state every few seconds and
+  redraws the open tab. Builds the folder tabs (one per device type, each in
+  its own colour), the Overview heat map, the device cards and the detail
+  window. Plain JavaScript, no build step.
+  What uses it: app/static/index.html.
+  What it needs: the server's /api/state and /api/events (behind the login),
+  and the colours in style.css for each device type.
+*/
 "use strict";
 
 const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?" };
@@ -19,10 +28,15 @@ let events = [];
 let onlyProblems = false;
 let timer = null;
 
-// Everything that came from a device is escaped before it touches the page.
+// The first tab sits on top of the second, the second on top of the third,
+// and so on, so each tab's sloped edge tucks over the next one.
+const TAB_LAYER_TOP = 20;
+
+/** Make text safe to put on the page: everything that came from a device goes through this. */
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/** Turn a time (seconds since 1970) into "5m ago" style text. */
 function ago(ts) {
   const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
   if (s < 60) return `${s}s ago`;
@@ -31,6 +45,7 @@ function ago(ts) {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+/** Show a time as "21:40" if it was today, otherwise as "11 Dec". */
 function clock(ts) {
   const d = new Date(ts * 1000);
   const today = new Date().toDateString() === d.toDateString();
@@ -39,16 +54,20 @@ function clock(ts) {
     : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
+/** A coloured status label with its icon and word, e.g. "✕ Critical". */
 const pill = (status, text) =>
   `<span class="pill ${esc(status)}">${ICON[status] || "?"} ${esc(text ?? WORD[status])}</span>`;
+/** A small coloured square holding a status icon. */
 const dot = (status) => `<span class="dot ${esc(status)}" aria-hidden="true">${ICON[status] || "?"}</span>`;
 
+/** Which tab is open, read from the address (#network); Overview if unknown. */
 function currentTab() {
   const tab = location.hash.replace("#", "");
   return tab && (tab === "overview" || state?.categories.some((c) => c.key === tab)) ? tab : "overview";
 }
 
 // ------------------------------------------------------------------ data
+/** Fetch the latest state and recent changes, redraw, then wait and do it again. */
 async function refresh() {
   clearTimeout(timer);
   try {
@@ -64,6 +83,7 @@ async function refresh() {
 }
 
 // ------------------------------------------------------------------ chrome
+/** Fill in the title, the overall issues pill, the update time and the version. */
 function renderHeader() {
   document.title = state.title;
   document.getElementById("title").textContent = state.title;
@@ -77,23 +97,41 @@ function renderHeader() {
   document.getElementById("version").textContent = `v${state.version}`;
 }
 
+/**
+ * The small badge on a tab. If any devices of that type have problems it shows
+ * how many, with the worst one's colour and icon ("✕ 2"); otherwise it shows
+ * how many devices there are.
+ */
+function tabBadge(t) {
+  if (t.key === "overview") return `<span class="count">${t.count}</span>`;
+  const devices = state.devices.filter((d) => d.category === t.key);
+  const problems = devices.filter((d) => d.status === "warn" || d.status === "crit").length;
+  const unknown = devices.filter((d) => d.status === "unknown").length;
+  if (problems) {
+    const words = `${problems} with problems`;
+    return `<span class="count ${esc(t.status)}" title="${words}"><span aria-hidden="true">${ICON[t.status]}</span> ${problems}<span class="sr"> ${words}</span></span>`;
+  }
+  if (unknown) {
+    return `<span class="count unknown" title="${unknown} unknown"><span aria-hidden="true">?</span> ${unknown}<span class="sr"> unknown</span></span>`;
+  }
+  return `<span class="count">${t.count}</span>`;
+}
+
+/** Draw the folder tabs: one per device type, each in its own colour. */
 function renderTabs(active) {
   const tabs = [{ key: "overview", label: "Overview", count: state.devices.length, status: null }, ...state.categories];
   document.getElementById("tabs").innerHTML = tabs
-    .map((t) => {
-      const badge =
-        t.key === "overview"
-          ? `<span class="count">${t.count}</span>`
-          : `<span class="count ${t.count && t.status !== "ok" ? esc(t.status) : ""}">${
-              t.count && t.status && t.status !== "ok" ? ICON[t.status] + " " : ""
-            }${t.count}</span>`;
-      return `<button class="tab ${t.count ? "" : "empty"}" role="tab" aria-selected="${t.key === active}"
-                data-tab="${esc(t.key)}">${esc(t.label)} ${badge}</button>`;
+    .map((t, i) => {
+      const open = t.key === active;
+      return `<button class="tab ${t.count ? "" : "empty"}" role="tab" id="tab-${esc(t.key)}"
+                aria-selected="${open}" aria-controls="main" tabindex="${open ? 0 : -1}"
+                style="z-index:${TAB_LAYER_TOP - i}" data-tab="${esc(t.key)}">${esc(t.label)} ${tabBadge(t)}</button>`;
     })
     .join("");
 }
 
 // ------------------------------------------------------------------ overview
+/** Build the Overview: the four totals, a heat map grouped by type, and recent changes. */
 function renderOverview() {
   const c = state.counts;
   const stats = ["crit", "warn", "ok", "unknown"]
@@ -113,7 +151,8 @@ function renderOverview() {
                   </button>`
         )
         .join("");
-      return `<h2><a href="#${esc(cat.key)}">${esc(cat.label)}</a> <span class="muted">${cat.count}</span></h2>
+      return `<h2><span class="chip" data-panel="${esc(cat.key)}" aria-hidden="true"></span>
+              <a href="#${esc(cat.key)}">${esc(cat.label)}</a> <span class="muted">${cat.count}</span></h2>
               <div class="heatmap">${tiles}</div>`;
     })
     .join("");
@@ -143,6 +182,7 @@ function renderOverview() {
 }
 
 // ------------------------------------------------------------------ device card
+/** Build one device's card: gauges, checks, extra information and notes. */
 function card(d, { inDialog = false } = {}) {
   const gauges = d.gauges.length
     ? `<div class="gauges">${d.gauges
@@ -184,6 +224,7 @@ function card(d, { inDialog = false } = {}) {
   </article>`;
 }
 
+/** Build one device type's tab: a heading, the "Only show problems" switch and a card per device. */
 function renderCategory(key) {
   const cat = state.categories.find((c) => c.key === key);
   let devices = state.devices.filter((d) => d.category === key);
@@ -199,24 +240,29 @@ function renderCategory(key) {
 }
 
 // ------------------------------------------------------------------ render + events
+/** Redraw everything for the open tab. The panel takes that tab's colour. */
 function render() {
   if (!state) return;
   const tab = currentTab();
   renderHeader();
   renderTabs(tab);
   const main = document.getElementById("main");
+  main.dataset.panel = tab;
+  main.setAttribute("aria-labelledby", `tab-${tab}`);
   main.innerHTML = tab === "overview" ? renderOverview() : renderCategory(tab);
 
   const dlg = document.getElementById("detail");
   if (dlg.open && dlg.dataset.device) openDetail(dlg.dataset.device, true);
 }
 
+/** Open (or refresh) the detail window for one device, in its type's colour. */
 function openDetail(id, refreshOnly = false) {
   const d = state.devices.find((x) => x.id === id);
   const dlg = document.getElementById("detail");
   if (!d) { if (dlg.open) dlg.close(); return; }
   const scroll = dlg.scrollTop;
   dlg.dataset.device = id;
+  dlg.dataset.panel = d.category;
   document.getElementById("detail-body").innerHTML = card(d, { inDialog: true });
   if (!refreshOnly) dlg.showModal();
   dlg.scrollTop = scroll;
@@ -248,7 +294,27 @@ document.addEventListener("change", (ev) => {
   if (ev.target.id === "only-problems") { onlyProblems = ev.target.checked; render(); }
 });
 
-window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+// Left and right arrow keys move between tabs, as people expect from a tab row.
+document.getElementById("tabs").addEventListener("keydown", (ev) => {
+  if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+  const buttons = [...document.querySelectorAll("#tabs [data-tab]")];
+  const now = buttons.findIndex((b) => b.dataset.tab === currentTab());
+  const next = buttons[(now + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+  ev.preventDefault();
+  location.hash = next.dataset.tab;
+});
+
+window.addEventListener("hashchange", () => {
+  // Moving to another tab (for example with the Back button) closes any open detail window.
+  const dlg = document.getElementById("detail");
+  if (dlg.open) dlg.close();
+  render();
+  window.scrollTo(0, 0);
+  // On a phone the tabs scroll sideways: bring the open one into view and give it focus.
+  const open = document.querySelector('#tabs [aria-selected="true"]');
+  open?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (document.activeElement?.closest?.("#tabs")) open?.focus();
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 refresh();

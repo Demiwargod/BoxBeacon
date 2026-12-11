@@ -14,6 +14,16 @@ features, and PATCH fixes bugs.
   dashboard header and the browser tab; SVG and PNG files in `assets/`.
 
 ### Changed
+- New dashboard look: each device type has a folder-shaped tab in its own
+  dark colour, and the open tab joins a panel of the same colour. The tab row
+  lines up exactly with the panel, and scrolls sideways on phones. The page
+  around it fades from charcoal to dark purple. The dashboard is now always
+  dark.
+- Tab badges now show how many devices have problems (for example ✕ 2)
+  instead of the total, which they still show when everything is fine.
+- The detail window takes the colour of the device's type, and closes when
+  you move to another tab.
+- Left and right arrow keys move between tabs.
 - New README: what Box Beacon watches, what you need, a step-by-step install,
   how to connect each kind of device, remote access, settings and updating.
 - Renamed the project from LabPulse to Box Beacon. Settings are now
