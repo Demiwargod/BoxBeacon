@@ -1,31 +1,44 @@
 <!DOCTYPE html>
+<!--
+  Box Beacon dashboard - the page you see after logging in.
+
+  What it does: holds the header, the folder tabs and the panel below them.
+  app.js fills in the tabs and the panel; style.css gives them their look.
+  What uses it: the web server sends it for "/" (app/main.py).
+  What it needs: /static/style.css, /static/app.js and /static/logo.svg.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#0E1A2B">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#1D232D">
   <title>Box Beacon</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">
-      <img class="logo" src="/static/logo.svg" width="30" height="30" alt="">
-      <h1 id="title">Box Beacon</h1>
-    </div>
-    <div class="top-right">
-      <span id="overall" class="pill unknown">? Loading</span>
-      <span id="updated" class="muted"></span>
-    </div>
-  </header>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <img class="logo" src="/static/logo.svg" width="38" height="38" alt="">
+        <h1 id="title">Box Beacon</h1>
+      </div>
+      <div class="top-right">
+        <span id="overall" class="pill unknown">? Loading</span>
+        <span id="updated"></span>
+      </div>
+    </header>
 
-  <nav class="tabs" id="tabs" role="tablist" aria-label="Device types"></nav>
+    <div class="cabinet">
+      <nav class="tabs" id="tabs" role="tablist" aria-label="Device types"></nav>
+      <main class="panel" id="main" role="tabpanel" data-panel="overview" tabindex="-1">
+        <p class="muted pad">Loading…</p>
+      </main>
+    </div>
 
-  <main id="main" tabindex="-1">
-    <p class="muted pad">Loading…</p>
-  </main>
+    <p class="help">Tap a tab to see one type of device. Tap any tile for its details. Use the arrow keys to move between tabs.</p>
+  </div>
 
   <dialog id="detail" aria-labelledby="detail-title">
     <div id="detail-body"></div>

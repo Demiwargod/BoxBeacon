@@ -21,6 +21,7 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 - [What you need](#what-you-need)
 - [Install](#install)
 - [Connect your devices](#connect-your-devices)
+- [Using the dashboard](#using-the-dashboard)
 - [Remote access](#remote-access)
 - [Settings](#settings)
 - [Updating](#updating)
@@ -157,6 +158,19 @@ ping:
 ```
 
 `category` chooses the tab: `network`, `pi`, `qnap`, `homeassistant`, `windows`, `linux` or `service` (the default).
+
+## Using the dashboard
+
+Each type of device has its own tab along the top, shaped like a folder divider and in its own colour. The tab you open joins the panel below it, and the panel takes the same colour, so you can always see where you are.
+
+- **Overview** shows every device as a tile, grouped by type. The coloured square beside each group's name matches that type's tab.
+- **The badge on a tab** shows how many devices of that type have problems, in the colour of the worst one: ✕ red for critical, ! amber for a warning. With no problems it shows how many devices there are. A grey tab with **0** has nothing set up yet; open it to see how to add one.
+- **Tap a tile** to open its details in a window. Tap **Close**, tap outside the window or open another tab to close it.
+- **Only show problems** on a type's tab hides everything that is green.
+- **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them.
+- **On a phone** the tabs scroll sideways; swipe them to see the rest.
+
+Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ? Unknown), so nothing depends on colour alone. The dashboard updates itself every few seconds; there is no need to refresh the page.
 
 ## Remote access
 
