@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0E1A2B">
+  <title>Box Beacon</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img class="logo" src="/static/logo.svg" width="30" height="30" alt="">
+      <h1 id="title">Box Beacon</h1>
+    </div>
+    <div class="top-right">
+      <span id="overall" class="pill unknown">? Loading</span>
+      <span id="updated" class="muted"></span>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Device types"></nav>
+
+  <main id="main" tabindex="-1">
+    <p class="muted pad">Loading…</p>
+  </main>
+
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div id="detail-body"></div>
+  </dialog>
+
+  <footer class="muted">
+    Box Beacon <span id="version"></span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

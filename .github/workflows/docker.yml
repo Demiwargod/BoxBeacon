@@ -1,0 +1,40 @@
+# Builds a multi-arch image (Raspberry Pi arm64 + amd64) and publishes it to
+# GitHub Container Registry as ghcr.io/<you>/boxbeacon.
+# Runs ONLY when a release tag such as v0.2.0 is pushed on the owner's go-ahead, after both
+# test passes (rule 2) - never on ordinary pushes.
+name: docker
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/boxbeacon
+          tags: |
+            type=raw,value=latest
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

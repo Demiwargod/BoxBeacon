@@ -1,0 +1,59 @@
+# Box Beacon on a Raspberry Pi (or any Docker host)
+#
+#   cp .env.example .env                              # then edit it
+#   cp config/config.example.yaml config/config.yaml  # then edit it
+#   docker compose up -d                              # dashboard on http://<pi-ip>:8080
+#   docker compose --profile tunnel up -d             # ...plus a Cloudflare Tunnel
+#
+services:
+  boxbeacon:
+    build: .
+    image: boxbeacon:latest
+    container_name: boxbeacon
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file: .env
+    volumes:
+      - ./config:/config:ro
+      - boxbeacon-data:/data
+
+  # Monitors the Pi that Box Beacon itself runs on. Remove this block if you don't want that.
+  agent:
+    build: .
+    image: boxbeacon:latest
+    container_name: boxbeacon-agent
+    restart: unless-stopped
+    depends_on: [boxbeacon]
+    command: ["python", "/opt/boxbeacon/agents/python/boxbeacon_agent.py"]
+    network_mode: host          # so it reports the Pi's real IP address
+    user: "0"                   # needed to read the Docker socket; everything below is read-only
+    environment:
+      BOXBEACON_URL: http://127.0.0.1:8080
+      BOXBEACON_TOKEN: ${AGENT_TOKEN}
+      # BOXBEACON_NAME: Pi 5 Docker
+      # BOXBEACON_DISKS: /mnt/nvme        # extra mount points to watch
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ROOT: /host/root
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+      # Lets the agent flag unhealthy / restart-looping containers. Optional - delete to opt out.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  # Optional: remote access through Cloudflare without opening any ports.
+  # In the Cloudflare dashboard point your tunnel's public hostname at http://boxbeacon:8080
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: boxbeacon-cloudflared
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on: [boxbeacon]
+
+volumes:
+  boxbeacon-data:

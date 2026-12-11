@@ -1,0 +1,21 @@
+# systemd unit for running the agent directly on a Pi / Linux box (no Docker).
+# Install:  see agents/python/install.sh  (it fills this in for you)
+[Unit]
+Description=Box Beacon monitoring agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/boxbeacon-agent.env
+ExecStart=/opt/boxbeacon-agent/venv/bin/python /opt/boxbeacon-agent/boxbeacon_agent.py
+Restart=always
+RestartSec=30
+User=boxbeacon
+# docker group lets the agent see container health; remove if you don't use Docker
+SupplementaryGroups=docker
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

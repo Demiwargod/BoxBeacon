@@ -1,0 +1,86 @@
+# Box Beacon configuration
+# Copy to config/config.yaml and edit. Anything written as ${NAME} is read from .env.
+# Restart after changes:  docker compose restart boxbeacon
+
+general:
+  title: Home Lab
+  refresh_seconds: 15        # how often the dashboard refreshes
+  event_retention_days: 30
+
+agents:
+  token: ${AGENT_TOKEN}
+  stale_minutes: 5           # an agent that's quiet this long goes red
+
+# [amber, red] - at or above the first number turns amber, the second red
+thresholds:
+  cpu_percent: [85, 95]
+  mem_percent: [85, 95]
+  disk_percent: [80, 90]
+  temp_c: [70, 80]           # Pi 5 starts throttling at 85 °C
+  disk_temp_c: [50, 60]      # NAS hard drives
+  latency_ms: [100, 500]
+
+# ---------------------------------------------------------------- UniFi
+# Works with UniFi OS consoles (UDM, UCG, Cloud Key Gen2+) and the self-hosted
+# Network server. Every gateway / switch / AP becomes a tile on the Network tab.
+unifi:
+  - name: UniFi
+    url: https://192.168.1.1            # self-hosted server is usually https://<ip>:8443
+    api_key: ${UNIFI_API_KEY}           # Network 9+: Settings > Control Plane > Integrations
+    # ...or instead of api_key, a local read-only admin (adds WAN / internet health):
+    # username: boxbeacon
+    # password: ${UNIFI_PASSWORD}
+    site: default
+    verify_ssl: false                   # UniFi uses a self-signed certificate
+    unifi_os: auto                      # true for UniFi OS consoles, false for self-hosted, or auto
+    warn_on_firmware_updates: true
+    interval: 60
+
+# ---------------------------------------------------------------- Home Assistant
+homeassistant:
+  - name: Home Assistant
+    url: http://192.168.1.20:8123
+    token: ${HA_TOKEN}                  # admin user > Profile > Security > Long-lived access tokens
+    interval: 60
+    error_window_minutes: 60            # count log errors from the last hour
+    errors: [1, 10]                     # amber at 1 error, red at 10
+    unavailable: [5, 20]                # unavailable entities
+    warn_on_updates: true
+    ignore_entities:                    # wildcards allowed
+      - "sensor.*_firmware"
+      # - "media_player.*"
+
+# ---------------------------------------------------------------- QNAP (one block per NAS)
+qnap:
+  - name: NAS1
+    host: 192.168.1.30
+    port: 443
+    ssl: true
+    verify_ssl: false
+    username: boxbeacon                  # an admin user without 2-step verification
+    password: ${QNAP_PASSWORD}
+    interval: 120
+  # - name: NAS2
+  #   host: 192.168.1.31
+  #   username: boxbeacon
+  #   password: ${QNAP2_PASSWORD}
+
+# ---------------------------------------------------------------- simple checks
+# host = ping, host + port = TCP check, url = web check.
+# category decides the tab: network, pi, qnap, homeassistant, windows, linux, service
+ping:
+  interval: 60
+  targets:
+    - name: Internet (Cloudflare DNS)
+      host: 1.1.1.1
+      category: network
+    - name: Router
+      host: 192.168.1.1
+      category: network
+    # - name: AdGuard Home DNS
+    #   host: 192.168.1.40
+    #   port: 53
+    # - name: AdGuard web UI
+    #   url: http://192.168.1.40:3000
+    # - name: CCTV recorder
+    #   host: 192.168.1.50

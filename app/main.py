@@ -1,0 +1,252 @@
+"""
+Box Beacon - the web server.
+
+Run locally for development:
+    BOXBEACON_CONFIG=config/config.yaml BOXBEACON_DATA_DIR=./data uvicorn app.main:app --reload
+
+Endpoints:
+    GET    /                     the dashboard
+    GET    /api/state            everything the dashboard shows (JSON)
+    GET    /api/events           recent colour changes
+    POST   /api/agent/report     agents send their data here (needs AGENT_TOKEN)
+    DELETE /api/devices/{id}     forget an agent that no longer exists
+    GET    /healthz              for Docker / uptime checks
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hmac
+import os
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__
+from .agents import ID_PATTERN, build_device
+from .collectors import build_collectors
+from .collectors.base import Collector
+from .config import load_config
+from .models import CATEGORIES, Status
+from .store import Store
+
+STATIC = Path(__file__).parent / "static"
+MAX_REPORT_BYTES = 256 * 1024
+
+cfg = load_config()
+store = Store(cfg["general"]["data_dir"], int(cfg["general"]["event_retention_days"]))
+collectors: list[Collector] = build_collectors(cfg)
+agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received time)
+
+
+# ------------------------------------------------------------------ background loops
+def friendly_error(exc: Exception) -> str:
+    """Turn long library errors into something readable on a tile."""
+    text = str(exc) or exc.__class__.__name__
+    name = exc.__class__.__name__
+    if isinstance(exc, asyncio.TimeoutError):
+        return "Timed out waiting for a reply"
+    if "ConnectError" in name or "ConnectionError" in name or "Connection refused" in text:
+        if "refused" in text:
+            return "Connection refused - is the host/port right?"
+        if "Name or service not known" in text or "getaddrinfo" in text:
+            return "Host name not found"
+        return "Can't connect - host down or wrong address"
+    if "SSLError" in name or "CERTIFICATE_VERIFY_FAILED" in text:
+        return "TLS certificate problem - try verify_ssl: false"
+    if "HTTPStatusError" in name and getattr(exc, "response", None) is not None:
+        return f"HTTP {exc.response.status_code} from {exc.request.url.path}"
+    return text[:200]
+
+
+async def run_collector(collector: Collector) -> None:
+    """Run one collector forever, every `interval` seconds."""
+    await asyncio.sleep(1)
+    while True:
+        try:
+            devices = await asyncio.wait_for(collector.collect(), timeout=collector.interval)
+            store.replace_source(collector.source, devices)
+        except Exception as exc:  # never let one broken collector stop the others
+            message = friendly_error(exc)
+            print(f"[{collector.source}] {message}")
+            store.source_failed(collector.source, collector.name, collector.category, message[:200])
+        await asyncio.sleep(collector.interval)
+
+
+async def agent_watchdog() -> None:
+    """Re-check agent devices every 30 s so a silent agent turns red."""
+    while True:
+        for agent_id, (payload, received) in list(agent_reports.items()):
+            if f"agent:{agent_id}" in store.devices:
+                store.upsert(build_device(agent_id, payload, received, cfg))
+        store.prune()
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Bring back agents we knew about before a restart.
+    for dev_id, payload, received in store.load_reports():
+        agent_id = dev_id.split(":", 1)[1]
+        agent_reports[agent_id] = (payload, received)
+        store.devices[dev_id] = build_device(agent_id, payload, received, cfg)
+
+    if not cfg["agents"]["token"]:
+        print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
+    print(f"[boxbeacon] {len(collectors)} collector(s): {', '.join(c.source for c in collectors) or 'none'}")
+
+    tasks = [asyncio.create_task(run_collector(c)) for c in collectors]
+    tasks.append(asyncio.create_task(agent_watchdog()))
+    yield
+    for task in tasks:
+        task.cancel()
+    for c in collectors:
+        await c.close()
+
+
+app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+# ------------------------------------------------------------------ login (always required)
+UI_USER = os.environ.get("UI_USERNAME", "")
+UI_PASS = os.environ.get("UI_PASSWORD", "")
+OPEN_PATHS = ("/api/agent/report", "/healthz", "/static/logo.svg")  # agents use their token; healthz is for Docker; the logo is public
+MIN_PASSWORD_LENGTH = 12
+
+SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - set a password</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
+<body style="font-family:system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Box Beacon needs a login</h1>
+<p>For your security, the dashboard will not open until a username and password are set.</p>
+<ol><li>Open the <code>.env</code> file next to <code>docker-compose.yml</code>.</li>
+<li>Set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters.</li>
+<li>Run <code>docker compose up -d</code> and reload this page.</li></ol></main></body></html>"""
+
+
+def login_configured() -> bool:
+    """True when a username and a long-enough password have been set in .env."""
+    return bool(UI_USER) and len(UI_PASS) >= MIN_PASSWORD_LENGTH
+
+
+def credentials_ok(header: str) -> bool:
+    """Check an HTTP 'Authorization: Basic ...' header against .env.
+
+    The browser sends 'Basic ' + base64("user:password"). We decode it and
+    compare with hmac.compare_digest, which takes the same time whether the
+    guess is nearly right or totally wrong, so attackers learn nothing from timing.
+    """
+    if not header.lower().startswith("basic "):
+        return False
+    try:
+        user, _, pw = base64.b64decode(header[6:]).decode().partition(":")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return hmac.compare_digest(user, UI_USER) and hmac.compare_digest(pw, UI_PASS)
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Every request must be logged in, except agent reports and the health check.
+
+    If no login has been set up yet, show a page explaining how, instead of
+    leaving the dashboard open to anyone on the network.
+    """
+    if request.url.path.startswith(OPEN_PATHS):
+        return await call_next(request)
+    if not login_configured():
+        return HTMLResponse(SETUP_PAGE, status_code=503)
+    if not credentials_ok(request.headers.get("authorization", "")):
+        return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Box Beacon"'})
+    return await call_next(request)
+
+
+# ------------------------------------------------------------------ API
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True, "version": __version__}
+
+
+@app.get("/api/state")
+async def state():
+    devices = sorted(store.devices.values(), key=lambda d: (-d.status, d.name.lower()))
+    counts = {s.label: 0 for s in Status}
+    for d in devices:
+        counts[d.status.label] += 1
+
+    categories = []
+    for key, label in CATEGORIES.items():
+        members = [d for d in devices if d.category == key]
+        worst = max((d.status for d in members), default=None)
+        categories.append(
+            {"key": key, "label": label, "count": len(members), "status": worst.label if worst is not None else None}
+        )
+
+    overall = max((d.status for d in devices), default=Status.UNKNOWN)
+    return {
+        "title": cfg["general"]["title"],
+        "version": __version__,
+        "generated": time.time(),
+        "refresh_seconds": cfg["general"]["refresh_seconds"],
+        "overall": overall.label,
+        "counts": counts,
+        "categories": categories,
+        "devices": [d.to_dict() for d in devices],
+    }
+
+
+@app.get("/api/events")
+async def events(limit: int = 50):
+    return store.events(min(max(limit, 1), 500))
+
+
+@app.post("/api/agent/report")
+async def agent_report(request: Request):
+    token = cfg["agents"]["token"]
+    supplied = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not token or not hmac.compare_digest(supplied, token):
+        raise HTTPException(401, "bad or missing agent token")
+    if int(request.headers.get("content-length") or 0) > MAX_REPORT_BYTES:
+        raise HTTPException(413, "report too large")
+
+    payload = await request.json()
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "expected a JSON object")
+    agent_id = str(payload.get("id") or payload.get("hostname") or "")
+    if not ID_PATTERN.match(agent_id):
+        raise HTTPException(400, "id must be 1-64 letters, numbers, dot, dash or underscore")
+
+    received = time.time()
+    agent_reports[agent_id] = (payload, received)
+    device = build_device(agent_id, payload, received, cfg)
+    store.upsert(device)
+    store.save_report(device.id, payload, received)
+    return {"ok": True, "status": device.status.label}
+
+
+@app.delete("/api/devices/{dev_id:path}")
+async def forget_device(dev_id: str):
+    device = store.devices.get(dev_id)
+    if not device or not device.removable:
+        raise HTTPException(404, "not found, or not an agent")
+    agent_reports.pop(dev_id.split(":", 1)[1], None)
+    store.remove(dev_id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ the web page
+@app.get("/")
+async def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.exception_handler(ValueError)
+async def bad_json(_request: Request, exc: ValueError):
+    return JSONResponse({"detail": f"bad request: {exc}"}, status_code=400)

@@ -1,0 +1,292 @@
+"""
+UniFi collector - reads your UniFi Network application (UniFi OS console,
+Cloud Key, UDM/UCG, or the self-hosted Network server).
+
+Two ways to log in (set one in config.yaml):
+
+  api_key:  (recommended) Network 9.0+: Settings -> Control Plane -> Integrations
+            -> create API key. Read-only, nothing else needed.
+  username / password:  a *local* read-only admin account. Gives a bit more
+            detail (WAN status, internet latency) via the older API.
+
+Every UniFi device (gateway, switch, access point) becomes its own tile.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+
+from ..models import Check, Device, Status
+from ..thresholds import human_uptime, metric
+from .base import Collector
+
+# Integration API (api_key) device states
+INT_STATE = {
+    "ONLINE": ("Online", Status.OK),
+    "OFFLINE": ("Offline", Status.CRIT),
+    "CONNECTION_INTERRUPTED": ("Connection interrupted", Status.CRIT),
+    "ISOLATED": ("Isolated", Status.CRIT),
+    "PENDING_ADOPTION": ("Pending adoption", Status.WARN),
+    "ADOPTING": ("Adopting", Status.WARN),
+    "UPDATING": ("Updating", Status.WARN),
+    "GETTING_READY": ("Getting ready", Status.WARN),
+    "DELETING": ("Being removed", Status.WARN),
+}
+
+# Classic API (username/password) device states
+LEGACY_STATE = {
+    0: ("Disconnected", Status.CRIT),
+    1: ("Connected", Status.OK),
+    2: ("Pending adoption", Status.WARN),
+    4: ("Upgrading", Status.WARN),
+    5: ("Provisioning", Status.WARN),
+    6: ("Heartbeat missed", Status.WARN),
+    7: ("Adopting", Status.WARN),
+    9: ("Adoption error", Status.CRIT),
+    10: ("Adoption failed", Status.CRIT),
+    11: ("Isolated", Status.CRIT),
+}
+LEGACY_TYPE = {"ugw": "Gateway", "uxg": "Gateway", "udm": "Gateway", "usw": "Switch", "uap": "Access point"}
+HEALTH = {"ok": Status.OK, "warning": Status.WARN, "error": Status.CRIT}
+
+
+def _float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class UniFiCollector(Collector):
+    kind = "unifi"
+    category = "network"
+
+    def __init__(self, conf: dict, cfg: dict):
+        super().__init__(conf, cfg)
+        self.url = conf["url"].rstrip("/")
+        self.api_key = conf.get("api_key") or ""
+        self.username = conf.get("username") or ""
+        self.password = conf.get("password") or ""
+        self.site = conf.get("site", "default")
+        self.unifi_os = conf.get("unifi_os", "auto")  # true / false / auto
+        self.warn_on_updates = conf.get("warn_on_firmware_updates", True)
+        self.client = httpx.AsyncClient(verify=bool(conf.get("verify_ssl", False)), timeout=15)
+        self.prefix: str | None = None
+        self.logged_in = False
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    async def collect(self) -> list[Device]:
+        if self.api_key:
+            return await self._collect_integration()
+        if self.username:
+            return await self._collect_legacy()
+        raise RuntimeError("set api_key, or username + password, for UniFi")
+
+    # ------------------------------------------------------------------ helpers
+    def _device_checks(self, dev: Device, state_text, state_status, cpu, mem, updatable, version):
+        th = self.cfg["thresholds"]
+        dev.checks.append(Check("Connection", state_status, state_text))
+        for label, value, limits in (("CPU", cpu, th["cpu_percent"]), ("Memory", mem, th["mem_percent"])):
+            if value is not None:
+                gauge, check = metric(label, value, limits)
+                dev.gauges.append(gauge)
+                dev.checks.append(check)
+        if updatable:
+            status = Status.WARN if self.warn_on_updates else Status.OK
+            dev.checks.append(Check("Firmware", status, f"Update available (running {version or '?'})"))
+        elif version:
+            dev.checks.append(Check("Firmware", Status.OK, version))
+
+    # ------------------------------------------------- Integration API (api key)
+    async def _int_get(self, path: str, params: dict | None = None) -> dict:
+        headers = {"X-API-KEY": self.api_key, "Accept": "application/json"}
+        if self.prefix is None:
+            candidates = {True: ["/proxy/network/integration"], False: ["/integration"]}.get(
+                self.unifi_os, ["/proxy/network/integration", "/integration"]
+            )
+            for candidate in candidates:
+                resp = await self.client.get(f"{self.url}{candidate}/v1/sites", headers=headers)
+                if resp.status_code in (401, 403):
+                    raise RuntimeError(f"API key rejected (HTTP {resp.status_code})")
+                if resp.status_code == 200:
+                    self.prefix = candidate
+                    break
+            else:
+                raise RuntimeError("UniFi Integration API not found - check the url / version (needs Network 9+)")
+        resp = await self.client.get(f"{self.url}{self.prefix}{path}", headers=headers, params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def _collect_integration(self) -> list[Device]:
+        sites = (await self._int_get("/v1/sites", {"limit": 50})).get("data", [])
+        if not sites:
+            raise RuntimeError("no UniFi sites visible to this API key")
+        site = next(
+            (s for s in sites if self.site in (s.get("internalReference"), s.get("name"), s.get("id"))),
+            sites[0],
+        )
+        sid = site["id"]
+        devices = (await self._int_get(f"/v1/sites/{sid}/devices", {"limit": 200})).get("data", [])
+
+        async def stats(d):
+            try:
+                return await self._int_get(f"/v1/sites/{sid}/devices/{d['id']}/statistics/latest")
+            except Exception:
+                return {}
+
+        all_stats = await asyncio.gather(*(stats(d) for d in devices))
+
+        out: list[Device] = []
+        online = 0
+        for d, st in zip(devices, all_stats):
+            state_text, state_status = INT_STATE.get(d.get("state", ""), (d.get("state", "Unknown"), Status.UNKNOWN))
+            online += state_status == Status.OK
+            dev = Device(
+                id=self.dev_id(d.get("macAddress") or d["id"]),
+                name=d.get("name") or d.get("model") or "UniFi device",
+                category="network",
+                source=self.source,
+            )
+            self._device_checks(
+                dev, state_text, state_status,
+                _float(st.get("cpuUtilizationPct")), _float(st.get("memoryUtilizationPct")),
+                d.get("firmwareUpdatable"), d.get("firmwareVersion"),
+            )
+            dev.info = {
+                k: str(v) for k, v in {
+                    "Model": d.get("model"),
+                    "IP": d.get("ipAddress"),
+                    "MAC": d.get("macAddress"),
+                    "Firmware": d.get("firmwareVersion"),
+                    "Uptime": human_uptime(st.get("uptimeSec")),
+                    "Load (1m)": st.get("loadAverage1Min"),
+                }.items() if v not in (None, "", "-")
+            }
+            out.append(dev)
+
+        clients = await self._int_get(f"/v1/sites/{sid}/clients", {"limit": 1})
+        summary = Device(id=self.dev_id("site"), name=f"{self.name} site", category="network", source=self.source)
+        summary.checks.append(Check("Controller", Status.OK, "Reachable"))
+        offline = len(devices) - online
+        summary.checks.append(
+            Check("Devices online", Status.WARN if offline else Status.OK, f"{online} of {len(devices)}")
+        )
+        summary.info = {
+            "Site": site.get("name", self.site),
+            "Clients": str(clients.get("totalCount", "?")),
+            "Devices": str(len(devices)),
+            "API": "Integration (API key)",
+        }
+        return [summary, *out]
+
+    # -------------------------------------------- Classic API (username/password)
+    async def _login(self) -> None:
+        body = {"username": self.username, "password": self.password, "remember": True}
+        attempts = []
+        if self.unifi_os in (True, "auto"):
+            attempts.append(("/api/auth/login", "/proxy/network"))
+        if self.unifi_os in (False, "auto"):
+            attempts.append(("/api/login", ""))
+        last = None
+        for login_path, prefix in attempts:
+            try:
+                resp = await self.client.post(f"{self.url}{login_path}", json=body)
+            except httpx.HTTPError as exc:
+                last = str(exc)
+                continue
+            if resp.status_code == 200:
+                self.prefix = prefix
+                self.logged_in = True
+                return
+            last = f"HTTP {resp.status_code}"
+            if resp.status_code == 429:
+                raise RuntimeError("UniFi says too many login attempts - wait a few minutes")
+        raise RuntimeError(f"UniFi login failed ({last})")
+
+    async def _legacy_get(self, path: str) -> list:
+        if not self.logged_in:
+            await self._login()
+        url = f"{self.url}{self.prefix}/api/s/{self.site}/{path}"
+        resp = await self.client.get(url)
+        if resp.status_code == 401:
+            self.logged_in = False
+            await self._login()
+            resp = await self.client.get(f"{self.url}{self.prefix}/api/s/{self.site}/{path}")
+        resp.raise_for_status()
+        return resp.json().get("data", [])
+
+    async def _collect_legacy(self) -> list[Device]:
+        th = self.cfg["thresholds"]
+        devices = await self._legacy_get("stat/device")
+        health = {h.get("subsystem"): h for h in await self._legacy_get("stat/health")}
+
+        out: list[Device] = []
+        for d in devices:
+            state_text, state_status = LEGACY_STATE.get(d.get("state"), ("Unknown", Status.UNKNOWN))
+            sysstats = d.get("system-stats") or {}
+            dev = Device(
+                id=self.dev_id(d.get("mac", d.get("_id", "x"))),
+                name=d.get("name") or d.get("model") or "UniFi device",
+                category="network",
+                source=self.source,
+            )
+            self._device_checks(
+                dev, state_text, state_status,
+                _float(sysstats.get("cpu")), _float(sysstats.get("mem")),
+                d.get("upgradable"), d.get("version"),
+            )
+            temps = [_float(t.get("value")) for t in d.get("temperatures") or [] if _float(t.get("value"))]
+            if temps:
+                gauge, check = metric("Temperature", max(temps), th["temp_c"], "°C")
+                dev.gauges.append(gauge)
+                dev.checks.append(check)
+            dev.info = {
+                k: str(v) for k, v in {
+                    "Type": LEGACY_TYPE.get(d.get("type"), d.get("type")),
+                    "Model": d.get("model"),
+                    "IP": d.get("ip"),
+                    "MAC": d.get("mac"),
+                    "Firmware": d.get("version"),
+                    "Clients": d.get("num_sta"),
+                    "Uptime": human_uptime(d.get("uptime")),
+                }.items() if v not in (None, "", "-")
+            }
+            out.append(dev)
+
+        # Internet / WAN tile
+        wan, www = health.get("wan", {}), health.get("www", {})
+        inet = Device(id=self.dev_id("internet"), name="Internet", category="network", source=self.source)
+        inet.checks.append(Check("WAN", HEALTH.get(wan.get("status"), Status.UNKNOWN), wan.get("status", "unknown")))
+        inet.checks.append(Check("Internet", HEALTH.get(www.get("status"), Status.UNKNOWN), www.get("status", "unknown")))
+        latency = _float(www.get("latency"))
+        if latency is not None:
+            gauge, check = metric("Latency", latency, th["latency_ms"], " ms", 500)
+            inet.gauges.append(gauge)
+            inet.checks.append(check)
+        inet.info = {
+            k: str(v) for k, v in {
+                "WAN IP": wan.get("wan_ip"),
+                "ISP": wan.get("isp_name") or wan.get("isp_organization"),
+                "Speed test down": f"{www['xput_down']:.0f} Mbps" if www.get("xput_down") else None,
+                "Speed test up": f"{www['xput_up']:.0f} Mbps" if www.get("xput_up") else None,
+                "Internet uptime": human_uptime(www.get("uptime")),
+            }.items() if v not in (None, "", "-")
+        }
+
+        # Site summary tile (LAN + Wi-Fi health, client counts)
+        lan, wlan = health.get("lan", {}), health.get("wlan", {})
+        site = Device(id=self.dev_id("site"), name=f"{self.name} site", category="network", source=self.source)
+        site.checks.append(Check("Controller", Status.OK, "Reachable"))
+        site.checks.append(Check("LAN", HEALTH.get(lan.get("status"), Status.UNKNOWN), lan.get("status", "unknown")))
+        site.checks.append(Check("Wi-Fi", HEALTH.get(wlan.get("status"), Status.UNKNOWN), wlan.get("status", "unknown")))
+        site.info = {
+            "Wired clients": str(lan.get("num_user", "?")),
+            "Wi-Fi clients": str(wlan.get("num_user", "?")),
+            "Devices": str(len(devices)),
+            "API": "Classic (username/password)",
+        }
+        return [site, inet, *out]
