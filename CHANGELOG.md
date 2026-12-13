@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
 ### Added
 - Single sign-on through Cloudflare Access: set `CF_ACCESS_TEAM_DOMAIN` and
   `CF_ACCESS_AUD` in `.env` and anyone Cloudflare Access lets in needs no
