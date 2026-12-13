@@ -197,6 +197,25 @@ View Box Beacon away from home without opening any ports on your router:
 
 Agents outside your home can report over the internet too: add a second Access application for the path `status.example.com/api/agent/report` with a **Bypass** policy. That path still needs your `AGENT_TOKEN`.
 
+Already run a Cloudflare tunnel on the same machine or network? You can add Box Beacon to it instead of starting a new one: give that tunnel a public hostname pointing at `http://<pi-address>:8080`, and leave `CLOUDFLARE_TUNNEL_TOKEN` empty.
+
+### Single sign-on (no Box Beacon password)
+
+Once Box Beacon is behind a Cloudflare Access application, it can trust Cloudflare's sign-in, so you only sign in once. Box Beacon checks Cloudflare's signed pass on every visit, so it cannot be faked.
+
+1. **Find your team domain.** In Zero Trust, go to **Settings**; it looks like `yourteam.cloudflareaccess.com`.
+2. **Find the application's AUD tag.** In **Access → Applications**, choose **Configure** on your Box Beacon application and copy the **Application Audience (AUD) Tag**.
+3. **Add both to `.env`:**
+
+   ```
+   CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+   CF_ACCESS_AUD=the-long-aud-tag
+   ```
+
+4. **Restart:** `docker compose up -d`. Box Beacon needs internet access to fetch Cloudflare's signing keys.
+
+Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens with no second login. At home, the local address (`http://<pi-address>:8080`) still asks for `UI_USERNAME` and `UI_PASSWORD`. To allow only Cloudflare sign-in, leave `UI_PASSWORD` empty; the local address then shows a page pointing you to the Cloudflare address.
+
 ## Settings
 
 Warning levels are set as `[amber, red]` in `config/config.yaml` and apply to every device:

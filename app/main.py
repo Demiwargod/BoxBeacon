@@ -17,6 +17,9 @@ Endpoints:
     GET    /api/updater/instructions  the updater asks what to do (needs AGENT_TOKEN)
     POST   /api/updater/report   the updater says what it found (needs AGENT_TOKEN)
     GET    /healthz              for Docker / uptime checks
+
+Login: every page needs either the Box Beacon username and password, or a
+genuine Cloudflare Access pass when single sign-on is set up (see app/sso.py).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from .collectors.base import Collector
 from .config import load_config
 from .models import CATEGORIES, Status
 from .settings import Settings
+from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -126,20 +130,41 @@ UI_PASS = os.environ.get("UI_PASSWORD", "")
 # Agents and the updater use AGENT_TOKEN instead; healthz is for Docker; the logo is public.
 OPEN_PATHS = ("/api/agent/report", "/api/updater/", "/healthz", "/static/logo.svg")
 MIN_PASSWORD_LENGTH = 12
+SSO = CloudflareAccess.from_env()  # None unless CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set
 
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - set a password</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
 <body style="font-family:system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
 <main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Box Beacon needs a login</h1>
-<p>For your security, the dashboard will not open until a username and password are set.</p>
+<p>For your security, the dashboard will not open until a login is set up.</p>
 <ol><li>Open the <code>.env</code> file next to <code>docker-compose.yml</code>.</li>
 <li>Set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters.</li>
+<li>Or set up single sign-on with Cloudflare Access: set <code>CF_ACCESS_TEAM_DOMAIN</code> and <code>CF_ACCESS_AUD</code>.</li>
 <li>Run <code>docker compose up -d</code> and reload this page.</li></ol></main></body></html>"""
+
+SSO_ONLY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - sign in through Cloudflare</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
+<body style="font-family:system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Sign in through Cloudflare</h1>
+<p>This Box Beacon uses single sign-on. Open it at its Cloudflare address (the one you set up in Cloudflare Access) and sign in there.</p>
+<p>To also allow signing in at this address, set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters in <code>.env</code>, then run <code>docker compose up -d</code>.</p></main></body></html>"""
 
 
 def login_configured() -> bool:
     """True when a username and a long-enough password have been set in .env."""
     return bool(UI_USER) and len(UI_PASS) >= MIN_PASSWORD_LENGTH
+
+
+async def sso_ok(request: Request) -> bool:
+    """True when single sign-on is set up and the request carries a genuine Cloudflare pass.
+
+    Checking a pass may need to download Cloudflare's keys the first time, so it
+    runs in a background thread rather than holding up every other request.
+    """
+    token = request.headers.get(ACCESS_HEADER, "")
+    if SSO is None or not token:
+        return False
+    return await asyncio.to_thread(SSO.user, token) is not None
 
 
 def credentials_ok(header: str) -> bool:
@@ -162,16 +187,23 @@ def credentials_ok(header: str) -> bool:
 async def require_login(request: Request, call_next):
     """Every request must be logged in, except agent reports and the health check.
 
-    If no login has been set up yet, show a page explaining how, instead of
-    leaving the dashboard open to anyone on the network.
+    A request is let in with a genuine Cloudflare Access pass (single sign-on)
+    or the Box Beacon username and password. If neither kind of login has been
+    set up, show a page explaining how, instead of leaving the dashboard open
+    to anyone on the network.
     """
     if request.url.path.startswith(OPEN_PATHS):
         return await call_next(request)
-    if not login_configured():
+    if not login_configured() and SSO is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
-    if not credentials_ok(request.headers.get("authorization", "")):
-        return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Box Beacon"'})
-    return await call_next(request)
+    if await sso_ok(request):
+        return await call_next(request)
+    if login_configured() and credentials_ok(request.headers.get("authorization", "")):
+        return await call_next(request)
+    if not login_configured():
+        # Single sign-on only: there is no password to ask for here.
+        return HTMLResponse(SSO_ONLY_PAGE, status_code=401)
+    return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Box Beacon"'})
 
 
 # ------------------------------------------------------------------ API
