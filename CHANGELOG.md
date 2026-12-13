@@ -9,6 +9,23 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- UniFi and Home Assistant in Settings: enter the address and an API key
+  (or a local username and password) for UniFi, and the address and a
+  long-lived access token for Home Assistant, then Save. Watching starts
+  straight away. Keys, passwords and tokens are never sent back to the
+  browser. A connection already in config.yaml is shown, with Manage it
+  here instead to copy it across; a Settings connection replaces the
+  config.yaml one, so nothing is watched twice.
+- Save and Clear under every part of Settings. Clear forgets what was saved
+  there, password, key or token included, so you can start over.
+- Download settings backup: a Markdown file of every setting (addresses,
+  ports, usernames, choices). Passwords, API keys and tokens are never in it.
+
+### Changed
+- Settings is laid out in two columns, each part on its own colour:
+  UniFi, Home Assistant and QNAP use the colours of their tabs.
+
 ## [0.4.1] - 2026-12-13
 
 ### Fixed
