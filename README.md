@@ -91,7 +91,9 @@ cp config/config.example.yaml config/config.yaml
 
 ### UniFi network
 
-In the UniFi Network app, go to **Settings → Control Plane → Integrations → Create API key** (UniFi Network 9 or newer). Put the key in `.env` as `UNIFI_API_KEY`, then:
+**The easy way – in Settings:** open **Settings** (the cog, top right) and fill in **UniFi network**: the address you open UniFi with (for example `https://192.168.10.5:11443` for UniFi OS Server, or `https://192.168.10.5:8443` for an older self-hosted server), then an **API key** or a local **username and password**, and press **Save**. The key and password stay on your Box Beacon machine and are never shown again. If `config.yaml` already has a UniFi section, Settings offers **Manage it here instead**, which copies it across; from then on the Settings one is used.
+
+**Or in `config.yaml`:** in the UniFi Network app, go to **Settings → Control Plane → Integrations → Create API key** (UniFi Network 9 or newer). Put the key in `.env` as `UNIFI_API_KEY`, then:
 
 ```yaml
 unifi:
@@ -106,7 +108,11 @@ Prefer a username and password? Use a **local**, read-only UniFi account (not yo
 
 ### Home Assistant
 
-Sign in to Home Assistant as an **administrator**, open your **Profile → Security → Long-lived access tokens → Create token**, and put the token in `.env` as `HA_TOKEN`. Administrator access is needed to read the error log.
+Sign in to Home Assistant as an **administrator**, click your name (bottom left), open the **Security** tab, then **Long-lived access tokens → Create token**. Copy the token straight away. Administrator access is needed to read the error log.
+
+**The easy way – in Settings:** open **Settings**, fill in **Home Assistant** with its address (for example `http://192.168.10.101:8123`) and the token, and press **Save**.
+
+**Or in `config.yaml`:** put the token in `.env` as `HA_TOKEN`, then:
 
 ```yaml
 homeassistant:
@@ -180,7 +186,8 @@ Each type of device has its own tab along the top, shaped like a folder divider 
 - **Tap a tile** to open its details in a window. Tap **Close**, tap outside the window or open another tab to close it.
 - **Only show problems** on a type's tab hides everything that is green.
 - **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them.
-- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you add your QNAP storage (see [QNAP storage](#qnap-storage)).
+- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
+- **Settings backup** – at the bottom of Settings, **Download settings backup** gives you a Markdown file with every setting: addresses, ports, usernames and choices. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
 - **On a phone** the tabs scroll sideways; swipe them to see the rest.
 
 Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ? Unknown), so nothing depends on colour alone. The dashboard updates itself every few seconds; there is no need to refresh the page.

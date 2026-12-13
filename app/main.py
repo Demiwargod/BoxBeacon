@@ -15,6 +15,11 @@ Endpoints:
     POST   /api/updates/check    ask the updater to look for a new version now
     POST   /api/updates/install  ask the updater to install the new version now
     PUT    /api/settings/qnap    save the QNAP login and addresses, and start watching them
+    DELETE /api/settings/qnap    clear the QNAP login and addresses, to start over
+    GET    /api/settings/backup  every setting as a Markdown file, without passwords, keys or tokens
+    PUT    /api/settings/connection/{unifi|homeassistant}         save a connection and start watching it
+    DELETE /api/settings/connection/{unifi|homeassistant}         stop watching it (config.yaml is used again)
+    POST   /api/settings/connection/{unifi|homeassistant}/adopt   copy it from config.yaml into Settings
     GET    /api/updater/instructions  the updater asks what to do (needs AGENT_TOKEN)
     POST   /api/updater/report   the updater says what it found (needs AGENT_TOKEN)
     GET    /healthz              for Docker / uptime checks
@@ -34,12 +39,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .agents import ID_PATTERN, build_device
-from .collectors import build_collectors
+from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
@@ -56,7 +61,7 @@ store = Store(cfg["general"]["data_dir"], int(cfg["general"]["event_retention_da
 collectors: list[Collector] = build_collectors(cfg)
 agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received time)
 settings = Settings(cfg["general"]["data_dir"])
-settings_qnaps: list[Collector] = []  # QNAPs added in the Settings window (config.yaml ones are in `collectors`)
+running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
 collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
 
 
@@ -109,27 +114,52 @@ def start_collector(collector: Collector) -> None:
     collector_tasks[collector.source] = asyncio.create_task(run_collector(collector))
 
 
-async def apply_qnap_settings() -> None:
-    """Stop the QNAPs from Settings, clear their tiles, and start them again with the saved details.
+def wanted_collectors() -> list[Collector]:
+    """The collectors that should be running, from config.yaml and Settings together.
 
-    Runs at start-up and whenever the QNAP part of Settings is saved, so changes
-    take effect straight away without restarting Box Beacon.
+    A UniFi or Home Assistant connection set up in Settings takes the place of
+    the config.yaml one, so the same thing is never watched twice. QNAPs from
+    Settings run alongside any in config.yaml, unless a name is used by both.
     """
-    for old in settings_qnaps:
+    from_settings = settings.connection_entries()
+    replaced = {kind for kind, _ in from_settings}
+    wanted = [c for c in collectors if c.kind not in replaced]
+    for kind, entry in from_settings:
+        wanted.append(REGISTRY[kind](entry, cfg))
+    taken = {c.source for c in wanted}
+    for entry in settings.qnap_entries():
+        collector = QNAPCollector(entry, cfg)
+        if collector.source in taken:
+            print(f"[settings] '{entry['name']}' is already in config.yaml; using that one")
+            continue
+        taken.add(collector.source)
+        wanted.append(collector)
+    return wanted
+
+
+async def apply_settings() -> None:
+    """Start and stop collectors to match config.yaml and Settings.
+
+    Runs at start-up and whenever a connection in Settings is saved, so changes
+    take effect straight away without restarting Box Beacon. Tiles of anything
+    no longer watched are removed.
+    """
+    wanted = wanted_collectors()
+    wanted_sources = {c.source for c in wanted}
+    for old in running:
+        if old in wanted:
+            continue  # a config.yaml collector that carries on unchanged
         task = collector_tasks.pop(old.source, None)
         if task:
             task.cancel()
-        await old.close()
-        store.replace_source(old.source, [])  # remove its tiles; they come back if it is still listed
-    settings_qnaps.clear()
-    in_config = {c.source for c in collectors}
-    for entry in settings.qnap_entries():
-        collector = QNAPCollector(entry, cfg)
-        if collector.source in in_config:
-            print(f"[settings] '{entry['name']}' is already in config.yaml; using that one")
-            continue
-        settings_qnaps.append(collector)
-        start_collector(collector)
+        if old not in collectors:
+            await old.close()  # built from Settings; a fresh one is made each time
+        if old.source not in wanted_sources:
+            store.replace_source(old.source, [])
+    for collector in wanted:
+        if collector not in running:
+            start_collector(collector)
+    running[:] = wanted
 
 
 @asynccontextmanager
@@ -144,15 +174,13 @@ async def lifespan(_app: FastAPI):
         print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
     print(f"[boxbeacon] {len(collectors)} collector(s): {', '.join(c.source for c in collectors) or 'none'}")
 
-    for collector in collectors:
-        start_collector(collector)
-    await apply_qnap_settings()
+    await apply_settings()
     watchdog = asyncio.create_task(agent_watchdog())
     yield
     watchdog.cancel()
     for task in collector_tasks.values():
         task.cancel()
-    for collector in collectors + settings_qnaps:
+    for collector in set(collectors + running):
         await collector.close()
 
 
@@ -321,10 +349,90 @@ async def forget_device(dev_id: str):
 
 # ------------------------------------------------------------------ settings and updates
 def settings_view() -> dict:
-    """What the Settings window shows, plus the names of any QNAPs set up in config.yaml."""
+    """What the Settings window shows, plus what config.yaml has for each kind of connection.
+
+    For config.yaml's UniFi and Home Assistant only the address and the kind of
+    sign-in are shown, never a key, token or password.
+    """
     view = settings.public(__version__)
     view["qnap"]["from_config"] = [str(entry.get("name") or entry.get("host")) for entry in cfg.get("qnap") or []]
+    for kind in ("unifi", "homeassistant"):
+        entries = cfg.get(kind) or []
+        view[kind]["from_config"] = [
+            {"name": str(e.get("name") or kind), "url": str(e.get("url", "")),
+             "sign_in": "API key" if e.get("api_key") else "username and password" if e.get("username") else "token" if e.get("token") else "none"}
+            for e in entries
+        ]
     return view
+
+
+CONNECTION_FIELDS = {"unifi": ("url", "api_key", "username", "password", "site"), "homeassistant": ("url", "token")}
+
+
+@app.put("/api/settings/connection/{kind}")
+async def save_connection(kind: str, request: Request):
+    if kind not in CONNECTION_FIELDS:
+        raise HTTPException(404, "unknown kind of connection")
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "expected a JSON object")
+    values = {field: str(body.get(field) or "") for field in CONNECTION_FIELDS[kind]}
+    try:
+        settings.set_unifi(**values) if kind == "unifi" else settings.set_homeassistant(**values)
+    except ValueError as problem:
+        raise HTTPException(400, str(problem))
+    await apply_settings()
+    return settings_view()
+
+
+@app.delete("/api/settings/qnap")
+async def clear_qnaps():
+    """Forget the QNAP login and every address, to start over."""
+    settings.forget("qnap")
+    await apply_settings()
+    return settings_view()
+
+
+@app.get("/api/settings/backup")
+async def settings_backup():
+    """Download every setting as a Markdown file. Passwords, keys and tokens are never in it."""
+    replaced = {kind for kind, _ in settings.connection_entries()}
+    note = lambda kind: " (not used: Settings replaces it)" if kind in replaced else ""  # noqa: E731
+    from_config = {
+        "UniFi": [f"{e.get('url', '')}{note('unifi')}" for e in cfg.get("unifi") or []],
+        "Home Assistant": [f"{e.get('url', '')}{note('homeassistant')}" for e in cfg.get("homeassistant") or []],
+        "QNAP": [f"{e.get('name') or e.get('host')} ({e.get('host')})" for e in cfg.get("qnap") or []],
+    }
+    now = time.time()
+    text = settings.backup_markdown(__version__, now, {k: v for k, v in from_config.items() if v})
+    filename = f"Box Beacon settings {time.strftime('%Y-%m-%d', time.localtime(now))}.md"
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.delete("/api/settings/connection/{kind}")
+async def forget_connection(kind: str):
+    if kind not in CONNECTION_FIELDS:
+        raise HTTPException(404, "unknown kind of connection")
+    settings.forget(kind)
+    await apply_settings()
+    return settings_view()
+
+
+@app.post("/api/settings/connection/{kind}/adopt")
+async def adopt_connection(kind: str):
+    """Copy the config.yaml connection into Settings, so it can be managed from there."""
+    if kind not in CONNECTION_FIELDS:
+        raise HTTPException(404, "unknown kind of connection")
+    entries = cfg.get(kind) or []
+    if not entries:
+        raise HTTPException(404, "config.yaml has no such connection to copy")
+    try:
+        settings.adopt(kind, entries[0])
+    except ValueError as problem:
+        raise HTTPException(400, f"The config.yaml settings could not be used: {problem}")
+    await apply_settings()
+    return settings_view()
 
 
 @app.get("/api/settings")
@@ -341,7 +449,7 @@ async def save_qnaps(request: Request):
         settings.set_qnaps(body.get("username", ""), body.get("password", ""), body.get("devices", []))
     except ValueError as problem:
         raise HTTPException(400, str(problem))
-    await apply_qnap_settings()
+    await apply_settings()
     return settings_view()
 
 

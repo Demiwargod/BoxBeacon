@@ -420,13 +420,133 @@ function renderSettings(s, restarting = false) {
         <h2 id="settings-title">Settings</h2>
         <button class="btn close" data-close>Close</button>
       </div>
-      <section id="settings-updates" aria-labelledby="updates-title">${updates}</section>
-      <section id="settings-qnap" aria-labelledby="qnap-title">${qnapForm(s.qnap)}</section>
-      <section aria-labelledby="about-title">
-        <h3 id="about-title">About</h3>
-        <p class="note">Box Beacon v${esc(s.version)} by Demi War Gods Software.</p>
+      <div class="settings-grid">
+        <div class="settings-col">
+          <section id="settings-updates" class="tint-updates" aria-labelledby="updates-title">${updates}</section>
+          <section id="settings-unifi" data-panel="network" aria-labelledby="unifi-title">${unifiForm(s.unifi)}</section>
+        </div>
+        <div class="settings-col">
+          <section id="settings-homeassistant" data-panel="homeassistant" aria-labelledby="homeassistant-title">${haForm(s.homeassistant)}</section>
+          <section id="settings-qnap" data-panel="qnap" aria-labelledby="qnap-title">${qnapForm(s.qnap)}</section>
+        </div>
+      </div>
+      <section class="tint-about backup" aria-labelledby="about-title">
+        <div>
+          <h3 id="about-title">Backup</h3>
+          <p class="note">Download all these settings as a file to keep somewhere safe: addresses, ports, usernames and choices.
+            Passwords, API keys and tokens are <strong>never</strong> included, so the file is safe to email or print.</p>
+          <p class="note">Box Beacon v${esc(s.version)} by Demi War Gods Software.</p>
+        </div>
+        <a class="btn primary" href="/api/settings/backup" download>Download settings backup</a>
       </section>
     </div>`;
+}
+
+// ------------------------------------------------------------------ UniFi and Home Assistant in Settings
+/** A password-style box for a key or token: never filled in, it only says whether one is saved. */
+function secretBox(label, name, saved, hint = "") {
+  return `<label>${label} <input type="password" name="${name}" autocomplete="new-password" spellcheck="false"
+            placeholder="${saved ? "Saved – leave empty to keep it" : esc(hint)}"></label>`;
+}
+
+/**
+ * What config.yaml has for this kind of connection, shown when Settings has none.
+ * Offers to copy it into Settings; keys and passwords are copied on the server, never via the browser.
+ */
+function fromConfigNote(kind, data) {
+  if (data.configured || !data.from_config.length) return "";
+  const c = data.from_config[0];
+  return `<div class="from-config">
+      <p class="note">Set up in <code>config.yaml</code> now: <strong>${esc(c.url)}</strong> (signs in with ${esc(c.sign_in)}).</p>
+      <button type="button" class="btn" data-adopt="${kind}">Manage it here instead</button>
+    </div>`;
+}
+
+/** Buttons under a connection form: Save, and Clear to forget everything saved and start over. */
+function connectionButtons(kind, data, label) {
+  return `<div class="buttons">
+      <button type="submit" class="btn primary">Save</button>
+      <button type="button" class="btn" data-clear="${kind}" title="Forget the ${label} settings and start over">Clear</button>
+    </div>
+    <p class="note result" role="status" data-result="${kind}"></p>`;
+}
+
+/** The UniFi form: the controller's address, then an API key or a username and password. */
+function unifiForm(u) {
+  const byPassword = !u.api_key_saved && !!u.username;
+  return `<h3 id="unifi-title">UniFi network ${u.configured ? pill("ok", "Set up") : ""}</h3>
+    ${fromConfigNote("unifi", u)}
+    <form class="form" data-connection="unifi" autocomplete="off">
+      <label>Address of your UniFi console or server
+        <input type="text" name="url" inputmode="url" autocapitalize="off" spellcheck="false"
+               placeholder="https://192.168.10.5:11443" value="${esc(u.url)}"></label>
+      <fieldset class="choice">
+        <legend>Sign in with</legend>
+        <label class="toggle"><input type="radio" name="method" value="key" ${byPassword ? "" : "checked"}> API key (recommended)</label>
+        <label class="toggle"><input type="radio" name="method" value="password" ${byPassword ? "checked" : ""}> Username and password</label>
+      </fieldset>
+      <div class="by-key" ${byPassword ? "hidden" : ""}>
+        ${secretBox("API key", "api_key", u.api_key_saved, "Paste the key from UniFi")}
+        <p class="note">In UniFi: <strong>Settings → Integrations</strong> (on some versions <strong>Control Plane → Integrations</strong>) → <strong>Create API Key</strong>. It's shown once, so copy it straight away.</p>
+      </div>
+      <div class="by-password" ${byPassword ? "" : "hidden"}>
+        <label>Username <input type="text" name="username" autocapitalize="off" spellcheck="false" value="${esc(u.username)}"></label>
+        ${secretBox("Password", "password", u.password_saved)}
+        <p class="note">Use a <strong>local</strong> UniFi account set to <strong>View Only</strong>, not your Ubiquiti cloud login. This also adds an Internet tile with your connection's health.</p>
+      </div>
+      <label>Site <input type="text" name="site" autocapitalize="off" spellcheck="false" value="${esc(u.site || "default")}"></label>
+      ${connectionButtons("unifi", u, "UniFi")}
+    </form>`;
+}
+
+/** The Home Assistant form: its address and a long-lived access token. */
+function haForm(h) {
+  return `<h3 id="homeassistant-title">Home Assistant ${h.configured ? pill("ok", "Set up") : ""}</h3>
+    ${fromConfigNote("homeassistant", h)}
+    <form class="form" data-connection="homeassistant" autocomplete="off">
+      <label>Address of Home Assistant
+        <input type="text" name="url" inputmode="url" autocapitalize="off" spellcheck="false"
+               placeholder="http://192.168.10.101:8123" value="${esc(h.url)}"></label>
+      ${secretBox("Long-lived access token", "token", h.token_saved, "Paste the token from Home Assistant")}
+      <p class="note">In Home Assistant, signed in as an <strong>administrator</strong>: click your name (bottom left) → <strong>Security</strong> tab → <strong>Long-lived access tokens</strong> → <strong>Create token</strong>, name it Box Beacon, and copy it straight away. An administrator is needed to read the error log.</p>
+      ${connectionButtons("homeassistant", h, "Home Assistant")}
+    </form>`;
+}
+
+/** Redraw one connection's section after a change, and say what happened. */
+function showConnection(kind, data, message) {
+  const forms = { unifi: unifiForm, homeassistant: haForm };
+  document.getElementById(`settings-${kind}`).innerHTML = forms[kind](data[kind]);
+  const result = document.querySelector(`[data-result="${kind}"]`);
+  if (result && message) result.innerHTML = message;
+}
+
+/** Send a connection change to the server: save (PUT), remove (DELETE) or copy from config.yaml (POST). */
+async function changeConnection(kind, method, url, body) {
+  const result = document.querySelector(`[data-result="${kind}"]`);
+  if (result) result.textContent = "Saving…";
+  try {
+    const reply = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const answer = await reply.json().catch(() => ({}));
+    if (!reply.ok) {
+      if (result) result.innerHTML = `${pill("crit", "Not saved")} ${esc(answer.detail || `HTTP ${reply.status}`)}`;
+      return;
+    }
+    lastSettings = answer;
+    const tab = kind === "unifi" ? "Network" : "Home Assistant";
+    const done = method === "DELETE"
+      ? `${pill("ok", "Cleared")} Everything saved here, key included, has been forgotten.${
+          answer[kind].from_config.length ? " The config.yaml settings are being used again." : ""}`
+      : `${pill("ok", "Saved")} Watching it now. It appears on the ${tab} tab within a minute; a wrong address or key shows there as a red tile.`;
+    showConnection(kind, answer, done);
+    refresh();
+  } catch (err) {
+    if (result) result.innerHTML = `${pill("crit", "Not saved")} Couldn't reach Box Beacon (${esc(err.message)}). Try again.`;
+  }
 }
 
 // ------------------------------------------------------------------ QNAP part of Settings
@@ -459,9 +579,26 @@ function qnapForm(q) {
         <p class="note">If your NAS web page uses another port, add it after a colon, e.g. <code>192.168.10.20:8080</code>.</p>
       </fieldset>
       ${fromConfig}
-      <div class="buttons"><button type="submit" class="btn primary">Save QNAP settings</button></div>
+      <div class="buttons">
+        <button type="submit" class="btn primary">Save</button>
+        <button type="button" class="btn" data-clear="qnap" title="Forget the QNAP settings and start over">Clear</button>
+      </div>
       <p id="qnap-result" class="note" role="status"></p>
     </form>`;
+}
+
+/** Forget the QNAP login and all addresses, then show the empty form. */
+async function clearQnaps() {
+  const reply = await fetch("/api/settings/qnap", { method: "DELETE" });
+  const body = await reply.json().catch(() => ({}));
+  if (!reply.ok) {
+    document.getElementById("qnap-result").innerHTML = `${pill("crit", "Not cleared")} ${esc(body.detail || `HTTP ${reply.status}`)}`;
+    return;
+  }
+  lastSettings = body;
+  document.getElementById("settings-qnap").innerHTML = qnapForm(body.qnap);
+  document.getElementById("qnap-result").innerHTML = `${pill("ok", "Cleared")} The QNAP login and addresses have been forgotten.`;
+  refresh();
 }
 
 /** Send the QNAP form to the server; show what happened, in words. */
@@ -521,9 +658,46 @@ document.getElementById("open-settings").addEventListener("click", () => {
 });
 document.getElementById("settings").addEventListener("submit", (ev) => {
   if (ev.target.id === "qnap-form") { ev.preventDefault(); saveQnaps(ev.target); }
+  const kind = ev.target.dataset.connection;
+  if (kind) {
+    ev.preventDefault();
+    const form = ev.target;
+    const body = { url: form.url.value };
+    if (kind === "unifi") {
+      const byKey = form.method.value === "key";
+      Object.assign(body, {
+        api_key: byKey ? form.api_key.value : "",
+        username: byKey ? "" : form.username.value,
+        password: byKey ? "" : form.password.value,
+        site: form.site.value,
+      });
+    } else {
+      body.token = form.token.value;
+    }
+    changeConnection(kind, "PUT", `/api/settings/connection/${kind}`, body);
+  }
+});
+document.getElementById("settings").addEventListener("change", (ev) => {
+  // Show the boxes for the chosen way of signing in to UniFi.
+  if (ev.target.name === "method") {
+    const form = ev.target.form;
+    form.querySelector(".by-key").hidden = ev.target.value !== "key";
+    form.querySelector(".by-password").hidden = ev.target.value !== "password";
+  }
 });
 document.getElementById("settings").addEventListener("click", (ev) => {
   if (ev.target.id === "settings") ev.target.close(); // click outside the window closes it
+  const adopt = ev.target.closest("[data-adopt]");
+  if (adopt) changeConnection(adopt.dataset.adopt, "POST", `/api/settings/connection/${adopt.dataset.adopt}/adopt`);
+  const clear = ev.target.closest("[data-clear]");
+  if (clear) {
+    const kind = clear.dataset.clear;
+    const names = { unifi: "UniFi", homeassistant: "Home Assistant", qnap: "QNAP" };
+    if (confirm(`Clear the ${names[kind]} settings? Box Beacon stops watching them and forgets the saved password, key or token, so you can start over.`)) {
+      if (kind === "qnap") clearQnaps();
+      else changeConnection(kind, "DELETE", `/api/settings/connection/${kind}`);
+    }
+  }
   if (ev.target.closest("#add-nas")) {
     document.getElementById("nas-rows").insertAdjacentHTML("beforeend", qnapRow());
     document.querySelector("#nas-rows .nas-row:last-child .nas-address").focus();

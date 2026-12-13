@@ -143,8 +143,8 @@ def test_qnaps_are_saved_and_watched(client, auth):
     shown = client.put("/api/settings/qnap", headers=auth, json=QNAPS).json()["qnap"]
     assert [d["name"] for d in shown["devices"]] == ["NAS1", "QNAP 192.168.10.21"]
     assert shown["password_saved"] is True
-    assert [c.name for c in main.settings_qnaps] == ["NAS1", "QNAP 192.168.10.21"]
-    assert all(c.source in main.collector_tasks for c in main.settings_qnaps)  # they are running
+    assert [c.name for c in main.running if c.kind == "qnap"] == ["NAS1", "QNAP 192.168.10.21"]
+    assert all(c.source in main.collector_tasks for c in main.running if c.kind == "qnap")  # they are running
 
 
 def test_password_is_never_sent_back(client, auth):
@@ -166,7 +166,7 @@ def test_removing_all_addresses_stops_watching(client, auth):
 
     client.put("/api/settings/qnap", headers=auth, json=QNAPS)
     client.put("/api/settings/qnap", headers=auth, json={**QNAPS, "devices": []})
-    assert main.settings_qnaps == []
+    assert [c for c in main.running if c.kind == "qnap"] == []
 
 
 @pytest.mark.parametrize(
@@ -195,3 +195,143 @@ def test_settings_file_is_private(tmp_path):
     settings = Settings(tmp_path)
     settings.set_qnaps("boxbeacon", "secret", [{"address": "192.168.10.20"}])
     assert stat.S_IMODE((tmp_path / "settings.json").stat().st_mode) == 0o600
+
+
+# ------------------------------------------------------------------ UniFi and Home Assistant in Settings
+UNIFI = {"url": "https://192.168.10.5:11443", "api_key": "unifi-key-123", "site": "default"}
+HA = {"url": "http://192.168.10.101:8123", "token": "eyJhbGciOiJIUzI1NiJ9.abcdefghijklmnop.qrstuvwxyz0123456789"}
+
+
+def kinds_running(main):
+    return sorted(c.kind for c in main.running)
+
+
+def test_connections_need_login(client):
+    assert client.put("/api/settings/connection/unifi", json=UNIFI).status_code == 401
+
+
+def test_unifi_is_saved_watched_and_its_key_kept_secret(client, auth):
+    from app import main
+
+    shown = client.put("/api/settings/connection/unifi", headers=auth, json=UNIFI).json()["unifi"]
+    assert shown["configured"] and shown["api_key_saved"] and shown["url"] == UNIFI["url"]
+    assert "unifi-key-123" not in client.get("/api/settings", headers=auth).text
+    assert "unifi" in kinds_running(main)
+
+
+def test_home_assistant_is_saved_and_watched(client, auth):
+    from app import main
+
+    shown = client.put("/api/settings/connection/homeassistant", headers=auth, json=HA).json()["homeassistant"]
+    assert shown["configured"] and shown["token_saved"]
+    assert HA["token"] not in client.get("/api/settings", headers=auth).text
+    assert "homeassistant" in kinds_running(main)
+
+
+def test_empty_key_keeps_the_saved_one(client, auth):
+    from app import main
+
+    client.put("/api/settings/connection/unifi", headers=auth, json=UNIFI)
+    client.put("/api/settings/connection/unifi", headers=auth, json={**UNIFI, "api_key": "", "site": "home"})
+    entry = dict(main.settings.connection_entries())["unifi"]
+    assert entry["api_key"] == "unifi-key-123" and entry["site"] == "home"
+
+
+def test_switching_unifi_to_username_and_password_drops_the_key(client, auth):
+    from app import main
+
+    client.put("/api/settings/connection/unifi", headers=auth, json=UNIFI)
+    client.put("/api/settings/connection/unifi", headers=auth,
+               json={"url": UNIFI["url"], "username": "boxbeacon", "password": "local-pass-1"})
+    entry = dict(main.settings.connection_entries())["unifi"]
+    assert entry["api_key"] == "" and entry["username"] == "boxbeacon"
+
+
+def test_removing_a_connection_stops_watching_it(client, auth):
+    from app import main
+
+    client.put("/api/settings/connection/homeassistant", headers=auth, json=HA)
+    shown = client.delete("/api/settings/connection/homeassistant", headers=auth).json()["homeassistant"]
+    assert shown["configured"] is False
+    assert "homeassistant" not in kinds_running(main)
+
+
+@pytest.mark.parametrize(
+    "kind, body, problem",
+    [
+        ("unifi", {**UNIFI, "url": "192.168.10.5"}, "not a web address"),
+        ("unifi", {**UNIFI, "url": "ftp://192.168.10.5"}, "not a web address"),
+        ("unifi", {"url": UNIFI["url"]}, "API key"),
+        ("unifi", {"url": UNIFI["url"], "username": "boxbeacon"}, "password"),
+        ("unifi", {**UNIFI, "site": "my site!"}, "site"),
+        ("homeassistant", {**HA, "url": "http://192.168.10.101:99999"}, "not a web address"),
+        ("homeassistant", {"url": HA["url"]}, "token"),
+        ("homeassistant", {**HA, "token": "short"}, "token"),
+    ],
+)
+def test_connection_mistakes_are_explained(client, auth, kind, body, problem):
+    reply = client.put(f"/api/settings/connection/{kind}", headers=auth, json=body)
+    assert reply.status_code == 400 and problem in reply.json()["detail"]
+
+
+def test_unknown_connection_kind(client, auth):
+    assert client.put("/api/settings/connection/printer", headers=auth, json={}).status_code == 404
+
+
+def test_config_connection_can_be_copied_into_settings(client, auth, monkeypatch):
+    from app import main
+
+    monkeypatch.setitem(main.cfg, "homeassistant", [{"name": "Home Assistant", **HA}])
+    view = client.get("/api/settings", headers=auth).json()["homeassistant"]
+    assert view["from_config"] == [{"name": "Home Assistant", "url": HA["url"], "sign_in": "token"}]
+    shown = client.post("/api/settings/connection/homeassistant/adopt", headers=auth).json()["homeassistant"]
+    assert shown["configured"] and shown["token_saved"]
+    assert dict(main.settings.connection_entries())["homeassistant"]["token"] == HA["token"]
+
+
+def test_settings_connection_replaces_the_config_one(client, auth, monkeypatch):
+    # The same UniFi must never be watched twice.
+    from app import main
+    from app.collectors.unifi import UniFiCollector
+
+    from_config = UniFiCollector({"name": "UniFi", "url": "https://old:8443", "api_key": "k"}, main.cfg)
+    monkeypatch.setattr(main, "collectors", [from_config])
+    client.put("/api/settings/connection/unifi", headers=auth, json=UNIFI)
+    unifis = [c for c in main.running if c.kind == "unifi"]
+    assert len(unifis) == 1 and unifis[0] is not from_config and unifis[0].url == UNIFI["url"]
+
+
+# ------------------------------------------------------------------ Clear and Backup
+def test_clear_qnaps_forgets_everything(client, auth):
+    from app import main
+
+    client.put("/api/settings/qnap", headers=auth, json=QNAPS)
+    shown = client.delete("/api/settings/qnap", headers=auth).json()["qnap"]
+    assert shown == {**shown, "username": "", "password_saved": False, "devices": []}
+    assert main.settings.values["qnap"]["password"] == ""
+    assert [c for c in main.running if c.kind == "qnap"] == []
+
+
+def test_backup_needs_login(client):
+    assert client.get("/api/settings/backup").status_code == 401
+
+
+def test_backup_has_settings_but_never_secrets(client, auth):
+    client.put("/api/settings/qnap", headers=auth, json=QNAPS)
+    client.put("/api/settings/connection/unifi", headers=auth, json=UNIFI)
+    client.put("/api/settings/connection/homeassistant", headers=auth, json=HA)
+    reply = client.get("/api/settings/backup", headers=auth)
+    assert reply.status_code == 200
+    assert reply.headers["content-type"].startswith("text/markdown")
+    assert 'filename="Box Beacon settings ' in reply.headers["content-disposition"]
+    text = reply.text
+    for expected in ("192.168.10.20", "192.168.10.21", "8080", "boxbeacon", "NAS1", UNIFI["url"], HA["url"], "API key"):
+        assert expected in text
+    for secret in ("nas-password-1", "unifi-key-123", HA["token"]):
+        assert secret not in text
+
+
+def test_backup_names_cannot_break_the_table(client, auth):
+    client.put("/api/settings/qnap", headers=auth,
+               json={**QNAPS, "devices": [{"name": "Left | Right", "address": "192.168.10.20"}]})
+    assert "Left \\| Right" in client.get("/api/settings/backup", headers=auth).text

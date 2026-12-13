@@ -317,3 +317,33 @@ button.stat.chosen { background: rgba(255, 255, 255, 0.14); border-color: var(--
 #qnap-result { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 @media (max-width: 520px) { .nas-row { grid-template-columns: minmax(0, 1fr) auto; } .nas-row .nas-name { grid-column: 1 / -1; } }
 #nas-rows { display: flex; flex-direction: column; gap: 10px; }
+
+/* ---------- UniFi and Home Assistant in Settings */
+.settings h3 { display: flex; align-items: center; gap: 8px; }
+.settings h3 .pill { font-size: 11px; padding: 2px 8px; }
+.form fieldset.choice { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; }
+.form fieldset.choice legend { width: 100%; }
+.form .toggle { flex-direction: row; color: var(--text); }
+.form input[type="radio"] { width: 18px; height: 18px; accent-color: var(--gold); }
+.form [hidden] { display: none !important; }
+.by-key, .by-password { display: flex; flex-direction: column; gap: 10px; }
+.from-config { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: rgba(245, 180, 0, 0.08); border: 1px solid rgba(245, 180, 0, 0.35); }
+.result:empty { display: none; }
+.result { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* ---------- Settings: two columns, each part on its own colour.
+   UniFi, Home Assistant and QNAP use the same colours as their tabs. */
+dialog.settings { --from: #0c0f15; --to: #141922; width: min(1120px, calc(100vw - 24px)); }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.settings-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.settings section {
+  background: linear-gradient(135deg, var(--from) 0%, var(--to) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.settings section.tint-updates { --from: #2a1f05; --to: #4a3708; border-color: rgba(245, 180, 0, 0.35); }
+.settings section.tint-about { --from: #15181d; --to: #2b3039; }
+.settings section .form input[type="text"], .settings section .form input[type="password"] { background: rgba(0, 0, 0, 0.32); }
+@media (max-width: 900px) { .settings-grid { grid-template-columns: minmax(0, 1fr); } }
+.settings section.backup { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.settings section.backup > div { flex: 1 1 320px; display: flex; flex-direction: column; gap: 6px; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }

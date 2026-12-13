@@ -3,14 +3,15 @@ Settings you can change from the dashboard, kept between restarts.
 
 What it does:
     Holds the choices made on the Settings window: whether updates install
-    themselves, and the QNAP storage to watch (one login, any number of
-    addresses). Also what the updater last reported, and the "check now" /
+    themselves, and what to watch: the UniFi network, Home Assistant, and QNAP
+    storage (one login, any number of addresses). Anything set up here takes
+    the place of the same kind of entry in config.yaml. Also what the updater last reported, and the "check now" /
     "update now" requests waiting for it. Everything is saved to
     settings.json in the data folder, so it survives restarts and updates.
 
-    The QNAP password is kept in that file (readable only by Box Beacon) and
-    is never sent back to the browser: the Settings window only learns
-    whether one has been saved.
+    Passwords, keys and tokens are kept in that file (readable only by Box
+    Beacon) and are never sent back to the browser: the Settings window only
+    learns whether one has been saved.
 
 What uses it:
     app/main.py - the Settings window's API and the updater's API.
@@ -26,6 +27,7 @@ import os
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # If the updater has not been in touch for this long, the Settings window
 # says it is not running. It normally checks in every 5 minutes.
@@ -37,12 +39,33 @@ DEFAULTS = {
     "update_requested": False,  # someone pressed "Update now"
     "updater": {},  # the updater's last report
     "qnap": {"username": "", "password": "", "devices": []},  # QNAPs added in Settings
+    "unifi": {"url": "", "api_key": "", "username": "", "password": "", "site": "default"},
+    "homeassistant": {"url": "", "token": ""},
 }
+
+# The secret fields of each connection: never sent to the browser, and kept if left empty.
+SECRETS = {"unifi": ("api_key", "password"), "homeassistant": ("token",)}
 
 MAX_QNAPS = 20
 # A NAS address: an IP address or a name, optionally with http:// or https://
 # in front and :port after, e.g. 192.168.10.20, nas.local:8080, https://10.0.0.5:5001
 ADDRESS = re.compile(r"^(?:(https?)://)?([A-Za-z0-9][A-Za-z0-9.-]{0,252})(?::(\d{1,5}))?/?$")
+
+
+def check_web_address(text: str, example: str) -> str:
+    """Check a web address such as https://192.168.10.5:11443 and return it tidied up.
+
+    Raises ValueError saying what is wrong, with an example of a good one.
+    """
+    text = str(text or "").strip().rstrip("/")
+    parts = urlsplit(text)
+    try:
+        port_ok = parts.port is None or 1 <= parts.port <= 65535
+    except ValueError:  # a port that is not a number, or too big
+        port_ok = False
+    if parts.scheme not in ("http", "https") or not parts.hostname or not port_ok or " " in text or parts.path not in ("",):
+        raise ValueError(f"'{text}' is not a web address. Use the address you open it with, e.g. {example}.")
+    return text
 
 
 def parse_address(text: str) -> dict:
@@ -125,7 +148,145 @@ class Settings:
                 "password_saved": bool(self.values["qnap"]["password"]),  # never the password itself
                 "devices": self.values["qnap"]["devices"],
             },
+            "unifi": self.safe_view("unifi"),
+            "homeassistant": self.safe_view("homeassistant"),
         }
+
+    def safe_view(self, kind: str) -> dict:
+        """A connection's settings for the browser: secrets replaced by whether one is saved."""
+        values = dict(self.values[kind])
+        for secret in SECRETS[kind]:
+            values[f"{secret}_saved"] = bool(values.pop(secret))
+        values["configured"] = bool(values["url"])
+        return values
+
+    # ------------------------------------------------------------ UniFi and Home Assistant
+    def set_unifi(self, url: str, api_key: str = "", username: str = "", password: str = "", site: str = "") -> None:
+        """Check and save the UniFi connection. Empty key or password boxes keep what was saved.
+
+        Sign-in is either an API key, or a username and password: whichever is
+        filled in now wins, and the other kind is cleared so it cannot linger.
+        """
+        url = check_web_address(url, "https://192.168.10.5:11443")
+        old = self.values["unifi"]
+        username = str(username or "").strip()
+        if api_key:
+            sign_in = {"api_key": str(api_key).strip(), "username": "", "password": ""}
+        elif username:
+            new_password = str(password or "") or (old["password"] if username == old["username"] else "")
+            if not new_password:
+                raise ValueError("Enter the UniFi password for that username.")
+            sign_in = {"api_key": "", "username": username, "password": new_password}
+        elif old["api_key"]:
+            sign_in = {"api_key": old["api_key"], "username": "", "password": ""}
+        else:
+            raise ValueError("Enter a UniFi API key, or a username and password.")
+        site = str(site or "").strip() or "default"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", site):
+            raise ValueError("The site name is usually 'default'. Use letters, numbers, - or _ only.")
+        self.values["unifi"] = {"url": url, **sign_in, "site": site}
+        self.save()
+
+    def set_homeassistant(self, url: str, token: str = "") -> None:
+        """Check and save the Home Assistant connection. An empty token box keeps the saved one."""
+        url = check_web_address(url, "http://192.168.10.101:8123")
+        token = str(token or "").strip() or self.values["homeassistant"]["token"]
+        if not token:
+            raise ValueError("Enter a Home Assistant long-lived access token.")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{20,1000}", token):
+            raise ValueError("That doesn't look like a Home Assistant token. Copy the whole token, with no spaces.")
+        self.values["homeassistant"] = {"url": url, "token": token}
+        self.save()
+
+    def forget(self, kind: str) -> None:
+        """Stop watching a connection set up in Settings (config.yaml is used again, if it has one)."""
+        self.values[kind] = json.loads(json.dumps(DEFAULTS[kind]))
+        self.save()
+
+    def adopt(self, kind: str, entry: dict) -> None:
+        """Copy a connection from config.yaml into Settings, secrets and all, without them visiting the browser."""
+        if kind == "unifi":
+            self.set_unifi(entry.get("url", ""), entry.get("api_key", ""), entry.get("username", ""),
+                           entry.get("password", ""), entry.get("site", "default"))
+        else:
+            self.set_homeassistant(entry.get("url", ""), entry.get("token", ""))
+
+    def backup_markdown(self, version: str, made_at: float, from_config: dict) -> str:
+        """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
+
+        Passwords, API keys and tokens are left out on purpose: the file only says
+        whether one is saved, so it is safe to email or print. `from_config`
+        lists what config.yaml watches as well (names and addresses only).
+        """
+        def cell(value) -> str:
+            """Make any text safe inside a Markdown table cell."""
+            return str(value).replace("|", "\\|").replace("\n", " ").strip() or "–"
+
+        def saved(flag: bool) -> str:
+            return "saved on the Box Beacon machine (not in this file)" if flag else "not set"
+
+        when = time.strftime("%d %B %Y at %H:%M", time.localtime(made_at))
+        unifi, ha, qnap = self.values["unifi"], self.values["homeassistant"], self.values["qnap"]
+        lines = [
+            "# Box Beacon settings",
+            "",
+            f"Made on {when} from Box Beacon v{version}.",
+            "",
+            "Passwords, API keys and tokens are **never** included. To rebuild from this file,",
+            "type the settings below into Settings again and add the secrets from where you keep them.",
+            "",
+            "## Updates",
+            "",
+            f"- Install new versions automatically: **{'on' if self.values['auto_update'] else 'off'}**",
+            "",
+            "## UniFi network",
+            "",
+        ]
+        if unifi["url"]:
+            method = "API key" if unifi["api_key"] else "username and password"
+            lines += [
+                "| Setting | Value |", "| --- | --- |",
+                f"| Address | {cell(unifi['url'])} |",
+                f"| Signs in with | {method} |",
+                *([f"| Username | {cell(unifi['username'])} |"] if unifi["username"] else []),
+                f"| {'API key' if unifi['api_key'] else 'Password'} | {saved(True)} |",
+                f"| Site | {cell(unifi['site'])} |",
+            ]
+        else:
+            lines.append("Not set up in Settings.")
+        lines += ["", "## Home Assistant", ""]
+        if ha["url"]:
+            lines += ["| Setting | Value |", "| --- | --- |",
+                      f"| Address | {cell(ha['url'])} |", f"| Token | {saved(bool(ha['token']))} |"]
+        else:
+            lines.append("Not set up in Settings.")
+        lines += ["", "## QNAP storage", ""]
+        if qnap["devices"]:
+            lines += [f"- Username: **{cell(qnap['username'])}**", f"- Password: {saved(bool(qnap['password']))}", "",
+                      "| Name | IP address | Port | Connection |", "| --- | --- | --- | --- |"]
+            lines += [f"| {cell(d['name'])} | {cell(d['host'])} | {d['port']} | {'https' if d['ssl'] else 'http'} |"
+                      for d in qnap["devices"]]
+        else:
+            lines.append("Not set up in Settings.")
+        extra = [f"- {kind}: {cell(item)}" for kind, items in from_config.items() for item in items]
+        if extra:
+            lines += ["", "## Also in config.yaml", "",
+                      "These are set in the `config.yaml` file on the Box Beacon machine, not in Settings:", "", *extra]
+        return "\n".join(lines) + "\n"
+
+    def connection_entries(self) -> list[tuple[str, dict]]:
+        """UniFi and Home Assistant from Settings, in the same shape as config.yaml entries."""
+        entries = []
+        unifi = self.values["unifi"]
+        if unifi["url"]:
+            entries.append(("unifi", {"name": "UniFi", "url": unifi["url"], "api_key": unifi["api_key"],
+                                      "username": unifi["username"], "password": unifi["password"],
+                                      "site": unifi["site"], "verify_ssl": False, "unifi_os": "auto"}))
+        ha = self.values["homeassistant"]
+        if ha["url"]:
+            entries.append(("homeassistant", {"name": "Home Assistant", "url": ha["url"], "token": ha["token"],
+                                              "verify_ssl": False, "ignore_entities": ["sensor.*_firmware"]}))
+        return entries
 
     # ------------------------------------------------------------ QNAP storage
     def set_qnaps(self, username: str, password: str, devices: list) -> None:
