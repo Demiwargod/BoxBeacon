@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
 ### Fixed
 - The updater now waits for Box Beacon to come back before reporting, and
   keeps trying for up to 2 minutes. Before, a report sent while Box Beacon
