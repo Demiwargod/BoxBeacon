@@ -9,6 +9,16 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Fixed
+- The updater now waits for Box Beacon to come back before reporting, and
+  keeps trying for up to 2 minutes. Before, a report sent while Box Beacon
+  was restarting was lost: Settings kept showing "Installing" and a pressed
+  Update now was retried every 5 minutes.
+- The updater refuses a release whose version inside does not match its
+  name, before building anything, and says why. Such a release used to be
+  installed, judged a failure and removed again.
+- The updater's log lines now appear as they happen, each with its own time.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
