@@ -10,10 +10,22 @@ features, and PATCH fixes bugs.
 ## [Unreleased]
 
 ### Added
+- Settings window, opened with the cog in the top right corner. Shows the
+  running version and controls updates: install automatically (on by
+  default), Check now and Update now.
+- Automatic updates: run `sudo python3 updater/boxbeacon_update.py install`
+  once and Box Beacon checks hourly for a newly published version, installs
+  it, makes sure it starts, and goes back to the previous version if it does
+  not. Hand-edited files are never overwritten: the update waits and
+  Settings says which files are in the way.
+- `BOXBEACON_PORT` in `.env` sets the dashboard's port, for machines where
+  another app already uses 8080. No need to edit `docker-compose.yml`.
 - Box Beacon logo: a lighthouse on a six-port network switch. Shown in the
   dashboard header and the browser tab; SVG and PNG files in `assets/`.
 
 ### Changed
+- The example settings now name the dashboard "Box Beacon" instead of
+  "Home Lab".
 - New dashboard look: each device type has a folder-shaped tab in its own
   dark colour, and the open tab joins a panel of the same colour. The tab row
   lines up exactly with the panel, and scrolls sideways on phones. The page
@@ -34,6 +46,10 @@ features, and PATCH fixes bugs.
   noncommercial purposes; no copying, sharing, changing or commercial use
   without a separate licence (was MIT). Copyright: Demi War Gods Software.
 - Docker images are now published only for tagged releases.
+
+### Fixed
+- The Close button in a device's detail window now closes it. Clicking
+  anywhere inside the window used to reopen it straight away.
 
 ### Security
 - Login is now compulsory. Until `UI_USERNAME` and a `UI_PASSWORD` of at

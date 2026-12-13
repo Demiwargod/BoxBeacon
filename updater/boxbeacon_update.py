@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""
+Box Beacon updater - keeps a Box Beacon install on the newest published version.
+
+What it does:
+    Runs every 5 minutes (a systemd timer starts it). Each time it:
+      1. asks the Box Beacon dashboard what to do: are automatic updates on,
+         and has anyone pressed "Check now" or "Update now" in Settings?
+      2. once an hour (or straight away after "Check now") asks GitHub for the
+         newest published release;
+      3. if that release is newer and updates are allowed, switches this
+         folder to the release and rebuilds Box Beacon with Docker Compose;
+      4. checks the new version is answering. If it is not, it goes back to
+         the version that was running before and rebuilds that.
+      5. tells the dashboard what it found and did, for the Settings window.
+
+    It never touches .env, config/config.yaml or your data. If files that come
+    with Box Beacon have been edited by hand, it stops and says which ones,
+    rather than overwrite your changes.
+
+What uses it:
+    A systemd timer, set up once with:
+        sudo python3 updater/boxbeacon_update.py install
+    You can also run it by hand:  python3 updater/boxbeacon_update.py run
+
+What it needs:
+    Python 3 (built into Raspberry Pi OS), git and Docker Compose, and the
+    .env file next to docker-compose.yml (for AGENT_TOKEN and the port).
+    Only the Python standard library is used, so there is nothing to install.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+# The Box Beacon folder: this file lives in <folder>/updater/.
+FOLDER = Path(__file__).resolve().parent.parent
+STATE_FILE = FOLDER / ".updater-state.json"
+REPO = os.environ.get("BOXBEACON_UPDATE_REPO", "Demiwargod/BoxBeacon")
+GITHUB_CHECK_EVERY_SECONDS = 60 * 60  # once an hour
+TIMER_EVERY_MINUTES = 5
+HEALTH_WAIT_SECONDS = 5 * 60  # how long a new version gets to start answering
+BUILD_TIMEOUT_SECONDS = 45 * 60  # building on a Pi can be slow
+SERVICE_NAME = "boxbeacon-updater"
+
+
+# ------------------------------------------------------------------ small helpers (tested)
+def version_tuple(text: str) -> tuple[int, ...]:
+    """Turn "v0.2.10" into (0, 2, 10) so versions compare as numbers, not text."""
+    parts = str(text).strip().lstrip("vV").split(".")
+    return tuple(int(p) if p.isdigit() else 0 for p in parts)
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """Read KEY=value lines from a .env file, ignoring comments and blank lines."""
+    values: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def time_to_check_github(last_check: float, now: float, check_now: bool) -> bool:
+    """True when it is time to ask GitHub again: hourly, or straight away on request."""
+    return check_now or now - last_check >= GITHUB_CHECK_EVERY_SECONDS
+
+
+def should_update(current: str, latest: str, auto_update: bool, update_now: bool, failed_before: str = "") -> bool:
+    """True when a newer release exists and updating is allowed (automatic, or asked for).
+
+    A release that already failed to install is not tried again automatically,
+    or a broken release would be rebuilt every 5 minutes. "Update now" still tries.
+    """
+    if not latest or version_tuple(latest) <= version_tuple(current):
+        return False
+    if update_now:
+        return True
+    return auto_update and latest != failed_before
+
+
+# ------------------------------------------------------------------ talking to things
+def call_dashboard(port: str, token: str, method: str, path: str, body: dict | None = None) -> dict:
+    """Send one request to the Box Beacon dashboard on this machine and return its JSON reply."""
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=data,
+        method=method,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=15) as reply:
+        return json.loads(reply.read() or b"{}")
+
+
+def newest_release() -> tuple[str, str]:
+    """Ask GitHub for the newest published release: returns (version, web page)."""
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{REPO}/releases/latest",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "boxbeacon-updater"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as reply:
+        release = json.loads(reply.read())
+    return str(release["tag_name"]), str(release.get("html_url", ""))
+
+
+def run_command(*command: str, timeout: int = 300) -> str:
+    """Run a command in the Box Beacon folder; raise an error with its output if it fails."""
+    result = subprocess.run(command, cwd=FOLDER, capture_output=True, text=True, timeout=timeout)
+    if result.returncode != 0:
+        output = (result.stderr or result.stdout).strip().splitlines()
+        raise RuntimeError(f"{' '.join(command[:3])} failed: {output[-1] if output else 'no output'}")
+    return result.stdout.strip()
+
+
+def edited_files() -> list[str]:
+    """Files that come with Box Beacon but have been changed by hand (your own files don't count)."""
+    output = run_command("git", "status", "--porcelain", "--untracked-files=no")
+    # Each line is a two-letter code, a space, then the file name.
+    return [line.split(maxsplit=1)[1] for line in output.splitlines() if line.strip()]
+
+
+def wait_until_running(port: str, version: str) -> bool:
+    """Wait for the dashboard to answer with the expected version."""
+    deadline = time.time() + HEALTH_WAIT_SECONDS
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as reply:
+                if version_tuple(json.loads(reply.read()).get("version", "")) == version_tuple(version):
+                    return True
+        except Exception:
+            pass  # still starting
+        time.sleep(10)
+    return False
+
+
+def switch_to(tag: str) -> None:
+    """Move this folder to a release (or commit) and rebuild Box Beacon from it."""
+    run_command("git", "-c", "advice.detachedHead=false", "checkout", "--quiet", tag)
+    run_command("docker", "compose", "up", "-d", "--build", "--remove-orphans", timeout=BUILD_TIMEOUT_SECONDS)
+
+
+def update_to(tag: str, port: str) -> tuple[str, str]:
+    """Install a release. Returns (state, message) for the Settings window."""
+    changed = edited_files()
+    if changed:
+        return "blocked", f"Not updated: these files were changed by hand: {', '.join(changed)}. Undo with: git checkout -- <file>"
+    before = run_command("git", "rev-parse", "HEAD")
+    run_command("git", "fetch", "--tags", "--force", "--quiet", "origin", timeout=600)
+    print(f"[updater] installing {tag}")
+    try:
+        switch_to(tag)
+        if wait_until_running(port, tag):
+            return "updated", f"Updated to {tag}."
+        problem = "it did not start answering in time"
+    except Exception as err:
+        problem = str(err)
+    print(f"[updater] {tag} failed ({problem}); going back")
+    try:
+        switch_to(before)
+        return "failed", f"Update to {tag} failed ({problem}). Went back to the version that was running."
+    except Exception as err:
+        return "failed", f"Update to {tag} failed ({problem}), and going back also failed ({err}). Run: docker compose up -d --build"
+
+
+# ------------------------------------------------------------------ one visit
+def run() -> int:
+    """Do one visit: ask, check, maybe update, report. Returns 0 if all went to plan."""
+    env = read_env(FOLDER / ".env")
+    port = env.get("BOXBEACON_PORT", "8080") or "8080"
+    token = env.get("AGENT_TOKEN", "")
+    if not token:
+        print("[updater] AGENT_TOKEN is not set in .env - cannot talk to the dashboard")
+        return 1
+
+    try:
+        plan = call_dashboard(port, token, "GET", "/api/updater/instructions")
+    except Exception as err:
+        print(f"[updater] the dashboard did not answer ({err}); will try again next time")
+        return 1
+
+    state = read_state()
+    now = time.time()
+    report: dict = {}
+    if time_to_check_github(state.get("last_check", 0), now, plan.get("check_now", False)):
+        try:
+            latest, url = newest_release()
+            state.update(latest=latest, latest_url=url, last_check=now)
+            STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+            report.update(checked_at=now)
+        except urllib.error.HTTPError as err:
+            if err.code == 404:  # GitHub answers 404 until the first release is published
+                state.update(last_check=now)
+                STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+                report.update(checked_at=now)
+            else:
+                report.update(state="error", message=f"GitHub said HTTP {err.code} when checking for updates.")
+        except Exception as err:
+            report.update(state="error", message=f"Could not reach GitHub to check for updates ({err}).")
+
+    latest = state.get("latest", "")
+    report.update(latest=latest, latest_url=state.get("latest_url", ""))
+    current = plan.get("version", "")
+    if should_update(current, latest, plan.get("auto_update", True), plan.get("update_now", False), state.get("failed", "")):
+        try:
+            call_dashboard(port, token, "POST", "/api/updater/report", {**report, "state": "updating", "message": f"Installing {latest}…"})
+        except Exception:
+            pass  # only a progress note; carry on with the update
+        result, message = update_to(latest, port)
+        state["failed"] = latest if result == "failed" else ""
+        STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+        report.update(state=result, message=message)
+    elif "state" not in report:
+        if latest and version_tuple(latest) > version_tuple(current):
+            why = " It failed to install last time; press Update now to try again." if latest == state.get("failed") else ""
+            report.update(state="update_available", message=f"{latest} is available.{why}")
+        else:
+            report.update(state="up_to_date", message="You have the newest version.")
+
+    print(f"[updater] {report.get('state')}: {report.get('message')}")
+    try:
+        call_dashboard(port, token, "POST", "/api/updater/report", report)
+    except Exception as err:
+        print(f"[updater] could not tell the dashboard ({err})")
+    return 0 if report.get("state") not in ("failed", "blocked", "error") else 1
+
+
+def read_state() -> dict:
+    """Read the updater's own small memory file (when it last checked, what it found)."""
+    try:
+        value = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# ------------------------------------------------------------------ setting up the timer
+def install() -> int:
+    """Set up the systemd timer that runs this every 5 minutes. Needs sudo."""
+    if os.geteuid() != 0:
+        print("Please run with sudo:  sudo python3 updater/boxbeacon_update.py install")
+        return 1
+    owner = FOLDER.stat().st_uid
+    user = __import__("pwd").getpwuid(owner).pw_name  # the person who owns the Box Beacon folder
+    service = f"""[Unit]
+Description=Box Beacon updater
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={user}
+WorkingDirectory={FOLDER}
+ExecStart={sys.executable} {Path(__file__).resolve()} run
+"""
+    timer = f"""[Unit]
+Description=Run the Box Beacon updater every {TIMER_EVERY_MINUTES} minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={TIMER_EVERY_MINUTES}min
+
+[Install]
+WantedBy=timers.target
+"""
+    Path(f"/etc/systemd/system/{SERVICE_NAME}.service").write_text(service, encoding="utf-8")
+    Path(f"/etc/systemd/system/{SERVICE_NAME}.timer").write_text(timer, encoding="utf-8")
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "enable", "--now", f"{SERVICE_NAME}.timer"], check=True)
+    print(f"Done. The updater runs every {TIMER_EVERY_MINUTES} minutes as '{user}' and checks for new versions hourly.")
+    print(f"See what it did with:  journalctl -u {SERVICE_NAME} -n 20")
+    return 0
+
+
+def uninstall() -> int:
+    """Remove the systemd timer. Needs sudo."""
+    if os.geteuid() != 0:
+        print("Please run with sudo:  sudo python3 updater/boxbeacon_update.py uninstall")
+        return 1
+    subprocess.run(["systemctl", "disable", "--now", f"{SERVICE_NAME}.timer"], check=False)
+    for suffix in ("service", "timer"):
+        Path(f"/etc/systemd/system/{SERVICE_NAME}.{suffix}").unlink(missing_ok=True)
+    subprocess.run(["systemctl", "daemon-reload"], check=False)
+    print("The updater has been removed. Box Beacon itself is untouched.")
+    return 0
+
+
+if __name__ == "__main__":
+    actions = {"run": run, "install": install, "uninstall": uninstall}
+    choice = sys.argv[1] if len(sys.argv) > 1 else ""
+    if choice not in actions:
+        print("Use one of:  run | install | uninstall")
+        sys.exit(2)
+    sys.exit(actions[choice]())
