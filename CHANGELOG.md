@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
 ### Added
 - QNAP storage in Settings: enter one QNAP username and password and the IP
   address of each NAS, with + Add another NAS for more, then Save. Box
