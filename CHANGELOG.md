@@ -9,6 +9,23 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- QNAP storage in Settings: enter one QNAP username and password and the IP
+  address of each NAS, with + Add another NAS for more, then Save. Box
+  Beacon starts watching them straight away, without a restart. Mistakes
+  (a mistyped address, a missing password) are explained and nothing is
+  saved until they are fixed. The password is never sent back to the
+  browser.
+- Update progress in Settings: while a new version installs, a progress bar
+  shows the step (Downloading, Building, Restarting, Checking), how long it
+  has been running and how long building usually takes on this machine.
+  The window keeps going while Box Beacon restarts, and the dashboard
+  reloads itself on the new version when the update finishes.
+
+### Fixed
+- A QNAP that gives no usable answer now says to check the address and
+  port, instead of showing a confusing internal error.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

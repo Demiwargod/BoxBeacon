@@ -119,7 +119,11 @@ homeassistant:
 
 ### QNAP storage
 
-Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user, and put its password in `.env` as `QNAP_PASSWORD`.
+Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user. Use the same username and password on every NAS.
+
+**The easy way – in Settings:** open **Settings** (the cog, top right). Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear on the QNAP tab within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.10.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
+
+**Or in `config.yaml`**, which also lets each NAS have its own login: put the password in `.env` as `QNAP_PASSWORD`, then:
 
 ```yaml
 qnap:
@@ -176,7 +180,7 @@ Each type of device has its own tab along the top, shaped like a folder divider 
 - **Tap a tile** to open its details in a window. Tap **Close**, tap outside the window or open another tab to close it.
 - **Only show problems** on a type's tab hides everything that is green.
 - **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them.
-- **Settings** – the cog in the top right corner. It shows the version you are running and lets you control updates; see [Updating](#updating).
+- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you add your QNAP storage (see [QNAP storage](#qnap-storage)).
 - **On a phone** the tabs scroll sideways; swipe them to see the rest.
 
 Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ? Unknown), so nothing depends on colour alone. The dashboard updates itself every few seconds; there is no need to refresh the page.
@@ -249,6 +253,8 @@ Open **Settings** (the cog, top right) to see what it found and did:
 - **Install new versions automatically** – untick to only install when you press **Update now**.
 - **Check now** – look for a new version straight away instead of waiting for the hour.
 - **Update now** – install the newest version now.
+
+While an update installs, Settings shows a progress bar with the step it is on (Downloading, Building, Restarting, Checking) and how long it has been running. Building takes longest on a Raspberry Pi, usually a few minutes; Box Beacon times each build so the next estimate is closer. The dashboard drops out for a few seconds while it restarts, then reloads by itself on the new version.
 
 The updater picks up a button press within 5 minutes. To see its log: `journalctl -u boxbeacon-updater -n 20`. To remove it: `sudo python3 updater/boxbeacon_update.py uninstall`.
 
