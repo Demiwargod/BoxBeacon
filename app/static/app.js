@@ -26,6 +26,9 @@ const HELP = {
 let state = null;
 let events = [];
 let onlyProblems = false;
+// When set ("crit", "warn", "ok" or "unknown"), the Overview shows only devices
+// and recent changes with that status. Clicking a total box sets it.
+let statusFilter = null;
 let timer = null;
 
 // The first tab sits on top of the second, the second on top of the third,
@@ -89,7 +92,9 @@ function renderHeader() {
   document.title = state.title;
   document.getElementById("title").textContent = state.title;
   const overall = document.getElementById("overall");
-  overall.className = `pill ${state.overall}`;
+  overall.className = `pill pill-button ${state.overall}`;
+  const worst = state.counts.crit ? "crit" : state.counts.warn ? "warn" : null;
+  overall.title = worst ? `Show ${WORD[worst].toLowerCase()} devices on the Overview` : "Open the Overview";
   const problems = state.counts.crit + state.counts.warn;
   overall.textContent = `${ICON[state.overall]} ${
     state.overall === "ok" ? "All good" : problems ? `${problems} issue${problems > 1 ? "s" : ""}` : WORD[state.overall]
@@ -135,15 +140,21 @@ function renderTabs(active) {
 /** Build the Overview: the four totals, a heat map grouped by type, and recent changes. */
 function renderOverview() {
   const c = state.counts;
+  // The four totals are buttons: press one to show only that status, press it again to show all.
   const stats = ["crit", "warn", "ok", "unknown"]
-    .map((s) => `<div class="stat"><span class="num">${c[s]}</span><span class="lbl">${dot(s)} ${WORD[s]}</span></div>`)
+    .map(
+      (s) => `<button type="button" class="stat ${statusFilter === s ? "chosen" : ""}" data-filter="${s}"
+                aria-pressed="${statusFilter === s}" title="${statusFilter === s ? "Show all devices" : `Show only ${WORD[s].toLowerCase()}`}">
+                <span class="num">${c[s]}</span><span class="lbl">${dot(s)} ${WORD[s]}</span></button>`
+    )
     .join("");
+  const shown = (d) => !statusFilter || d.status === statusFilter;
 
   const groups = state.categories
-    .filter((cat) => cat.count)
+    .filter((cat) => state.devices.some((d) => d.category === cat.key && shown(d)))
     .map((cat) => {
-      const tiles = state.devices
-        .filter((d) => d.category === cat.key)
+      const members = state.devices.filter((d) => d.category === cat.key && shown(d));
+      const tiles = members
         .map(
           (d) => `<button class="tile ${esc(d.status)}" data-device="${esc(d.id)}"
                     title="${esc(d.name)} - ${WORD[d.status]}: ${esc(d.summary)}">
@@ -152,8 +163,9 @@ function renderOverview() {
                   </button>`
         )
         .join("");
+      const count = statusFilter ? `${members.length} of ${cat.count}` : cat.count;
       return `<h2><span class="chip" data-panel="${esc(cat.key)}" aria-hidden="true"></span>
-              <a href="#${esc(cat.key)}">${esc(cat.label)}</a> <span class="muted">${cat.count}</span></h2>
+              <a href="#${esc(cat.key)}">${esc(cat.label)}</a> <span class="muted">${count}</span></h2>
               <div class="heatmap">${tiles}</div>`;
     })
     .join("");
@@ -162,8 +174,14 @@ function renderOverview() {
     .map((s) => `<span>${dot(s)} ${WORD[s]}</span>`)
     .join("")}</div>`;
 
-  const eventRows = events.length
-    ? events
+  const filterBar = statusFilter
+    ? `<div class="filter-bar" role="status">Showing only ${pill(statusFilter)} devices and changes
+         <button type="button" class="btn" data-filter="all">Show all</button></div>`
+    : "";
+
+  const shownEvents = events.filter((e) => !statusFilter || e.new_status === statusFilter);
+  const eventRows = shownEvents.length
+    ? shownEvents
         .map(
           (e) => `<div class="event"><span class="when">${clock(e.ts)}</span>
                   <span class="what"><strong>${esc(e.device_name)}</strong>
@@ -171,14 +189,19 @@ function renderOverview() {
                   <span class="muted">${esc(e.summary)}</span></span></div>`
         )
         .join("")
-    : `<div class="event"><span></span><span class="muted">No changes yet.</span></div>`;
+    : `<div class="event"><span></span><span class="muted">${statusFilter ? `No recent changes to ${WORD[statusFilter].toLowerCase()}.` : "No changes yet."}</span></div>`;
 
-  const body = state.devices.length
-    ? `${groups}${legend}`
-    : `<div class="empty-state">Nothing is being monitored yet.<br>Edit <code>config/config.yaml</code> and start an agent - see the README.</div>`;
+  let body;
+  if (!state.devices.length) {
+    body = `<div class="empty-state">Nothing is being monitored yet.<br>Edit <code>config/config.yaml</code> and start an agent - see the README.</div>`;
+  } else if (!groups) {
+    body = `<div class="empty-state">${dot(statusFilter)} No devices are ${WORD[statusFilter].toLowerCase()} right now.</div>`;
+  } else {
+    body = `${groups}${legend}`;
+  }
 
-  return `<section class="stats" aria-label="Totals">${stats}</section>
-          ${body}
+  return `<section class="stats" aria-label="Totals - press one to show only that status">${stats}</section>
+          ${filterBar}${body}
           <h2>Recent changes</h2><div class="events">${eventRows}</div>`;
 }
 
@@ -368,6 +391,24 @@ document.getElementById("settings").addEventListener("change", (ev) => {
 document.addEventListener("click", async (ev) => {
   const tab = ev.target.closest("[data-tab]");
   if (tab) { location.hash = tab.dataset.tab; return; }
+
+  // A total box on the Overview: show only that status, or everything again.
+  const filter = ev.target.closest("[data-filter]");
+  if (filter) {
+    const chosen = filter.dataset.filter;
+    statusFilter = chosen === "all" || chosen === statusFilter ? null : chosen;
+    render();
+    return;
+  }
+
+  // The issues pill at the top: open the Overview showing the worst problems.
+  if (ev.target.closest("#overall")) {
+    statusFilter = state.counts.crit ? "crit" : state.counts.warn ? "warn" : null;
+    if (currentTab() === "overview") render();
+    else location.hash = "overview";
+    document.getElementById("main").focus({ preventScroll: true });
+    return;
+  }
 
   // Close first: buttons inside the detail window must never reopen it.
   if (ev.target.closest("[data-close]")) { ev.target.closest("dialog")?.close(); return; }
