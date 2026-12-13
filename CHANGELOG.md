@@ -9,7 +9,14 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
+- Press a total on the Overview (Critical, Warning, OK or Unknown) to show
+  only those devices and recent changes; press it again or Show all to
+  clear it.
+- The issues badge at the top right opens the Overview showing only the
+  critical devices (or the warnings, if nothing is critical).
 - Settings window, opened with the cog in the top right corner. Shows the
   running version and controls updates: install automatically (on by
   default), Check now and Update now.

@@ -170,6 +170,8 @@ ping:
 Each type of device has its own tab along the top, shaped like a folder divider and in its own colour. The tab you open joins the panel below it, and the panel takes the same colour, so you can always see where you are.
 
 - **Overview** shows every device as a tile, grouped by type. The coloured square beside each group's name matches that type's tab.
+- **Filter by status:** press one of the four totals at the top of the Overview (Critical, Warning, OK, Unknown) to show only those devices and their recent changes. Press it again, or **Show all**, to see everything.
+- **The issues badge** at the top right (for example **✕ 7 issues**) takes you to the Overview showing only the critical devices, or the warnings if nothing is critical.
 - **The badge on a tab** shows how many devices of that type have problems, in the colour of the worst one: ✕ red for critical, ! amber for a warning. With no problems it shows how many devices there are. A grey tab with **0** has nothing set up yet; open it to see how to add one.
 - **Tap a tile** to open its details in a window. Tap **Close**, tap outside the window or open another tab to close it.
 - **Only show problems** on a type's tab hides everything that is green.

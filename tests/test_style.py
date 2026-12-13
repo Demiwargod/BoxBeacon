@@ -44,3 +44,9 @@ def test_page_has_tabs_and_panel_in_one_cabinet():
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     cabinet = page.index('class="cabinet"')
     assert cabinet < page.index('id="tabs"') < page.index('id="main"')
+
+
+def test_issues_badge_is_a_button():
+    # It opens the Overview filtered to the worst problems, so it must be pressable by keyboard too.
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<button id="overall"' in page
