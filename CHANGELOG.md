@@ -9,6 +9,14 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- Single sign-on through Cloudflare Access: set `CF_ACCESS_TEAM_DOMAIN` and
+  `CF_ACCESS_AUD` in `.env` and anyone Cloudflare Access lets in needs no
+  Box Beacon password. Every visit's Cloudflare pass is checked (signature,
+  application, team and expiry), so it cannot be faked. The local address
+  still asks for the password, or can be turned off by leaving
+  `UI_PASSWORD` empty. See README > Single sign-on.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
