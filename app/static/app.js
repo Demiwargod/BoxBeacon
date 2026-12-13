@@ -76,6 +76,7 @@ async function refresh() {
     state = await s.json();
     events = e.ok ? await e.json() : [];
     render();
+    if (document.getElementById("settings").open) loadSettings();
   } catch (err) {
     document.getElementById("updated").textContent = `Can't reach server (${err.message})`;
   }
@@ -252,7 +253,7 @@ function render() {
   main.innerHTML = tab === "overview" ? renderOverview() : renderCategory(tab);
 
   const dlg = document.getElementById("detail");
-  if (dlg.open && dlg.dataset.device) openDetail(dlg.dataset.device, true);
+  if (dlg.open && dlg.dataset.showing) openDetail(dlg.dataset.showing, true);
 }
 
 /** Open (or refresh) the detail window for one device, in its type's colour. */
@@ -261,21 +262,118 @@ function openDetail(id, refreshOnly = false) {
   const dlg = document.getElementById("detail");
   if (!d) { if (dlg.open) dlg.close(); return; }
   const scroll = dlg.scrollTop;
-  dlg.dataset.device = id;
+  // Remember which device is shown. Not called data-device, so a click inside
+  // the window is never mistaken for a click on a heat map tile.
+  dlg.dataset.showing = id;
   dlg.dataset.panel = d.category;
   document.getElementById("detail-body").innerHTML = card(d, { inDialog: true });
   if (!refreshOnly) dlg.showModal();
   dlg.scrollTop = scroll;
 }
 
+// ------------------------------------------------------------------ settings window
+// What each updater state looks like: status colour and the word shown with it.
+const UPDATE_STATE = {
+  up_to_date: ["ok", "Up to date"],
+  updated: ["ok", "Updated"],
+  update_available: ["warn", "Update available"],
+  updating: ["warn", "Installing"],
+  blocked: ["warn", "Can't update"],
+  error: ["warn", "Check failed"],
+  failed: ["crit", "Update failed"],
+};
+
+/** Ask the server for the settings and redraw the Settings window. */
+async function loadSettings() {
+  try {
+    const reply = await fetch("/api/settings");
+    if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+    renderSettings(await reply.json());
+  } catch (err) {
+    document.getElementById("settings-body").innerHTML =
+      `<div class="settings-body"><p>Couldn't load settings (${esc(err.message)}). Close this window and try again.</p>
+       <button class="btn close" data-close>Close</button></div>`;
+  }
+}
+
+/** Draw the Settings window: the running version, automatic updates, and the updater's last report. */
+function renderSettings(s) {
+  const report = s.updater || {};
+  let status;
+  if (!s.updater_running) {
+    status = `<div class="line">${pill("unknown", "Updater not set up")}</div>
+      <p class="note">To keep Box Beacon up to date by itself, run this once on the machine it runs on, in the Box Beacon folder:<br>
+      <code>sudo python3 updater/boxbeacon_update.py install</code></p>`;
+  } else {
+    const [colour, word] = UPDATE_STATE[report.state] || ["unknown", "Waiting"];
+    const checked = report.checked_at ? `Last checked ${ago(report.checked_at)}.` : "Not checked yet.";
+    status = `<div class="line">${pill(colour, word)}${report.latest ? ` <span>Newest published: <strong>${esc(report.latest)}</strong></span>` : ""}</div>
+      ${report.message ? `<p class="note">${esc(report.message)}</p>` : ""}
+      <p class="note">${checked} Checks every hour.</p>`;
+  }
+  const waiting = s.check_requested || s.update_requested
+    ? `<p class="note">Asked the updater – it picks this up within 5 minutes.</p>` : "";
+  document.getElementById("settings-body").innerHTML = `
+    <div class="settings-body">
+      <div class="settings-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="btn close" data-close>Close</button>
+      </div>
+      <section aria-labelledby="updates-title">
+        <h3 id="updates-title">Updates</h3>
+        <div class="line">Running <strong>Box Beacon v${esc(s.version)}</strong></div>
+        ${status}
+        <label class="toggle"><input type="checkbox" id="auto-update" ${s.auto_update ? "checked" : ""}>
+          Install new versions automatically</label>
+        <div class="buttons">
+          <button class="btn" data-update-action="check" ${s.check_requested ? "disabled" : ""}>Check now</button>
+          <button class="btn primary" data-update-action="install" ${s.update_available && !s.update_requested ? "" : "disabled"}>Update now</button>
+        </div>
+        ${waiting}
+      </section>
+      <section aria-labelledby="about-title">
+        <h3 id="about-title">About</h3>
+        <p class="note">Box Beacon v${esc(s.version)} by Demi War Gods Software.</p>
+      </section>
+    </div>`;
+}
+
+/** Send a change to the server, then show the new settings. */
+async function changeSettings(method, url, body) {
+  const reply = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!reply.ok) {
+    const detail = (await reply.json().catch(() => ({}))).detail || `HTTP ${reply.status}`;
+    alert(`That didn't work: ${detail}`);
+  }
+  loadSettings();
+}
+
+document.getElementById("open-settings").addEventListener("click", () => {
+  document.getElementById("settings").showModal();
+  loadSettings();
+});
+document.getElementById("settings").addEventListener("click", (ev) => {
+  if (ev.target.id === "settings") ev.target.close(); // click outside the window closes it
+  const action = ev.target.closest("[data-update-action]");
+  if (action) changeSettings("POST", `/api/updates/${action.dataset.updateAction}`);
+});
+document.getElementById("settings").addEventListener("change", (ev) => {
+  if (ev.target.id === "auto-update") changeSettings("PUT", "/api/settings", { auto_update: ev.target.checked });
+});
+
 document.addEventListener("click", async (ev) => {
   const tab = ev.target.closest("[data-tab]");
   if (tab) { location.hash = tab.dataset.tab; return; }
 
-  const tile = ev.target.closest("[data-device]");
-  if (tile) { openDetail(tile.dataset.device); return; }
+  // Close first: buttons inside the detail window must never reopen it.
+  if (ev.target.closest("[data-close]")) { ev.target.closest("dialog")?.close(); return; }
 
-  if (ev.target.closest("[data-close]")) { document.getElementById("detail").close(); return; }
+  const tile = ev.target.closest(".tile[data-device]");
+  if (tile) { openDetail(tile.dataset.device); return; }
 
   const forget = ev.target.closest("[data-forget]");
   if (forget && confirm("Forget this agent? It will come back if it reports again.")) {
@@ -288,7 +386,7 @@ document.addEventListener("click", async (ev) => {
 document.getElementById("detail").addEventListener("click", (ev) => {
   if (ev.target.id === "detail") ev.target.close(); // click outside the card closes it
 });
-document.getElementById("detail").addEventListener("close", (ev) => delete ev.target.dataset.device);
+document.getElementById("detail").addEventListener("close", (ev) => delete ev.target.dataset.showing);
 
 document.addEventListener("change", (ev) => {
   if (ev.target.id === "only-problems") { onlyProblems = ev.target.checked; render(); }

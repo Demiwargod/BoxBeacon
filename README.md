@@ -70,8 +70,9 @@ cp config/config.example.yaml config/config.yaml
 ```
 
 1. **Set your passwords** in `.env`:
-   - `UI_USERNAME` and `UI_PASSWORD` – your dashboard login. The password must be at least 12 characters; the dashboard will not open without it.
+   - `UI_USERNAME` and `UI_PASSWORD` – your dashboard login. The password must be at least 12 characters; the dashboard will not open without it. Use letters and numbers, without quotes: Docker changes a `$` in this file, so avoid it.
    - `AGENT_TOKEN` – a long random string that agents use to prove who they are. Make one with `openssl rand -hex 32`.
+   - `BOXBEACON_PORT` – only if another app already uses port 8080 on this machine: set another number, such as `8090`.
 2. **Choose what to watch** in `config/config.yaml`. Fill in the sections for the devices you have and delete the rest.
 3. **Start it:**
 
@@ -79,7 +80,12 @@ cp config/config.example.yaml config/config.yaml
    docker compose up -d --build
    ```
 
-4. Open `http://<your-pi's-address>:8080` and sign in. The Pi itself appears within a minute.
+4. Open `http://<your-pi's-address>:8080` (or your `BOXBEACON_PORT`) and sign in. The Pi itself appears within a minute.
+5. **Keep it up to date by itself** (recommended): run this once, then Box Beacon checks for new versions every hour and installs them. See [Updating](#updating).
+
+   ```bash
+   sudo python3 updater/boxbeacon_update.py install
+   ```
 
 ## Connect your devices
 
@@ -168,6 +174,7 @@ Each type of device has its own tab along the top, shaped like a folder divider 
 - **Tap a tile** to open its details in a window. Tap **Close**, tap outside the window or open another tab to close it.
 - **Only show problems** on a type's tab hides everything that is green.
 - **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them.
+- **Settings** – the cog in the top right corner. It shows the version you are running and lets you control updates; see [Updating](#updating).
 - **On a phone** the tabs scroll sideways; swipe them to see the rest.
 
 Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ? Unknown), so nothing depends on colour alone. The dashboard updates itself every few seconds; there is no need to refresh the page.
@@ -206,9 +213,32 @@ After changing settings, restart with `docker compose restart boxbeacon`.
 
 ## Updating
 
+### Automatic updates
+
+Run this once in the Box Beacon folder:
+
+```bash
+sudo python3 updater/boxbeacon_update.py install
+```
+
+From then on, the updater checks every hour for a newly published version of Box Beacon. When it finds one, it installs it and rebuilds Box Beacon, then checks the new version is answering. If it isn't, the updater goes back to the version you had and tries no more until you ask. Your `.env`, `config/config.yaml`, devices and history are never touched.
+
+Open **Settings** (the cog, top right) to see what it found and did:
+
+- **Install new versions automatically** – untick to only install when you press **Update now**.
+- **Check now** – look for a new version straight away instead of waiting for the hour.
+- **Update now** – install the newest version now.
+
+The updater picks up a button press within 5 minutes. To see its log: `journalctl -u boxbeacon-updater -n 20`. To remove it: `sudo python3 updater/boxbeacon_update.py uninstall`.
+
+If you have changed any file that came with Box Beacon (for example `docker-compose.yml`), the updater stops and Settings lists the files, so your changes are never overwritten. Put settings in `.env` instead, then undo the edit with `git checkout -- <file>`.
+
+### Updating by hand
+
 ```bash
 cd BoxBeacon
-git pull
+git fetch --tags
+git checkout v0.2.0        # the version you want
 docker compose up -d --build
 ```
 

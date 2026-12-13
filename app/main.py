@@ -10,6 +10,12 @@ Endpoints:
     GET    /api/events           recent colour changes
     POST   /api/agent/report     agents send their data here (needs AGENT_TOKEN)
     DELETE /api/devices/{id}     forget an agent that no longer exists
+    GET    /api/settings         what the Settings window shows
+    PUT    /api/settings         change a setting (automatic updates on/off)
+    POST   /api/updates/check    ask the updater to look for a new version now
+    POST   /api/updates/install  ask the updater to install the new version now
+    GET    /api/updater/instructions  the updater asks what to do (needs AGENT_TOKEN)
+    POST   /api/updater/report   the updater says what it found (needs AGENT_TOKEN)
     GET    /healthz              for Docker / uptime checks
 """
 
@@ -33,6 +39,7 @@ from .collectors import build_collectors
 from .collectors.base import Collector
 from .config import load_config
 from .models import CATEGORIES, Status
+from .settings import Settings
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -42,6 +49,7 @@ cfg = load_config()
 store = Store(cfg["general"]["data_dir"], int(cfg["general"]["event_retention_days"]))
 collectors: list[Collector] = build_collectors(cfg)
 agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received time)
+settings = Settings(cfg["general"]["data_dir"])
 
 
 # ------------------------------------------------------------------ background loops
@@ -115,7 +123,8 @@ app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_u
 # ------------------------------------------------------------------ login (always required)
 UI_USER = os.environ.get("UI_USERNAME", "")
 UI_PASS = os.environ.get("UI_PASSWORD", "")
-OPEN_PATHS = ("/api/agent/report", "/healthz", "/static/logo.svg")  # agents use their token; healthz is for Docker; the logo is public
+# Agents and the updater use AGENT_TOKEN instead; healthz is for Docker; the logo is public.
+OPEN_PATHS = ("/api/agent/report", "/api/updater/", "/healthz", "/static/logo.svg")
 MIN_PASSWORD_LENGTH = 12
 
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -204,12 +213,17 @@ async def events(limit: int = 50):
     return store.events(min(max(limit, 1), 500))
 
 
-@app.post("/api/agent/report")
-async def agent_report(request: Request):
+def require_agent_token(request: Request) -> None:
+    """Refuse the request unless it carries AGENT_TOKEN, as agents and the updater do."""
     token = cfg["agents"]["token"]
     supplied = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     if not token or not hmac.compare_digest(supplied, token):
         raise HTTPException(401, "bad or missing agent token")
+
+
+@app.post("/api/agent/report")
+async def agent_report(request: Request):
+    require_agent_token(request)
     if int(request.headers.get("content-length") or 0) > MAX_REPORT_BYTES:
         raise HTTPException(413, "report too large")
 
@@ -235,6 +249,51 @@ async def forget_device(dev_id: str):
         raise HTTPException(404, "not found, or not an agent")
     agent_reports.pop(dev_id.split(":", 1)[1], None)
     store.remove(dev_id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ settings and updates
+@app.get("/api/settings")
+async def get_settings():
+    return settings.public(__version__)
+
+
+@app.put("/api/settings")
+async def change_settings(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict) or not isinstance(body.get("auto_update"), bool):
+        raise HTTPException(400, "send {\"auto_update\": true} or false")
+    settings.set_auto_update(body["auto_update"])
+    return settings.public(__version__)
+
+
+@app.post("/api/updates/check")
+async def check_for_updates():
+    settings.request("check")
+    return settings.public(__version__)
+
+
+@app.post("/api/updates/install")
+async def install_update():
+    if not settings.public(__version__)["update_available"]:
+        raise HTTPException(409, "no newer version has been found yet - press Check now first")
+    settings.request("update")
+    return settings.public(__version__)
+
+
+@app.get("/api/updater/instructions")
+async def updater_instructions(request: Request):
+    require_agent_token(request)
+    return settings.instructions(__version__)
+
+
+@app.post("/api/updater/report")
+async def updater_report(request: Request):
+    require_agent_token(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "expected a JSON object")
+    settings.record_report(body)
     return {"ok": True}
 
 

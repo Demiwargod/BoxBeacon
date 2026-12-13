@@ -3,7 +3,7 @@
 # Restart after changes:  docker compose restart boxbeacon
 
 general:
-  title: Home Lab
+  title: Box Beacon         # the name shown at the top of the dashboard
   refresh_seconds: 15        # how often the dashboard refreshes
   event_retention_days: 30
 
