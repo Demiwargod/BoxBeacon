@@ -129,6 +129,15 @@ def run_command(*command: str, timeout: int = 300) -> str:
     return result.stdout.strip()
 
 
+def version_inside(tag: str) -> str:
+    """The version a release says it is, read from its app/__init__.py without switching to it."""
+    text = run_command("git", "show", f"{tag}:app/__init__.py")
+    for line in text.splitlines():
+        if line.startswith("__version__"):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return ""
+
+
 def edited_files() -> list[str]:
     """Files that come with Box Beacon but have been changed by hand (your own files don't count)."""
     output = run_command("git", "status", "--porcelain", "--untracked-files=no")
@@ -137,12 +146,13 @@ def edited_files() -> list[str]:
 
 
 def wait_until_running(port: str, version: str) -> bool:
-    """Wait for the dashboard to answer with the expected version."""
+    """Wait for the dashboard to answer with the expected version (any version if none is given)."""
     deadline = time.time() + HEALTH_WAIT_SECONDS
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as reply:
-                if version_tuple(json.loads(reply.read()).get("version", "")) == version_tuple(version):
+                answer = json.loads(reply.read()).get("version", "")
+                if not version or version_tuple(answer) == version_tuple(version):
                     return True
         except Exception:
             pass  # still starting
@@ -166,10 +176,11 @@ def switch_to(tag: str, progress=lambda step, note: None) -> float:
     return build_seconds
 
 
-def update_to(tag: str, port: str, progress=lambda step, note: None) -> tuple[str, str, float]:
+def update_to(tag: str, port: str, progress=lambda step, note: None, current: str = "") -> tuple[str, str, float]:
     """Install a release, telling `progress` about each step.
 
-    Returns (state, message, build seconds) for the Settings window.
+    `current` is the version running now, so after going back we can wait for
+    it to answer again. Returns (state, message, build seconds) for Settings.
     """
     changed = edited_files()
     if changed:
@@ -177,6 +188,12 @@ def update_to(tag: str, port: str, progress=lambda step, note: None) -> tuple[st
     before = run_command("git", "rev-parse", "HEAD")
     progress(1, f"Downloading {tag} from GitHub.")
     run_command("git", "fetch", "--tags", "--force", "--quiet", "origin", timeout=600)
+    inside = version_inside(tag)
+    if version_tuple(inside) != version_tuple(tag):
+        # A release made before its version change was merged: installing it would
+        # look like a failure, so refuse it up front and change nothing.
+        return "failed", (f"Release {tag} says it is version {inside or 'unknown'} inside, so it was published "
+                          f"from the wrong point. Nothing was changed. Publish a corrected release."), 0
     print(f"[updater] installing {tag}")
     build_seconds = 0.0
     try:
@@ -191,6 +208,7 @@ def update_to(tag: str, port: str, progress=lambda step, note: None) -> tuple[st
     progress(4, f"That did not work ({problem}). Going back to the version you had.")
     try:
         switch_to(before)
+        wait_until_running(port, current)  # so Settings can be told what happened
         return "failed", f"Update to {tag} failed ({problem}). Went back to the version that was running.", build_seconds
     except Exception as err:
         return "failed", f"Update to {tag} failed ({problem}), and going back also failed ({err}). Run: docker compose up -d --build", build_seconds
@@ -251,7 +269,7 @@ def run() -> int:
             except Exception:
                 pass  # only a progress note; carry on with the update
 
-        result, message, build_seconds = update_to(latest, port, progress)
+        result, message, build_seconds = update_to(latest, port, progress, current)
         if result == "updated" and build_seconds:
             state["last_build_seconds"] = round(build_seconds)  # a better guess next time
         state["failed"] = latest if result == "failed" else ""
@@ -265,11 +283,27 @@ def run() -> int:
             report.update(state="up_to_date", message="You have the newest version.")
 
     print(f"[updater] {report.get('state')}: {report.get('message')}")
-    try:
-        call_dashboard(port, token, "POST", "/api/updater/report", report)
-    except Exception as err:
-        print(f"[updater] could not tell the dashboard ({err})")
+    tell_dashboard(port, token, report)
     return 0 if report.get("state") not in ("failed", "blocked", "error") else 1
+
+
+def tell_dashboard(port: str, token: str, report: dict, attempts: int = 12, pause: float = 10) -> bool:
+    """Send the final report, trying for up to 2 minutes.
+
+    Just after an update Box Beacon may still be starting. If this report never
+    arrived, Settings would show "Installing" for ever and a pressed Update now
+    would never be cleared, so it is worth waiting for.
+    """
+    for attempt in range(attempts):
+        try:
+            call_dashboard(port, token, "POST", "/api/updater/report", report)
+            return True
+        except Exception as err:
+            if attempt == attempts - 1:
+                print(f"[updater] could not tell the dashboard ({err})")
+            else:
+                time.sleep(pause)
+    return False
 
 
 def read_state() -> dict:
@@ -333,6 +367,7 @@ def uninstall() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)  # each line reaches the log as it happens, with its own time
     actions = {"run": run, "install": install, "uninstall": uninstall}
     choice = sys.argv[1] if len(sys.argv) > 1 else ""
     if choice not in actions:

@@ -62,6 +62,7 @@ def test_update_reports_every_step_in_order(monkeypatch):
     # Pretend git and Docker work, and the new version answers straight away.
     monkeypatch.setattr(updater, "run_command", lambda *command, timeout=300: "")
     monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "version_inside", lambda tag: tag.lstrip("v"))
     monkeypatch.setattr(updater, "wait_until_running", lambda port, version: True)
     seen = []
     state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: seen.append(step))
@@ -72,6 +73,7 @@ def test_update_reports_every_step_in_order(monkeypatch):
 def test_failed_update_says_it_is_going_back(monkeypatch):
     monkeypatch.setattr(updater, "run_command", lambda *command, timeout=300: "")
     monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "version_inside", lambda tag: tag.lstrip("v"))
     monkeypatch.setattr(updater, "wait_until_running", lambda port, version: False)
     notes = []
     state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: notes.append(note))
@@ -84,3 +86,38 @@ def test_edited_files_stop_the_update_before_any_step(monkeypatch):
     seen = []
     state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: seen.append(step))
     assert state == "blocked" and "docker-compose.yml" in message and seen == []
+
+
+def test_release_with_the_wrong_version_inside_is_refused_before_building(monkeypatch):
+    # v0.3.0 was once published before its version change was merged: it said 0.2.0 inside.
+    commands = []
+    monkeypatch.setattr(updater, "run_command", lambda *command, timeout=300: commands.append(command[:2]) or "")
+    monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "version_inside", lambda tag: "0.2.0")
+    state, message, _ = updater.update_to("v0.3.0", "8080")
+    assert state == "failed" and "0.2.0" in message and "Nothing was changed" in message
+    assert ("docker", "compose") not in commands  # no wasted build
+
+
+def test_final_report_is_retried_until_box_beacon_answers(monkeypatch):
+    answers = [ConnectionResetError("restarting"), ConnectionResetError("restarting"), {"ok": True}]
+
+    def call(*args, **kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(updater, "call_dashboard", call)
+    monkeypatch.setattr(updater.time, "sleep", lambda seconds: None)
+    assert updater.tell_dashboard("8080", "token", {"state": "failed"}) is True
+    assert answers == []  # it kept trying until the third go worked
+
+
+def test_final_report_gives_up_eventually(monkeypatch):
+    def down(*args, **kwargs):
+        raise ConnectionResetError("down")
+
+    monkeypatch.setattr(updater, "call_dashboard", down)
+    monkeypatch.setattr(updater.time, "sleep", lambda seconds: None)
+    assert updater.tell_dashboard("8080", "token", {}, attempts=3) is False
