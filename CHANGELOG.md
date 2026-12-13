@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
 ### Added
 - UniFi and Home Assistant in Settings: enter the address and an API key
   (or a local username and password) for UniFi, and the address and a
