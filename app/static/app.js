@@ -398,13 +398,7 @@ function renderSettings(s, restarting = false) {
   }
   const waiting = s.check_requested || s.update_requested
     ? `<p class="note">Asked the updater – it picks this up within 5 minutes.</p>` : "";
-  document.getElementById("settings-body").innerHTML = `
-    <div class="settings-body">
-      <div class="settings-head">
-        <h2 id="settings-title">Settings</h2>
-        <button class="btn close" data-close>Close</button>
-      </div>
-      <section aria-labelledby="updates-title">
+  const updates = `
         <h3 id="updates-title">Updates</h3>
         <div class="line">Running <strong>Box Beacon v${esc(s.version)}</strong></div>
         ${status}
@@ -414,13 +408,95 @@ function renderSettings(s, restarting = false) {
           <button class="btn" data-update-action="check" ${s.check_requested || busy ? "disabled" : ""}>Check now</button>
           <button class="btn primary" data-update-action="install" ${s.update_available && !s.update_requested && !busy ? "" : "disabled"}>Update now</button>
         </div>
-        ${waiting}
-      </section>
+        ${waiting}`;
+
+  // The window refreshes every few seconds. Only the Updates part is redrawn,
+  // so anything being typed into the QNAP form is never wiped.
+  const existing = document.getElementById("settings-updates");
+  if (existing) { existing.innerHTML = updates; return; }
+  document.getElementById("settings-body").innerHTML = `
+    <div class="settings-body">
+      <div class="settings-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="btn close" data-close>Close</button>
+      </div>
+      <section id="settings-updates" aria-labelledby="updates-title">${updates}</section>
+      <section id="settings-qnap" aria-labelledby="qnap-title">${qnapForm(s.qnap)}</section>
       <section aria-labelledby="about-title">
         <h3 id="about-title">About</h3>
         <p class="note">Box Beacon v${esc(s.version)} by Demi War Gods Software.</p>
       </section>
     </div>`;
+}
+
+// ------------------------------------------------------------------ QNAP part of Settings
+/** One row of the NAS list: an optional name, the address, and a button to remove the row. */
+function qnapRow(device = {}) {
+  return `<div class="nas-row">
+      <input type="text" class="nas-name" placeholder="Name (optional)" aria-label="NAS name (optional)"
+             maxlength="60" value="${esc(device.name || "")}">
+      <input type="text" class="nas-address" placeholder="IP address, e.g. 192.168.10.20" aria-label="NAS IP address"
+             inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(device.address || "")}">
+      <button type="button" class="btn icon" data-remove-nas aria-label="Remove this NAS" title="Remove">✕</button>
+    </div>`;
+}
+
+/** The QNAP form: one login for all your NAS units, then a list of their addresses. */
+function qnapForm(q) {
+  const rows = (q.devices.length ? q.devices : [{}]).map(qnapRow).join("");
+  const fromConfig = q.from_config.length
+    ? `<p class="note">Also watching from <code>config.yaml</code>: ${q.from_config.map(esc).join(", ")}.</p>` : "";
+  return `<h3 id="qnap-title">QNAP storage</h3>
+    <form id="qnap-form" class="form" autocomplete="off">
+      <p class="note">Use a QNAP <strong>administrator</strong> account with 2-step verification turned off. The same login is used for every NAS below.</p>
+      <label>Username <input type="text" name="username" autocapitalize="off" spellcheck="false" value="${esc(q.username)}"></label>
+      <label>Password <input type="password" name="password" autocomplete="new-password"
+             placeholder="${q.password_saved ? "Saved – leave empty to keep it" : ""}"></label>
+      <fieldset>
+        <legend>NAS addresses</legend>
+        <div id="nas-rows">${rows}</div>
+        <button type="button" class="btn" id="add-nas">+ Add another NAS</button>
+        <p class="note">If your NAS web page uses another port, add it after a colon, e.g. <code>192.168.10.20:8080</code>.</p>
+      </fieldset>
+      ${fromConfig}
+      <div class="buttons"><button type="submit" class="btn primary">Save QNAP settings</button></div>
+      <p id="qnap-result" class="note" role="status"></p>
+    </form>`;
+}
+
+/** Send the QNAP form to the server; show what happened, in words. */
+async function saveQnaps(form) {
+  const result = document.getElementById("qnap-result");
+  const devices = [...form.querySelectorAll(".nas-row")].map((row) => ({
+    name: row.querySelector(".nas-name").value,
+    address: row.querySelector(".nas-address").value,
+  }));
+  const button = form.querySelector("[type=submit]");
+  button.disabled = true;
+  result.textContent = "Saving…";
+  try {
+    const reply = await fetch("/api/settings/qnap", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: form.username.value, password: form.password.value, devices }),
+    });
+    const body = await reply.json().catch(() => ({}));
+    if (!reply.ok) {
+      result.innerHTML = `${pill("crit", "Not saved")} ${esc(body.detail || `HTTP ${reply.status}`)}`;
+      return;
+    }
+    lastSettings = body;
+    document.getElementById("settings-qnap").innerHTML = qnapForm(body.qnap);
+    const count = body.qnap.devices.length;
+    document.getElementById("qnap-result").innerHTML = count
+      ? `${pill("ok", "Saved")} Watching ${count} NAS. They appear on the QNAP tab within a minute; a wrong login shows there as a red tile.`
+      : `${pill("ok", "Saved")} No NAS addresses, so none are being watched from here.`;
+    refresh();
+  } catch (err) {
+    result.innerHTML = `${pill("crit", "Not saved")} Couldn't reach Box Beacon (${esc(err.message)}). Try again.`;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 /** Send a change to the server, then show the new settings. */
@@ -439,11 +515,25 @@ async function changeSettings(method, url, body) {
 
 document.getElementById("settings").addEventListener("close", () => clearTimeout(settingsTimer));
 document.getElementById("open-settings").addEventListener("click", () => {
+  document.getElementById("settings-body").innerHTML = ""; // draw the whole window afresh each time it opens
   document.getElementById("settings").showModal();
   loadSettings();
 });
+document.getElementById("settings").addEventListener("submit", (ev) => {
+  if (ev.target.id === "qnap-form") { ev.preventDefault(); saveQnaps(ev.target); }
+});
 document.getElementById("settings").addEventListener("click", (ev) => {
   if (ev.target.id === "settings") ev.target.close(); // click outside the window closes it
+  if (ev.target.closest("#add-nas")) {
+    document.getElementById("nas-rows").insertAdjacentHTML("beforeend", qnapRow());
+    document.querySelector("#nas-rows .nas-row:last-child .nas-address").focus();
+  }
+  const remove = ev.target.closest("[data-remove-nas]");
+  if (remove) {
+    const rows = document.getElementById("nas-rows");
+    if (rows.children.length > 1) remove.closest(".nas-row").remove();
+    else rows.querySelectorAll("input").forEach((input) => (input.value = "")); // keep one empty row
+  }
   const action = ev.target.closest("[data-update-action]");
   if (action) changeSettings("POST", `/api/updates/${action.dataset.updateAction}`);
 });

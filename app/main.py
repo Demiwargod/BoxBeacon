@@ -14,6 +14,7 @@ Endpoints:
     PUT    /api/settings         change a setting (automatic updates on/off)
     POST   /api/updates/check    ask the updater to look for a new version now
     POST   /api/updates/install  ask the updater to install the new version now
+    PUT    /api/settings/qnap    save the QNAP login and addresses, and start watching them
     GET    /api/updater/instructions  the updater asks what to do (needs AGENT_TOKEN)
     POST   /api/updater/report   the updater says what it found (needs AGENT_TOKEN)
     GET    /healthz              for Docker / uptime checks
@@ -40,6 +41,7 @@ from . import __version__
 from .agents import ID_PATTERN, build_device
 from .collectors import build_collectors
 from .collectors.base import Collector
+from .collectors.qnap import QNAPCollector
 from .config import load_config
 from .models import CATEGORIES, Status
 from .settings import Settings
@@ -54,6 +56,8 @@ store = Store(cfg["general"]["data_dir"], int(cfg["general"]["event_retention_da
 collectors: list[Collector] = build_collectors(cfg)
 agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received time)
 settings = Settings(cfg["general"]["data_dir"])
+settings_qnaps: list[Collector] = []  # QNAPs added in the Settings window (config.yaml ones are in `collectors`)
+collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
 
 
 # ------------------------------------------------------------------ background loops
@@ -100,6 +104,34 @@ async def agent_watchdog() -> None:
         await asyncio.sleep(30)
 
 
+def start_collector(collector: Collector) -> None:
+    """Start a collector's loop in the background and remember it, so it can be stopped later."""
+    collector_tasks[collector.source] = asyncio.create_task(run_collector(collector))
+
+
+async def apply_qnap_settings() -> None:
+    """Stop the QNAPs from Settings, clear their tiles, and start them again with the saved details.
+
+    Runs at start-up and whenever the QNAP part of Settings is saved, so changes
+    take effect straight away without restarting Box Beacon.
+    """
+    for old in settings_qnaps:
+        task = collector_tasks.pop(old.source, None)
+        if task:
+            task.cancel()
+        await old.close()
+        store.replace_source(old.source, [])  # remove its tiles; they come back if it is still listed
+    settings_qnaps.clear()
+    in_config = {c.source for c in collectors}
+    for entry in settings.qnap_entries():
+        collector = QNAPCollector(entry, cfg)
+        if collector.source in in_config:
+            print(f"[settings] '{entry['name']}' is already in config.yaml; using that one")
+            continue
+        settings_qnaps.append(collector)
+        start_collector(collector)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Bring back agents we knew about before a restart.
@@ -112,13 +144,16 @@ async def lifespan(_app: FastAPI):
         print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
     print(f"[boxbeacon] {len(collectors)} collector(s): {', '.join(c.source for c in collectors) or 'none'}")
 
-    tasks = [asyncio.create_task(run_collector(c)) for c in collectors]
-    tasks.append(asyncio.create_task(agent_watchdog()))
+    for collector in collectors:
+        start_collector(collector)
+    await apply_qnap_settings()
+    watchdog = asyncio.create_task(agent_watchdog())
     yield
-    for task in tasks:
+    watchdog.cancel()
+    for task in collector_tasks.values():
         task.cancel()
-    for c in collectors:
-        await c.close()
+    for collector in collectors + settings_qnaps:
+        await collector.close()
 
 
 app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -285,9 +320,29 @@ async def forget_device(dev_id: str):
 
 
 # ------------------------------------------------------------------ settings and updates
+def settings_view() -> dict:
+    """What the Settings window shows, plus the names of any QNAPs set up in config.yaml."""
+    view = settings.public(__version__)
+    view["qnap"]["from_config"] = [str(entry.get("name") or entry.get("host")) for entry in cfg.get("qnap") or []]
+    return view
+
+
 @app.get("/api/settings")
 async def get_settings():
-    return settings.public(__version__)
+    return settings_view()
+
+
+@app.put("/api/settings/qnap")
+async def save_qnaps(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "expected a JSON object")
+    try:
+        settings.set_qnaps(body.get("username", ""), body.get("password", ""), body.get("devices", []))
+    except ValueError as problem:
+        raise HTTPException(400, str(problem))
+    await apply_qnap_settings()
+    return settings_view()
 
 
 @app.put("/api/settings")
@@ -296,13 +351,13 @@ async def change_settings(request: Request):
     if not isinstance(body, dict) or not isinstance(body.get("auto_update"), bool):
         raise HTTPException(400, "send {\"auto_update\": true} or false")
     settings.set_auto_update(body["auto_update"])
-    return settings.public(__version__)
+    return settings_view()
 
 
 @app.post("/api/updates/check")
 async def check_for_updates():
     settings.request("check")
-    return settings.public(__version__)
+    return settings_view()
 
 
 @app.post("/api/updates/install")
@@ -310,7 +365,7 @@ async def install_update():
     if not settings.public(__version__)["update_available"]:
         raise HTTPException(409, "no newer version has been found yet - press Check now first")
     settings.request("update")
-    return settings.public(__version__)
+    return settings_view()
 
 
 @app.get("/api/updater/instructions")

@@ -34,6 +34,14 @@ class QNAPCollector(Collector):
 
     def _fetch(self) -> dict:
         # qnapstats is not async, so this runs in a background thread.
+        try:
+            return self._fetch_all()
+        except (TypeError, KeyError, AttributeError, ValueError):
+            # qnapstats fails with programming errors (e.g. "can only concatenate str")
+            # when the NAS gives no usable answer; say what that usually means instead.
+            raise RuntimeError("No usable answer from the NAS - check the address and port (QNAP web page port, often 443 or 8080)") from None
+
+    def _fetch_all(self) -> dict:
         return {
             "system": self.api.get_system_stats(),
             "health": self.api.get_system_health(),
