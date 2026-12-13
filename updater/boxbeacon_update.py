@@ -49,6 +49,9 @@ TIMER_EVERY_MINUTES = 5
 HEALTH_WAIT_SECONDS = 5 * 60  # how long a new version gets to start answering
 BUILD_TIMEOUT_SECONDS = 45 * 60  # building on a Pi can be slow
 SERVICE_NAME = "boxbeacon-updater"
+# The stages of an update, shown in Settings as "Step 2 of 4: Building".
+UPDATE_STEPS = ("Downloading", "Building", "Restarting", "Checking")
+FIRST_BUILD_GUESS_SECONDS = 8 * 60  # until we have timed a build on this machine
 
 
 # ------------------------------------------------------------------ small helpers (tested)
@@ -147,33 +150,50 @@ def wait_until_running(port: str, version: str) -> bool:
     return False
 
 
-def switch_to(tag: str) -> None:
-    """Move this folder to a release (or commit) and rebuild Box Beacon from it."""
+def switch_to(tag: str, progress=lambda step, note: None) -> float:
+    """Move this folder to a release (or commit) and rebuild Box Beacon from it.
+
+    Building and restarting are done as two commands, so Settings can show
+    which one is happening. Returns how many seconds the build took.
+    """
     run_command("git", "-c", "advice.detachedHead=false", "checkout", "--quiet", tag)
-    run_command("docker", "compose", "up", "-d", "--build", "--remove-orphans", timeout=BUILD_TIMEOUT_SECONDS)
+    progress(2, "Building the new version. This is the longest step on a Raspberry Pi.")
+    started = time.time()
+    run_command("docker", "compose", "build", timeout=BUILD_TIMEOUT_SECONDS)
+    build_seconds = time.time() - started
+    progress(3, "Restarting Box Beacon with the new version. The dashboard drops out for a few seconds.")
+    run_command("docker", "compose", "up", "-d", "--remove-orphans", timeout=600)
+    return build_seconds
 
 
-def update_to(tag: str, port: str) -> tuple[str, str]:
-    """Install a release. Returns (state, message) for the Settings window."""
+def update_to(tag: str, port: str, progress=lambda step, note: None) -> tuple[str, str, float]:
+    """Install a release, telling `progress` about each step.
+
+    Returns (state, message, build seconds) for the Settings window.
+    """
     changed = edited_files()
     if changed:
-        return "blocked", f"Not updated: these files were changed by hand: {', '.join(changed)}. Undo with: git checkout -- <file>"
+        return "blocked", f"Not updated: these files were changed by hand: {', '.join(changed)}. Undo with: git checkout -- <file>", 0
     before = run_command("git", "rev-parse", "HEAD")
+    progress(1, f"Downloading {tag} from GitHub.")
     run_command("git", "fetch", "--tags", "--force", "--quiet", "origin", timeout=600)
     print(f"[updater] installing {tag}")
+    build_seconds = 0.0
     try:
-        switch_to(tag)
+        build_seconds = switch_to(tag, progress)
+        progress(4, "Checking the new version has started and is answering.")
         if wait_until_running(port, tag):
-            return "updated", f"Updated to {tag}."
+            return "updated", f"Updated to {tag}.", build_seconds
         problem = "it did not start answering in time"
     except Exception as err:
         problem = str(err)
     print(f"[updater] {tag} failed ({problem}); going back")
+    progress(4, f"That did not work ({problem}). Going back to the version you had.")
     try:
         switch_to(before)
-        return "failed", f"Update to {tag} failed ({problem}). Went back to the version that was running."
+        return "failed", f"Update to {tag} failed ({problem}). Went back to the version that was running.", build_seconds
     except Exception as err:
-        return "failed", f"Update to {tag} failed ({problem}), and going back also failed ({err}). Run: docker compose up -d --build"
+        return "failed", f"Update to {tag} failed ({problem}), and going back also failed ({err}). Run: docker compose up -d --build", build_seconds
 
 
 # ------------------------------------------------------------------ one visit
@@ -215,11 +235,25 @@ def run() -> int:
     report.update(latest=latest, latest_url=state.get("latest_url", ""))
     current = plan.get("version", "")
     if should_update(current, latest, plan.get("auto_update", True), plan.get("update_now", False), state.get("failed", "")):
-        try:
-            call_dashboard(port, token, "POST", "/api/updater/report", {**report, "state": "updating", "message": f"Installing {latest}…"})
-        except Exception:
-            pass  # only a progress note; carry on with the update
-        result, message = update_to(latest, port)
+        started_at = time.time()
+        estimate = state.get("last_build_seconds") or FIRST_BUILD_GUESS_SECONDS
+
+        def progress(step: int, note: str) -> None:
+            """Tell Settings which step the update is on (it may be restarting, so failures are fine)."""
+            print(f"[updater] step {step} of {len(UPDATE_STEPS)}: {note}")
+            note_for_settings = {
+                **report, "state": "updating", "message": note, "step": step, "steps": len(UPDATE_STEPS),
+                "step_name": UPDATE_STEPS[step - 1], "started_at": started_at, "step_started_at": time.time(),
+                "build_estimate": estimate,
+            }
+            try:
+                call_dashboard(port, token, "POST", "/api/updater/report", note_for_settings)
+            except Exception:
+                pass  # only a progress note; carry on with the update
+
+        result, message, build_seconds = update_to(latest, port, progress)
+        if result == "updated" and build_seconds:
+            state["last_build_seconds"] = round(build_seconds)  # a better guess next time
         state["failed"] = latest if result == "failed" else ""
         STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
         report.update(state=result, message=message)

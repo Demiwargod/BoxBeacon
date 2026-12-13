@@ -104,9 +104,11 @@ class Settings:
     def record_report(self, report: dict, now: float | None = None) -> None:
         """Save what the updater found and did, and clear the requests it has dealt with."""
         # Keep only the fields we expect, as plain short text, whatever was sent.
-        clean = {k: str(report[k])[:500] for k in ("latest", "latest_url", "state", "message") if report.get(k)}
-        if isinstance(report.get("checked_at"), (int, float)):
-            clean["checked_at"] = float(report["checked_at"])
+        clean = {k: str(report[k])[:500] for k in ("latest", "latest_url", "state", "message", "step_name") if report.get(k)}
+        # Times and step numbers for the progress bar: only real numbers are kept.
+        for key in ("checked_at", "step", "steps", "started_at", "step_started_at", "build_estimate"):
+            if isinstance(report.get(key), (int, float)) and not isinstance(report.get(key), bool):
+                clean[key] = float(report[key])
         clean["seen_at"] = time.time() if now is None else now
         self.values["updater"] = {**self.values["updater"], **clean}
         if report.get("checked_at"):

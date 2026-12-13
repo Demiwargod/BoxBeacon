@@ -9,6 +9,13 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- Update progress in Settings: while a new version installs, a progress bar
+  shows the step (Downloading, Building, Restarting, Checking), how long it
+  has been running and how long building usually takes on this machine.
+  The window keeps going while Box Beacon restarts, and the dashboard
+  reloads itself on the new version when the update finishes.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

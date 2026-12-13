@@ -29,6 +29,8 @@ let onlyProblems = false;
 // When set ("crit", "warn", "ok" or "unknown"), the Overview shows only devices
 // and recent changes with that status. Clicking a total box sets it.
 let statusFilter = null;
+// The version this page was loaded from; if the server's changes, an update has finished.
+let pageVersion = null;
 let timer = null;
 
 // The first tab sits on top of the second, the second on top of the third,
@@ -77,6 +79,9 @@ async function refresh() {
     const [s, e] = await Promise.all([fetch("/api/state"), fetch("/api/events?limit=25")]);
     if (!s.ok) throw new Error(`HTTP ${s.status}`);
     state = await s.json();
+    // After an update, load the page again so the new version's look and features appear.
+    pageVersion ??= state.version;
+    if (state.version !== pageVersion) { location.reload(); return; }
     events = e.ok ? await e.json() : [];
     render();
     if (document.getElementById("settings").open) loadSettings();
@@ -306,13 +311,64 @@ const UPDATE_STATE = {
   failed: ["crit", "Update failed"],
 };
 
+// The last settings we saw, kept so an update's progress stays on screen while
+// Box Beacon restarts, and a timer that refreshes the window during an update.
+let lastSettings = null;
+let settingsTimer = null;
+
+// How much of the whole bar each step of an update fills. Building takes longest.
+const STEP_SHARE = { 1: 0.05, 2: 0.75, 3: 0.1, 4: 0.1 };
+
+/** "95" seconds -> "1 min 35 s". */
+function duration(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+/**
+ * How far through an update we are, from 0 to 1. Finished steps count in
+ * full. The step in progress fills by time: building against how long the
+ * last build took on this machine, other steps against about a minute.
+ * It never reaches the end until the updater says it is done.
+ */
+function updateFraction(report, now) {
+  const step = report.step || 1;
+  let done = 0;
+  for (let i = 1; i < step; i++) done += STEP_SHARE[i] || 0;
+  const expected = step === 2 ? report.build_estimate || 480 : 60;
+  const inStep = Math.min((now - (report.step_started_at || now)) / expected, 0.95);
+  return Math.min(done + (STEP_SHARE[step] || 0) * inStep, 0.98);
+}
+
+/** The progress bar and words shown while an update is being installed. */
+function progressBlock(report, restarting) {
+  const now = Date.now() / 1000;
+  const percent = Math.round(updateFraction(report, now) * 100);
+  const steps = report.steps || 4;
+  const estimate = report.build_estimate ? ` · building usually takes about ${Math.round(report.build_estimate / 60)} min here` : "";
+  return `<div class="update-progress">
+      <div class="line"><strong>Step ${report.step || 1} of ${steps}: ${esc(report.step_name || "Starting")}</strong><span class="muted">${percent}%</span></div>
+      <div class="bar big" role="progressbar" aria-label="Update progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i class="ok" style="width:${percent}%"></i></div>
+      <p class="note">${esc(restarting ? "Box Beacon is restarting with the new version. This window carries on by itself in a moment." : report.message || "")}</p>
+      <p class="note">Running for ${duration(now - (report.started_at || now))}${estimate}. You can close this window; the update carries on.</p>
+    </div>`;
+}
+
 /** Ask the server for the settings and redraw the Settings window. */
 async function loadSettings() {
+  clearTimeout(settingsTimer);
   try {
     const reply = await fetch("/api/settings");
     if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
-    renderSettings(await reply.json());
+    lastSettings = await reply.json();
+    renderSettings(lastSettings);
   } catch (err) {
+    if (lastSettings?.updater?.state === "updating") {
+      // Expected for a few seconds near the end of an update: keep showing progress and try again.
+      renderSettings(lastSettings, true);
+      settingsTimer = setTimeout(loadSettings, 3000);
+      return;
+    }
     document.getElementById("settings-body").innerHTML =
       `<div class="settings-body"><p>Couldn't load settings (${esc(err.message)}). Close this window and try again.</p>
        <button class="btn close" data-close>Close</button></div>`;
@@ -320,10 +376,16 @@ async function loadSettings() {
 }
 
 /** Draw the Settings window: the running version, automatic updates, and the updater's last report. */
-function renderSettings(s) {
+function renderSettings(s, restarting = false) {
   const report = s.updater || {};
+  const busy = report.state === "updating" && s.updater_running; // no buttons while an update is installing
   let status;
-  if (!s.updater_running) {
+  if (report.state === "updating" && s.updater_running) {
+    status = `<div class="line">${pill("warn", "Installing")}${report.latest ? ` <span>New version: <strong>${esc(report.latest)}</strong></span>` : ""}</div>
+      ${progressBlock(report, restarting)}`;
+    // Keep the bar moving while the window is open.
+    settingsTimer = setTimeout(() => document.getElementById("settings").open && loadSettings(), 3000);
+  } else if (!s.updater_running) {
     status = `<div class="line">${pill("unknown", "Updater not set up")}</div>
       <p class="note">To keep Box Beacon up to date by itself, run this once on the machine it runs on, in the Box Beacon folder:<br>
       <code>sudo python3 updater/boxbeacon_update.py install</code></p>`;
@@ -349,8 +411,8 @@ function renderSettings(s) {
         <label class="toggle"><input type="checkbox" id="auto-update" ${s.auto_update ? "checked" : ""}>
           Install new versions automatically</label>
         <div class="buttons">
-          <button class="btn" data-update-action="check" ${s.check_requested ? "disabled" : ""}>Check now</button>
-          <button class="btn primary" data-update-action="install" ${s.update_available && !s.update_requested ? "" : "disabled"}>Update now</button>
+          <button class="btn" data-update-action="check" ${s.check_requested || busy ? "disabled" : ""}>Check now</button>
+          <button class="btn primary" data-update-action="install" ${s.update_available && !s.update_requested && !busy ? "" : "disabled"}>Update now</button>
         </div>
         ${waiting}
       </section>
@@ -375,6 +437,7 @@ async function changeSettings(method, url, body) {
   loadSettings();
 }
 
+document.getElementById("settings").addEventListener("close", () => clearTimeout(settingsTimer));
 document.getElementById("open-settings").addEventListener("click", () => {
   document.getElementById("settings").showModal();
   loadSettings();

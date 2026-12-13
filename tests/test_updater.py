@@ -56,3 +56,31 @@ def test_env_file_is_read(tmp_path):
 
 def test_missing_env_file_gives_nothing(tmp_path):
     assert updater.read_env(tmp_path / "missing") == {}
+
+
+def test_update_reports_every_step_in_order(monkeypatch):
+    # Pretend git and Docker work, and the new version answers straight away.
+    monkeypatch.setattr(updater, "run_command", lambda *command, timeout=300: "")
+    monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "wait_until_running", lambda port, version: True)
+    seen = []
+    state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: seen.append(step))
+    assert state == "updated"
+    assert seen == [1, 2, 3, 4]
+
+
+def test_failed_update_says_it_is_going_back(monkeypatch):
+    monkeypatch.setattr(updater, "run_command", lambda *command, timeout=300: "")
+    monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "wait_until_running", lambda port, version: False)
+    notes = []
+    state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: notes.append(note))
+    assert state == "failed"
+    assert "Going back" in notes[-1] or "Going back" in " ".join(notes)
+
+
+def test_edited_files_stop_the_update_before_any_step(monkeypatch):
+    monkeypatch.setattr(updater, "edited_files", lambda: ["docker-compose.yml"])
+    seen = []
+    state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: seen.append(step))
+    assert state == "blocked" and "docker-compose.yml" in message and seen == []

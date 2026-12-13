@@ -88,3 +88,18 @@ def test_updater_report_is_trimmed(client, auth):
     updater = client.get("/api/settings", headers=auth).json()["updater"]
     assert len(updater["message"]) == 500
     assert "unexpected" not in updater
+
+
+def test_update_progress_is_kept_for_the_progress_bar(client, auth):
+    progress = {"state": "updating", "step": 2, "steps": 4, "step_name": "Building",
+                "started_at": 1_800_000_000, "step_started_at": 1_800_000_030, "build_estimate": 420, "message": "Building"}
+    client.post("/api/updater/report", headers=TOKEN_HEADER, json=progress)
+    updater = client.get("/api/settings", headers=auth).json()["updater"]
+    assert updater["step"] == 2 and updater["steps"] == 4 and updater["step_name"] == "Building"
+    assert updater["build_estimate"] == 420
+
+
+def test_progress_numbers_must_be_numbers(client, auth):
+    client.post("/api/updater/report", headers=TOKEN_HEADER, json={"step": "<script>", "started_at": True})
+    updater = client.get("/api/settings", headers=auth).json()["updater"]
+    assert "step" not in updater and "started_at" not in updater

@@ -250,6 +250,8 @@ Open **Settings** (the cog, top right) to see what it found and did:
 - **Check now** – look for a new version straight away instead of waiting for the hour.
 - **Update now** – install the newest version now.
 
+While an update installs, Settings shows a progress bar with the step it is on (Downloading, Building, Restarting, Checking) and how long it has been running. Building takes longest on a Raspberry Pi, usually a few minutes; Box Beacon times each build so the next estimate is closer. The dashboard drops out for a few seconds while it restarts, then reloads by itself on the new version.
+
 The updater picks up a button press within 5 minutes. To see its log: `journalctl -u boxbeacon-updater -n 20`. To remove it: `sudo python3 updater/boxbeacon_update.py uninstall`.
 
 If you have changed any file that came with Box Beacon (for example `docker-compose.yml`), the updater stops and Settings lists the files, so your changes are never overwritten. Put settings in `.env` instead, then undo the edit with `git checkout -- <file>`.
