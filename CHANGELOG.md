@@ -9,6 +9,15 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- The top right shows who is signed in: the email address when signed in
+  through Cloudflare (marked ☁), or the Box Beacon username.
+
+### Changed
+- Devices are listed by name everywhere, with numbers counted properly
+  (NAS1, NAS2 … NAS10), instead of problems first. A device's volumes and
+  disks are listed in name order too; its checks still show problems first.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

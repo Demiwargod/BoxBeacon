@@ -48,7 +48,7 @@ from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
-from .models import CATEGORIES, Status
+from .models import CATEGORIES, Status, natural_key
 from .settings import Settings
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
@@ -218,16 +218,16 @@ def login_configured() -> bool:
     return bool(UI_USER) and len(UI_PASS) >= MIN_PASSWORD_LENGTH
 
 
-async def sso_ok(request: Request) -> bool:
-    """True when single sign-on is set up and the request carries a genuine Cloudflare pass.
+async def sso_user(request: Request) -> str | None:
+    """The signed-in person's email when the request carries a genuine Cloudflare pass, else None.
 
     Checking a pass may need to download Cloudflare's keys the first time, so it
     runs in a background thread rather than holding up every other request.
     """
     token = request.headers.get(ACCESS_HEADER, "")
     if SSO is None or not token:
-        return False
-    return await asyncio.to_thread(SSO.user, token) is not None
+        return None
+    return await asyncio.to_thread(SSO.user, token)
 
 
 def credentials_ok(header: str) -> bool:
@@ -259,9 +259,13 @@ async def require_login(request: Request, call_next):
         return await call_next(request)
     if not login_configured() and SSO is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
-    if await sso_ok(request):
+    # Remember who signed in, and how, so the dashboard can show it.
+    email = await sso_user(request)
+    if email:
+        request.state.user = {"name": email, "via": "Cloudflare"}
         return await call_next(request)
     if login_configured() and credentials_ok(request.headers.get("authorization", "")):
+        request.state.user = {"name": UI_USER, "via": "password"}
         return await call_next(request)
     if not login_configured():
         # Single sign-on only: there is no password to ask for here.
@@ -276,8 +280,9 @@ async def healthz():
 
 
 @app.get("/api/state")
-async def state():
-    devices = sorted(store.devices.values(), key=lambda d: (-d.status, d.name.lower()))
+async def state(request: Request):
+    # Name order everywhere (NAS1, NAS2 ... NAS10), so tiles and cards stay put as statuses change.
+    devices = sorted(store.devices.values(), key=lambda d: natural_key(d.name))
     counts = {s.label: 0 for s in Status}
     for d in devices:
         counts[d.status.label] += 1
@@ -296,6 +301,7 @@ async def state():
         "version": __version__,
         "generated": time.time(),
         "refresh_seconds": cfg["general"]["refresh_seconds"],
+        "user": getattr(request.state, "user", None),  # who is signed in, and how
         "overall": overall.label,
         "counts": counts,
         "categories": categories,

@@ -96,6 +96,13 @@ async function refresh() {
 function renderHeader() {
   document.title = state.title;
   document.getElementById("title").textContent = state.title;
+  // Who is signed in, and how: their email through Cloudflare, or the Box Beacon username.
+  const who = document.getElementById("signed-in");
+  if (state.user) {
+    who.textContent = state.user.name;
+    who.title = state.user.via === "Cloudflare" ? "Signed in through Cloudflare" : "Signed in with the Box Beacon password";
+    who.dataset.via = state.user.via;
+  }
   const overall = document.getElementById("overall");
   overall.className = `pill pill-button ${state.overall}`;
   const worst = state.counts.crit ? "crit" : state.counts.warn ? "warn" : null;
