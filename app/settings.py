@@ -40,8 +40,19 @@ DEFAULTS = {
     "updater": {},  # the updater's last report
     "qnap": {"username": "", "password": "", "devices": []},  # QNAPs added in Settings
     "unifi": {"url": "", "api_key": "", "username": "", "password": "", "site": "default"},
-    "homeassistant": {"url": "", "token": ""},
+    "homeassistant": {
+        "url": "", "token": "",
+        # What counts as a problem: [amber at, red at]
+        "unavailable": [5, 20],  # entities Home Assistant can't reach
+        "errors": [1, 10],  # errors in its log in the last hour
+        "warn_on_updates": True,  # pending updates show as a warning
+        "ignore": ["sensor.*_firmware"],  # entity patterns to leave out of the count
+    },
 }
+
+MAX_IGNORE_PATTERNS = 200
+# An entity pattern: lower-case letters, numbers, _ and . with * or ? as wildcards, e.g. sensor.*_battery
+ENTITY_PATTERN = re.compile(r"^[a-z0-9_.*?]{1,255}$")
 
 # The secret fields of each connection: never sent to the browser, and kept if left empty.
 SECRETS = {"unifi": ("api_key", "password"), "homeassistant": ("token",)}
@@ -66,6 +77,39 @@ def check_web_address(text: str, example: str) -> str:
     if parts.scheme not in ("http", "https") or not parts.hostname or not port_ok or " " in text or parts.path not in ("",):
         raise ValueError(f"'{text}' is not a web address. Use the address you open it with, e.g. {example}.")
     return text
+
+
+def check_limits(given, current: list, what: str) -> list:
+    """Check an [amber at, red at] pair typed into Settings; keep `current` if none was given."""
+    if given is None:
+        return current
+    try:
+        amber, red = (int(str(n).strip()) for n in given)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: amber and red must be whole numbers, e.g. 5 and 20.") from None
+    if not 1 <= amber <= 100000 or not 1 <= red <= 100000:
+        raise ValueError(f"{what}: use numbers from 1 to 100000.")
+    if red < amber:
+        raise ValueError(f"{what}: red ({red}) must be the same as or more than amber ({amber}).")
+    return [amber, red]
+
+
+def check_patterns(given, current: list) -> list:
+    """Check the ignore list: one entity pattern per line, e.g. sensor.*_battery. Keep `current` if none was given."""
+    if given is None:
+        return current
+    lines = given.splitlines() if isinstance(given, str) else list(given)
+    patterns = []
+    for line in lines:
+        pattern = str(line).strip().lower()
+        if not pattern or pattern in patterns:
+            continue
+        if not ENTITY_PATTERN.match(pattern):
+            raise ValueError(f"'{pattern}' is not an entity pattern. Use letters, numbers, _ . and * like sensor.*_battery.")
+        patterns.append(pattern)
+    if len(patterns) > MAX_IGNORE_PATTERNS:
+        raise ValueError(f"Ignore up to {MAX_IGNORE_PATTERNS} patterns.")
+    return patterns
 
 
 def parse_address(text: str) -> dict:
@@ -106,7 +150,13 @@ class Settings:
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
-                self.values.update({k: v for k, v in saved.items() if k in DEFAULTS})
+                for key, value in saved.items():
+                    if key not in DEFAULTS:
+                        continue
+                    # For grouped settings, fill in anything added since the file was saved.
+                    if isinstance(DEFAULTS[key], dict) and isinstance(value, dict):
+                        value = {**self.values[key], **value}
+                    self.values[key] = value
         except (OSError, ValueError):
             pass  # first run, or an unreadable file: the defaults are safe
 
@@ -187,15 +237,28 @@ class Settings:
         self.values["unifi"] = {"url": url, **sign_in, "site": site}
         self.save()
 
-    def set_homeassistant(self, url: str, token: str = "") -> None:
-        """Check and save the Home Assistant connection. An empty token box keeps the saved one."""
+    def set_homeassistant(self, url: str, token: str = "", unavailable=None, errors=None,
+                          warn_on_updates=None, ignore=None) -> None:
+        """Check and save the Home Assistant connection and what counts as a problem.
+
+        An empty token box keeps the saved one. Limits, the updates choice and
+        the ignore list keep their current values when not given.
+        """
+        old = self.values["homeassistant"]
         url = check_web_address(url, "http://192.168.10.101:8123")
-        token = str(token or "").strip() or self.values["homeassistant"]["token"]
+        token = str(token or "").strip() or old["token"]
         if not token:
             raise ValueError("Enter a Home Assistant long-lived access token.")
         if not re.fullmatch(r"[A-Za-z0-9._-]{20,1000}", token):
             raise ValueError("That doesn't look like a Home Assistant token. Copy the whole token, with no spaces.")
-        self.values["homeassistant"] = {"url": url, "token": token}
+        self.values["homeassistant"] = {
+            "url": url,
+            "token": token,
+            "unavailable": check_limits(unavailable, old["unavailable"], "Unavailable entities"),
+            "errors": check_limits(errors, old["errors"], "Errors in the log"),
+            "warn_on_updates": old["warn_on_updates"] if warn_on_updates is None else bool(warn_on_updates),
+            "ignore": check_patterns(ignore, old["ignore"]),
+        }
         self.save()
 
     def forget(self, kind: str) -> None:
@@ -209,7 +272,8 @@ class Settings:
             self.set_unifi(entry.get("url", ""), entry.get("api_key", ""), entry.get("username", ""),
                            entry.get("password", ""), entry.get("site", "default"))
         else:
-            self.set_homeassistant(entry.get("url", ""), entry.get("token", ""))
+            self.set_homeassistant(entry.get("url", ""), entry.get("token", ""), entry.get("unavailable"),
+                                   entry.get("errors"), entry.get("warn_on_updates"), entry.get("ignore_entities"))
 
     def backup_markdown(self, version: str, made_at: float, from_config: dict) -> str:
         """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
@@ -257,7 +321,11 @@ class Settings:
         lines += ["", "## Home Assistant", ""]
         if ha["url"]:
             lines += ["| Setting | Value |", "| --- | --- |",
-                      f"| Address | {cell(ha['url'])} |", f"| Token | {saved(bool(ha['token']))} |"]
+                      f"| Address | {cell(ha['url'])} |", f"| Token | {saved(bool(ha['token']))} |",
+                      f"| Unavailable entities | amber at {ha['unavailable'][0]}, red at {ha['unavailable'][1]} |",
+                      f"| Errors in the log (last hour) | amber at {ha['errors'][0]}, red at {ha['errors'][1]} |",
+                      f"| Pending updates | {'show as a warning' if ha['warn_on_updates'] else 'shown, not a warning'} |",
+                      f"| Ignored entities | {cell(', '.join(ha['ignore'])) if ha['ignore'] else 'none'} |"]
         else:
             lines.append("Not set up in Settings.")
         lines += ["", "## QNAP storage", ""]
@@ -285,7 +353,9 @@ class Settings:
         ha = self.values["homeassistant"]
         if ha["url"]:
             entries.append(("homeassistant", {"name": "Home Assistant", "url": ha["url"], "token": ha["token"],
-                                              "verify_ssl": False, "ignore_entities": ["sensor.*_firmware"]}))
+                                              "verify_ssl": False, "unavailable": ha["unavailable"],
+                                              "errors": ha["errors"], "warn_on_updates": ha["warn_on_updates"],
+                                              "ignore_entities": ha["ignore"]}))
         return entries
 
     # ------------------------------------------------------------ QNAP storage

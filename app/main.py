@@ -63,6 +63,7 @@ agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received ti
 settings = Settings(cfg["general"]["data_dir"])
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
 collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
+qnap_clashes: list[str] = []  # Settings QNAPs not used because config.yaml has one with the same name
 
 
 # ------------------------------------------------------------------ background loops
@@ -127,10 +128,12 @@ def wanted_collectors() -> list[Collector]:
     for kind, entry in from_settings:
         wanted.append(REGISTRY[kind](entry, cfg))
     taken = {c.source for c in wanted}
+    qnap_clashes.clear()
     for entry in settings.qnap_entries():
         collector = QNAPCollector(entry, cfg)
         if collector.source in taken:
             print(f"[settings] '{entry['name']}' is already in config.yaml; using that one")
+            qnap_clashes.append(entry["name"])  # shown as a warning in Settings
             continue
         taken.add(collector.source)
         wanted.append(collector)
@@ -362,6 +365,7 @@ def settings_view() -> dict:
     """
     view = settings.public(__version__)
     view["qnap"]["from_config"] = [str(entry.get("name") or entry.get("host")) for entry in cfg.get("qnap") or []]
+    view["qnap"]["clashes"] = list(qnap_clashes)
     for kind in ("unifi", "homeassistant"):
         entries = cfg.get(kind) or []
         view[kind]["from_config"] = [
@@ -383,6 +387,9 @@ async def save_connection(kind: str, request: Request):
     if not isinstance(body, dict):
         raise HTTPException(400, "expected a JSON object")
     values = {field: str(body.get(field) or "") for field in CONNECTION_FIELDS[kind]}
+    if kind == "homeassistant":
+        # What counts as a problem: passed on as given, and checked in settings.py.
+        values.update({k: body[k] for k in ("unavailable", "errors", "warn_on_updates", "ignore") if k in body})
     try:
         settings.set_unifi(**values) if kind == "unifi" else settings.set_homeassistant(**values)
     except ValueError as problem:

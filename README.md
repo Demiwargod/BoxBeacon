@@ -108,9 +108,16 @@ Prefer a username and password? Use a **local**, read-only UniFi account (not yo
 
 ### Home Assistant
 
-Sign in to Home Assistant as an **administrator**, click your name (bottom left), open the **Security** tab, then **Long-lived access tokens → Create token**. Copy the token straight away. Administrator access is needed to read the error log.
+Sign in to Home Assistant as an **administrator** and click your name at the bottom of the sidebar to open your profile. Scroll to the bottom to **Long-lived access tokens** (on some versions it is on the **Security** tab) and choose **Create token**. Copy the token straight away; it is only shown once. Administrator access is needed to read the error log.
 
-**The easy way – in Settings:** open **Settings**, fill in **Home Assistant** with its address (for example `http://192.168.10.101:8123`) and the token, and press **Save**.
+**The easy way – in Settings:** open **Settings**, fill in **Home Assistant** with its address (for example `http://192.168.10.101:8123`, or `http://192.168.10.101` if you open it without a port number) and the token, and press **Save**.
+
+Under **What counts as a problem** you can set:
+
+- **Unavailable entities: amber at / red at** – how many entities Home Assistant can't reach before the tile turns amber or red. The tile also says which types they are, biggest first (for example *420 unavailable: 180 sensor, 120 switch, 60 light*), and the card's Details list the first 15 by name.
+- **Errors in its log (last hour): amber at / red at.**
+- **Show pending updates as a warning** – untick to list updates without turning the tile amber.
+- **Ignore these entities** – one pattern per line, where `*` matches anything: `sensor.*_battery`, `media_player.*`, or a single entity such as `switch.garden_lights`. Good for things that are often off on purpose. To clear out entities left behind by removed devices, see **Settings → Devices & services → Entities** in Home Assistant, filtered by status.
 
 **Or in `config.yaml`:** put the token in `.env` as `HA_TOKEN`, then:
 

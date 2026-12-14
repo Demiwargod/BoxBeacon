@@ -54,7 +54,20 @@ class Store:
             self.upsert(dev)
 
     def source_failed(self, source: str, name: str, category: str, error: str) -> None:
-        """A collector could not reach its target at all."""
+        """A collector could not reach its target at all.
+
+        When the collector only watches one thing with the same name (one Home
+        Assistant, one NAS), that one card turns red with the reason, so the
+        same thing never shows as two cards. Otherwise its devices go grey and
+        one extra red card explains why.
+        """
+        own = [d for d in self.devices.values() if d.source == source and d.id != f"{source}:collector"]
+        if len(own) == 1 and own[0].name == name:
+            dev = own[0]
+            dev.checks = [Check("Connection", Status.CRIT, error)]
+            self.devices.pop(f"{source}:collector", None)
+            self.upsert(dev)
+            return
         for dev in list(self.devices.values()):
             if dev.source == source and dev.id != f"{source}:collector":
                 dev.checks = [Check("Data", Status.UNKNOWN, f"Collector failed: {error}")]

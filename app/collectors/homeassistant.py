@@ -32,6 +32,21 @@ LOG_LINE = re.compile(
 )
 
 
+def unavailable_summary(entities: list[dict]) -> str:
+    """Say how many entities are unavailable and of which types, biggest first.
+
+    For example "420 unavailable: 180 sensor, 120 switch, 60 light and 3 more types".
+    The type is the part of the entity id before the dot (sensor.kitchen -> sensor),
+    which shows at a glance where most of them come from.
+    """
+    if not entities:
+        return "0 unavailable"
+    types = Counter(e["entity_id"].split(".", 1)[0] for e in entities)
+    top = ", ".join(f"{count} {kind}" for kind, count in types.most_common(3))
+    more = len(types) - 3
+    return f"{len(entities)} unavailable: {top}" + (f" and {more} more type{'s' if more > 1 else ''}" if more > 0 else "")
+
+
 class HomeAssistantCollector(Collector):
     kind = "homeassistant"
     category = "homeassistant"
@@ -51,12 +66,13 @@ class HomeAssistantCollector(Collector):
         self.warn_on_updates = conf.get("warn_on_updates", True)
 
     async def close(self) -> None:
+        """Close the connection to Home Assistant."""
         await self.client.aclose()
 
     async def _get(self, path: str):
         resp = await self.client.get(f"{self.url}{path}")
         if resp.status_code == 401:
-            raise RuntimeError("token rejected (401) - check HA_TOKEN")
+            raise RuntimeError("token rejected (401) - make a new long-lived token and save it in Settings")
         resp.raise_for_status()
         return resp
 
@@ -80,7 +96,7 @@ class HomeAssistantCollector(Collector):
             s for s in states if s.get("state") == "unavailable" and not self._ignored(s["entity_id"])
         ]
         status = level(len(unavailable), self.unavailable_limits)
-        dev.checks.append(Check("Unavailable entities", status, f"{len(unavailable)} unavailable"))
+        dev.checks.append(Check("Unavailable entities", status, unavailable_summary(unavailable)))
 
         # ---- updates
         updates = [s for s in states if s["entity_id"].startswith("update.") and s.get("state") == "on"]

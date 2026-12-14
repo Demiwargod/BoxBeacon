@@ -352,3 +352,15 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .signed-in { font-size: 12px; color: var(--soft); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signed-in[data-via="Cloudflare"]::before { content: "☁ "; color: var(--gold); }
 @media (max-width: 760px) { .signed-in { display: none; } }
+
+/* ---------- Home Assistant: what counts as a problem */
+.form fieldset.problems { gap: 10px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.12); margin-top: 4px; }
+.limits { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 13px; }
+.limit { flex-direction: row !important; align-items: center; gap: 6px !important; }
+.limit .pill { font-size: 11px; padding: 2px 8px; }
+.form input[type="number"] { width: 84px; font: inherit; font-size: 14px; color: var(--text); background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 7px 9px; min-height: 38px; }
+.form textarea { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 9px 11px; width: 100%; resize: vertical; }
+.form textarea:focus-visible, .form input[type="number"]:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.warn-note { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.note a { color: var(--gold); }
+@media (max-width: 520px) { .limits { grid-template-columns: 1fr 1fr; } .limits > span { grid-column: 1 / -1; } }

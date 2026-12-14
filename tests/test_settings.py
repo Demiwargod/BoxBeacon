@@ -335,3 +335,66 @@ def test_backup_names_cannot_break_the_table(client, auth):
     client.put("/api/settings/qnap", headers=auth,
                json={**QNAPS, "devices": [{"name": "Left | Right", "address": "192.168.10.20"}]})
     assert "Left \\| Right" in client.get("/api/settings/backup", headers=auth).text
+
+
+# ------------------------------------------------------------------ Home Assistant: what counts as a problem
+def test_home_assistant_starts_with_sensible_limits(client, auth):
+    shown = client.get("/api/settings", headers=auth).json()["homeassistant"]
+    assert shown["unavailable"] == [5, 20] and shown["errors"] == [1, 10]
+    assert shown["warn_on_updates"] is True and shown["ignore"] == ["sensor.*_firmware"]
+
+
+def test_home_assistant_limits_and_ignore_list_are_saved_and_used(client, auth):
+    from app import main
+
+    body = {**HA, "unavailable": ["50", "500"], "errors": [3, 30], "warn_on_updates": False,
+            "ignore": "sensor.*_battery\nMEDIA_PLAYER.*\n\nsensor.*_battery\n"}
+    shown = client.put("/api/settings/connection/homeassistant", headers=auth, json=body).json()["homeassistant"]
+    assert shown["unavailable"] == [50, 500] and shown["errors"] == [3, 30]
+    assert shown["warn_on_updates"] is False
+    assert shown["ignore"] == ["sensor.*_battery", "media_player.*"]  # tidied: lower case, no blanks, no repeats
+    collector = next(c for c in main.running if c.kind == "homeassistant")
+    assert collector.unavailable_limits == [50, 500] and collector.ignore == ["sensor.*_battery", "media_player.*"]
+
+
+def test_saving_only_the_address_keeps_the_limits(client, auth):
+    client.put("/api/settings/connection/homeassistant", headers=auth, json={**HA, "unavailable": [50, 500]})
+    shown = client.put("/api/settings/connection/homeassistant", headers=auth, json={"url": HA["url"]}).json()
+    assert shown["homeassistant"]["unavailable"] == [50, 500]
+
+
+@pytest.mark.parametrize(
+    "change, problem",
+    [
+        ({"unavailable": [20, 5]}, "must be the same as or more than"),
+        ({"unavailable": ["five", 20]}, "whole numbers"),
+        ({"errors": [0, 10]}, "from 1 to 100000"),
+        ({"ignore": "sensor.kitchen; rm -rf"}, "not an entity pattern"),
+    ],
+)
+def test_home_assistant_limit_mistakes_are_explained(client, auth, change, problem):
+    reply = client.put("/api/settings/connection/homeassistant", headers=auth, json={**HA, **change})
+    assert reply.status_code == 400 and problem in reply.json()["detail"]
+
+
+def test_old_settings_files_get_the_new_defaults(tmp_path):
+    (tmp_path / "settings.json").write_text('{"homeassistant": {"url": "http://ha.local", "token": "x"}}')
+    loaded = Settings(tmp_path).values["homeassistant"]
+    assert loaded["url"] == "http://ha.local" and loaded["unavailable"] == [5, 20]
+
+
+def test_backup_lists_home_assistant_limits(client, auth):
+    client.put("/api/settings/connection/homeassistant", headers=auth,
+               json={**HA, "unavailable": [50, 500], "ignore": "media_player.*"})
+    text = client.get("/api/settings/backup", headers=auth).text
+    assert "amber at 50, red at 500" in text and "media_player.*" in text and HA["token"] not in text
+
+
+def test_qnap_name_clash_with_config_is_shown(client, auth, monkeypatch):
+    from app import main
+    from app.collectors.qnap import QNAPCollector
+
+    from_config = QNAPCollector({"name": "NAS1", "host": "10.0.0.1", "username": "u", "password": "p"}, main.cfg)
+    monkeypatch.setattr(main, "collectors", [from_config])
+    shown = client.put("/api/settings/qnap", headers=auth, json=QNAPS).json()["qnap"]
+    assert shown["clashes"] == ["NAS1"]

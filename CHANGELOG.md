@@ -10,10 +10,25 @@ features, and PATCH fixes bugs.
 ## [Unreleased]
 
 ### Added
+- Home Assistant in Settings now has "What counts as a problem": amber and
+  red limits for unavailable entities and for errors in its log, whether
+  pending updates show as a warning, and a list of entities to ignore
+  (patterns such as `sensor.*_battery`).
+- The Home Assistant tile says which types of entity are unavailable,
+  biggest first, for example "420 unavailable: 180 sensor, 120 switch,
+  60 light".
+- Settings warns when a NAS added there has the same name as one in
+  config.yaml, which means the config.yaml one (and its login) is used.
 - The top right shows who is signed in: the email address when signed in
   through Cloudflare (marked ☁), or the Box Beacon username.
 
 ### Changed
+- Clearer Home Assistant token instructions: the token is at the bottom of
+  your profile page on most versions, or on the Security tab on some. The
+  instructions link straight to your Home Assistant's profile page, and say
+  the port can be left out.
+- When one connection can't be reached (a Home Assistant, a NAS), it shows
+  as one red card saying why, instead of a grey card and a red card.
 - Devices are listed by name everywhere, with numbers counted properly
   (NAS1, NAS2 … NAS10), instead of problems first. A device's volumes and
   disks are listed in name order too; its checks still show problems first.
