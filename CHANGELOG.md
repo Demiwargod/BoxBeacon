@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
 - Home Assistant in Settings now has "What counts as a problem": amber and
   red limits for unavailable entities and for errors in its log, whether
