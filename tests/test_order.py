@@ -49,3 +49,4 @@ def test_dashboard_lists_devices_by_name_not_by_status(client, auth):
                     json={"id": name.lower(), "name": name, "type": "linux", "metrics": {"cpu_percent": cpu}})
     names = [d["name"] for d in client.get("/api/state", headers=auth).json()["devices"] if d["name"].startswith("Barham")]
     assert names == ["BarhamNas1", "BarhamNas2", "BarhamNas10"]
+

@@ -506,16 +506,37 @@ function unifiForm(u) {
     </form>`;
 }
 
-/** The Home Assistant form: its address and a long-lived access token. */
+/** A pair of boxes for "amber at" and "red at". */
+function limitBoxes(name, label, limits) {
+  return `<div class="limits" role="group" aria-label="${esc(label)}">
+      <span>${esc(label)}</span>
+      <label class="limit">${pill("warn", "Amber at")}<input type="number" name="${name}_amber" min="1" max="100000" inputmode="numeric" value="${limits[0]}"></label>
+      <label class="limit">${pill("crit", "Red at")}<input type="number" name="${name}_red" min="1" max="100000" inputmode="numeric" value="${limits[1]}"></label>
+    </div>`;
+}
+
+/** The Home Assistant form: address, token, and what counts as a problem. */
 function haForm(h) {
+  // A direct link to the profile page of this Home Assistant, once its address is known.
+  const profile = h.url ? `<a href="${esc(h.url)}/profile" target="_blank" rel="noopener">open your profile page</a>` : "open your profile page";
   return `<h3 id="homeassistant-title">Home Assistant ${h.configured ? pill("ok", "Set up") : ""}</h3>
     ${fromConfigNote("homeassistant", h)}
     <form class="form" data-connection="homeassistant" autocomplete="off">
       <label>Address of Home Assistant
         <input type="text" name="url" inputmode="url" autocapitalize="off" spellcheck="false"
                placeholder="http://192.168.10.101:8123" value="${esc(h.url)}"></label>
+      <p class="note">Leave out <code>:8123</code> if you open Home Assistant without a port number, e.g. <code>http://192.168.10.101</code>.</p>
       ${secretBox("Long-lived access token", "token", h.token_saved, "Paste the token from Home Assistant")}
-      <p class="note">In Home Assistant, signed in as an <strong>administrator</strong>: click your name (bottom left) → <strong>Security</strong> tab → <strong>Long-lived access tokens</strong> → <strong>Create token</strong>, name it Box Beacon, and copy it straight away. An administrator is needed to read the error log.</p>
+      <p class="note">Signed in to Home Assistant as an <strong>administrator</strong>, ${profile} (click your name at the bottom of the sidebar). Scroll to the bottom to <strong>Long-lived access tokens</strong>; on some versions it's on the <strong>Security</strong> tab. Choose <strong>Create token</strong>, name it Box Beacon, and copy it straight away.</p>
+      <fieldset class="problems">
+        <legend>What counts as a problem</legend>
+        ${limitBoxes("unavailable", "Unavailable entities", h.unavailable)}
+        ${limitBoxes("errors", "Errors in its log (last hour)", h.errors)}
+        <label class="toggle"><input type="checkbox" name="warn_on_updates" ${h.warn_on_updates ? "checked" : ""}> Show pending updates as a warning</label>
+        <label>Ignore these entities <span class="muted">(one per line; * matches anything, e.g. <code>sensor.*_battery</code> or <code>media_player.*</code>)</span>
+          <textarea name="ignore" rows="4" spellcheck="false" autocapitalize="off">${esc(h.ignore.join("\n"))}</textarea></label>
+        <p class="note">Ignored entities are left out of the unavailable count. Good candidates: things that are often off, like phones, TVs and battery sensors.</p>
+      </fieldset>
       ${connectionButtons("homeassistant", h, "Home Assistant")}
     </form>`;
 }
@@ -573,6 +594,8 @@ function qnapForm(q) {
   const rows = (q.devices.length ? q.devices : [{}]).map(qnapRow).join("");
   const fromConfig = q.from_config.length
     ? `<p class="note">Also watching from <code>config.yaml</code>: ${q.from_config.map(esc).join(", ")}.</p>` : "";
+  const clashes = q.clashes.length
+    ? `<p class="note warn-note">${pill("warn", "Not used")} ${q.clashes.map(esc).join(", ")}: <code>config.yaml</code> has a NAS with the same name, and that one (with its own login) is used instead. Rename it here, or remove it from <code>config.yaml</code>.</p>` : "";
   return `<h3 id="qnap-title">QNAP storage</h3>
     <form id="qnap-form" class="form" autocomplete="off">
       <p class="note">Use a QNAP <strong>administrator</strong> account with 2-step verification turned off. The same login is used for every NAS below.</p>
@@ -585,7 +608,7 @@ function qnapForm(q) {
         <button type="button" class="btn" id="add-nas">+ Add another NAS</button>
         <p class="note">If your NAS web page uses another port, add it after a colon, e.g. <code>192.168.10.20:8080</code>.</p>
       </fieldset>
-      ${fromConfig}
+      ${fromConfig}${clashes}
       <div class="buttons">
         <button type="submit" class="btn primary">Save</button>
         <button type="button" class="btn" data-clear="qnap" title="Forget the QNAP settings and start over">Clear</button>
@@ -679,7 +702,13 @@ document.getElementById("settings").addEventListener("submit", (ev) => {
         site: form.site.value,
       });
     } else {
-      body.token = form.token.value;
+      Object.assign(body, {
+        token: form.token.value,
+        unavailable: [form.unavailable_amber.value, form.unavailable_red.value],
+        errors: [form.errors_amber.value, form.errors_red.value],
+        warn_on_updates: form.warn_on_updates.checked,
+        ignore: form.ignore.value,
+      });
     }
     changeConnection(kind, "PUT", `/api/settings/connection/${kind}`, body);
   }
