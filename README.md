@@ -180,6 +180,7 @@ ping:
 Each type of device has its own tab along the top, shaped like a folder divider and in its own colour. The tab you open joins the panel below it, and the panel takes the same colour, so you can always see where you are.
 
 - **Overview** shows every device as a tile, grouped by type. The coloured square beside each group's name matches that type's tab.
+- **Name order:** devices, and each device's volumes and disks, are listed by name with numbers counted properly (NAS1, NAS2 … NAS10), so nothing moves around when a status changes. Problems are easy to spot by colour, and **Only show problems** hides the rest.
 - **Filter by status:** press one of the four totals at the top of the Overview (Critical, Warning, OK, Unknown) to show only those devices and their recent changes. Press it again, or **Show all**, to see everything.
 - **The issues badge** at the top right (for example **✕ 7 issues**) takes you to the Overview showing only the critical devices, or the warnings if nothing is critical.
 - **The badge on a tab** shows how many devices of that type have problems, in the colour of the worst one: ✕ red for critical, ! amber for a warning. With no problems it shows how many devices there are. A grey tab with **0** has nothing set up yet; open it to see how to add one.
@@ -225,7 +226,11 @@ Once Box Beacon is behind a Cloudflare Access application, it can trust Cloudfla
 
 4. **Restart:** `docker compose up -d`. Box Beacon needs internet access to fetch Cloudflare's signing keys.
 
-Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens with no second login. At home, the local address (`http://<pi-address>:8080`) still asks for `UI_USERNAME` and `UI_PASSWORD`. To allow only Cloudflare sign-in, leave `UI_PASSWORD` empty; the local address then shows a page pointing you to the Cloudflare address.
+Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens with no second login, and the top right shows the email you signed in with (☁ means through Cloudflare).
+
+**Signing in with your work or Microsoft account.** Cloudflare Access can use Microsoft Entra ID (or Google, GitHub and others) instead of email codes: in Zero Trust, go to **Settings → Authentication → Login methods → Add new** and follow the steps, then allow it in your Box Beacon Access application. Box Beacon needs no change: it trusts whoever Cloudflare lets in.
+
+**Still asked for the Box Beacon password through Cloudflare?** Single sign-on is not set up yet, or the settings don't match. Check both lines are in `.env` and Box Beacon was restarted with `docker compose up -d`, then look for the reason with `docker compose logs boxbeacon | grep sso` (for example `InvalidAudienceError` means the AUD tag is wrong). At home, the local address (`http://<pi-address>:8080`) still asks for `UI_USERNAME` and `UI_PASSWORD`. To allow only Cloudflare sign-in, leave `UI_PASSWORD` empty; the local address then shows a page pointing you to the Cloudflare address.
 
 ## Settings
 

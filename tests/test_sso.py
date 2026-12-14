@@ -100,3 +100,11 @@ def test_sso_only_shows_cloudflare_page_without_a_pass(client, checker, monkeypa
     assert response.status_code == 401
     assert "Sign in through Cloudflare" in response.text
     assert client.get("/", headers={"Cf-Access-Jwt-Assertion": make_pass()}).status_code == 200
+
+
+def test_dashboard_shows_who_signed_in_and_how(client, checker, auth, monkeypatch):
+    monkeypatch.setattr("app.main.SSO", checker)
+    through_cloudflare = client.get("/api/state", headers={"Cf-Access-Jwt-Assertion": make_pass()}).json()["user"]
+    assert through_cloudflare == {"name": "owner@example.com", "via": "Cloudflare"}
+    with_password = client.get("/api/state", headers=auth).json()["user"]
+    assert with_password["via"] == "password"

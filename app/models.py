@@ -8,6 +8,7 @@ The device's overall colour on the heat map is simply its *worst* check.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -35,6 +36,35 @@ CATEGORIES: dict[str, str] = {
     "linux": "Linux",
     "service": "Services",
 }
+
+
+def natural_key(text: str) -> tuple:
+    """Sort key that puts names in the order people expect: NAS2 before NAS10.
+
+    Plain text sorting compares one character at a time, so "NAS10" comes before
+    "NAS2" ("1" is before "2"). Here each run of digits is compared as a whole
+    number instead, and capitals don't matter. Numbers and words are tagged
+    (0 for a number, 1 for words) so the two are never compared with each other.
+    """
+    parts = re.split(r"(\d+)", str(text).casefold())
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p)
+
+
+def in_natural_order(items: list, name_of) -> list:
+    """Put a device's gauges or checks in order, keeping families together.
+
+    Items whose names start with the same word ("Volume Adobe", "Volume Plex2")
+    are a family: each family stays where its first member was, and its members
+    are sorted by natural_key. So CPU, Memory and Temperature keep their places,
+    and the volumes after them are listed A to Z, 1 to 10.
+    """
+    def family(item) -> str:
+        return str(name_of(item)).split(" ")[0].casefold()
+
+    first_seen: dict[str, int] = {}
+    for position, item in enumerate(items):
+        first_seen.setdefault(family(item), position)
+    return sorted(items, key=lambda item: (first_seen[family(item)], natural_key(name_of(item))))
 
 
 @dataclass
@@ -111,8 +141,9 @@ class Device:
             "source": self.source,
             "status": self.status.label,
             "summary": self.summary,
-            "checks": [c.to_dict() for c in sorted(self.checks, key=lambda c: -c.status)],
-            "gauges": [g.to_dict() for g in self.gauges],
+            # Problems first, then in name order; Python's sort keeps the name order within each status.
+            "checks": [c.to_dict() for c in sorted(in_natural_order(self.checks, lambda c: c.name), key=lambda c: -c.status)],
+            "gauges": [g.to_dict() for g in in_natural_order(self.gauges, lambda g: g.label)],
             "info": self.info,
             "notes": self.notes,
             "last_seen": self.last_seen,
