@@ -36,7 +36,7 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 | **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, failed services, unhealthy Docker containers |
 | **QNAP** | QNAP's own web interface (nothing to install) | System health, CPU, memory, temperature, free space on each volume, disk health and temperature, fan alerts, firmware updates |
 | **Home Assistant** | Home Assistant API | Errors in the log (with the messages), unavailable devices, waiting updates for Core, OS and add-ons |
-| **Windows** | Box Beacon agent (nothing to install) | CPU, memory, disks, reboot pending, stopped services, critical event log entries, Microsoft Defender status |
+| **Windows** | Secure Windows agent, added in Settings (encrypted, a certificate for each PC) | CPU load and temperature, memory, graphics card load, disk space, drive health, wear and temperature, battery health, network adapters, restart waiting |
 | **Linux** | Box Beacon agent | The same as a Pi, without the Pi-only power checks |
 | **Services** | Built in | Ping, port or web-page checks for anything else: printers, cameras, recorders, DNS, web apps |
 
@@ -162,13 +162,48 @@ To see exactly what the agent reports, without sending anything, run `python3 bo
 
 ### Windows PCs
 
-Copy the `agents/windows` folder to the PC, open **PowerShell as administrator** in that folder, and run:
+Windows PCs are added in **Settings → Windows agents**. Each PC gets its own certificate, and its reports travel encrypted, straight to your Box Beacon. Box Beacon only accepts reports from PCs you have added, and a PC only sends to your Box Beacon.
+
+**Turn it on (once)**
+
+1. Open **Settings** (the cog, top right) and find **Windows agents**. Press **Set up**.
+2. Box Beacon shows a **recovery code**, such as `BB7Q-K4MX-92TD-WF3N-H8PZ-6RCL`. This is the only time it's shown. **Copy**, **Download** or **Print** it and keep it somewhere safe and offline. If Box Beacon is ever rebuilt, this code brings every PC back without visiting them.
+3. Tick **I've saved the recovery code** and press **Continue**.
+4. Under **Address PCs use to reach Box Beacon**, type the IP address of the machine Box Beacon runs on, with the dashboard's port, for example `192.168.10.117:8090`. Use the address on your network, not the Cloudflare one.
+
+**Add a PC**
+
+1. Type a name, such as `Office PC`, and press **Add PC**.
+2. On that PC, open **PowerShell as administrator** (right-click the Start button, then **Terminal (Admin)**).
+3. Press **Copy the line** in Settings, paste it into PowerShell and press Enter. The line works once, within an hour. If it runs out, press **New code** next to the PC.
+4. The installer shows two fingerprints: the one from Settings and the one from the server. If they don't match, it stops and installs nothing.
+
+The PC makes its own key, kept in its security chip (TPM) when it has one, and the key never leaves the PC. The PC then reports every minute and appears on the **Windows** tab.
+
+**What the list shows**
+
+| Column | Meaning |
+|---|---|
+| **Status** | ✓ Reporting, ✕ Not reporting (nothing for 5 minutes), ? Waiting for install, or ! Code ran out |
+| **Connection** | 🔒 Encrypted, once the PC has its certificate |
+| **Certificate** | When the PC's certificate runs out. Each PC renews its own a month before. |
+
+**Remove** cancels that PC's certificate straight away, so it can't report again, even with its old files. To also take the agent off the PC, run this there in PowerShell as administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -Url http://<box-beacon-pi>:8080 -Token YOUR_AGENT_TOKEN -Name "Office PC"
+powershell -ExecutionPolicy Bypass -File "$env:ProgramData\BoxBeacon\SecureAgent\boxbeacon-secure-agent.ps1" -Uninstall
 ```
 
-The PC reports every minute. Its settings are kept in `C:\ProgramData\BoxBeacon`, readable only by administrators. If a Windows service is meant to be stopped, add its name to `IgnoreServices` in that folder's `config.json`. To remove the agent, run `.\install-task.ps1 -Uninstall`.
+**Rebuilt Box Beacon?** In **Settings → Windows agents**, open **Restore from your recovery code** and type it in. PCs reconnect by themselves within a minute; rename them if you like. To check that a saved copy of the code is right, use **Recovery code and starting over → Check**. Lost the code? **Start over** makes a new one, but every PC must be added again.
+
+**Good to know**
+
+- PCs report to port **8443** on Box Beacon's address. If something else uses 8443, set `BOXBEACON_AGENT_PORT` in `.env` and run `docker compose up -d`.
+- PCs report on your home network. A laptop away from home shows as Not reporting until it's back.
+- Plain Windows doesn't report every temperature. If a PC's CPU temperature isn't available, its card says so instead of turning red. Graphics card temperatures and fan speeds aren't shown yet.
+- To see what a PC would send, run the agent with `-Print` in PowerShell as administrator.
+
+**The older Windows agent** (`agents/windows/install-task.ps1`, using `AGENT_TOKEN`) still works, and also checks stopped services, the event log and Microsoft Defender. Its reports aren't encrypted unless you use an https address.
 
 ### Anything else
 
@@ -251,6 +286,13 @@ thresholds:
   temp_c: [70, 80]        # a Raspberry Pi 5 slows itself down at 85 °C
   disk_temp_c: [50, 60]   # NAS hard drives
   latency_ms: [100, 500]
+  # Windows PCs with the secure agent
+  cpu_temp_c: [85, 95]
+  gpu_temp_c: [85, 95]
+  drive_temp_c: [60, 70]
+  disk_wear_percent: [80, 90]
+  network_errors: [100, 1000]
+  battery_health_percent: [60, 40]   # lower is worse: amber at 60% of the original charge
 ```
 
 After changing settings, restart with `docker compose restart boxbeacon`.
@@ -295,6 +337,7 @@ Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) fo
 - **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN`, and they cannot read anything back.
+- **Windows agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts PCs you added, and each PC only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also check your Docker containers' health; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
 - **Your secrets stay in `.env`**, which is never uploaded anywhere.
 

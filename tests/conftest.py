@@ -25,6 +25,19 @@ os.environ["AGENT_TOKEN"] = "test-agent-token"
 os.environ["UI_USERNAME"] = "admin"
 os.environ["UI_PASSWORD"] = "correct-horse-battery"
 
+
+def _free_port() -> int:
+    """A port nothing else is using, so the secure agent port never clashes with a real one."""
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+AGENT_PORT = _free_port()
+os.environ["BOXBEACON_AGENT_PORT"] = os.environ["BOXBEACON_AGENT_LISTEN_PORT"] = str(AGENT_PORT)
+
 TOKEN_HEADER = {"Authorization": "Bearer test-agent-token"}
 
 

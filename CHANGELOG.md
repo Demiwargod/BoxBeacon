@@ -9,6 +9,25 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- Secure Windows agents, set up in Settings → Windows agents. Each PC gets
+  its own certificate and reports its hardware over an encrypted connection
+  to its own port (8443, or `BOXBEACON_AGENT_PORT`). Box Beacon only accepts
+  PCs you have added, and each PC only talks to your Box Beacon.
+- A recovery code, shown once at set-up, with Copy, Download and Print. Typing
+  it into a rebuilt Box Beacon brings every PC back by itself. Settings can
+  also check that a saved copy is right.
+- Adding a PC gives a one-line install that works once, within an hour. The
+  installer checks Box Beacon's fingerprint and stops if it doesn't match.
+- The PC list shows each PC's status, its encrypted connection, when its
+  certificate runs out (each PC renews its own) and its last report, with
+  Rename, Remove and New code. Remove stops a PC reporting straight away.
+- Windows PC cards show CPU load and temperature, memory, graphics card load,
+  disk space, each drive's health, wear and temperature, battery health and
+  charge cycles, network adapters, and a waiting restart. New limits for
+  these in `config.yaml`: `cpu_temp_c`, `gpu_temp_c`, `drive_temp_c`,
+  `disk_wear_percent`, `network_errors` and `battery_health_percent`.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

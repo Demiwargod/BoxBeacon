@@ -34,6 +34,14 @@ DEFAULTS: dict = {
         "temp_c": [70, 80],
         "disk_temp_c": [50, 60],
         "latency_ms": [100, 500],
+        # Secure Windows agents (app/hardware.py)
+        "cpu_temp_c": [85, 95],
+        "gpu_temp_c": [85, 95],
+        "drive_temp_c": [60, 70],
+        "disk_wear_percent": [80, 90],
+        "network_errors": [100, 1000],
+        # Lower is worse here: amber at or below 60% of the original charge, red at or below 40%.
+        "battery_health_percent": [60, 40],
     },
     "unifi": [],
     "homeassistant": [],

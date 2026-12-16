@@ -364,3 +364,45 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .warn-note { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
 .note a { color: var(--gold); }
 @media (max-width: 520px) { .limits { grid-template-columns: 1fr 1fr; } .limits > span { grid-column: 1 / -1; } }
+
+/* ---------- Settings: Windows agents (encrypted). Full width, in the Windows tab's colours. */
+.btn.danger { border-color: rgba(220, 60, 61, 0.7); color: #ffb3b3; }
+.btn.danger:hover { background: rgba(220, 60, 61, 0.18); border-color: var(--crit); }
+.pill.lock { background: rgba(14, 26, 43, 0.85); color: #dce6f2; border: 1px solid rgba(220, 230, 242, 0.35); font-size: 12px; padding: 3px 10px; }
+.settings .code {
+  font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; user-select: all;
+}
+.settings .code.big { font-size: clamp(18px, 4.2vw, 30px); letter-spacing: 1px; text-align: center; color: var(--gold); padding: 16px 12px; }
+.recovery, .install { display: flex; flex-direction: column; gap: 10px; }
+.install { padding: 12px 14px; border-radius: 10px; background: rgba(245, 180, 0, 0.08); border: 1px solid rgba(245, 180, 0, 0.35); }
+.install h4 { margin: 0; font-size: 14px; }
+.install ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.install li { display: list-item; }
+.install li > .code, .install li > .buttons { margin-top: 8px; }
+.install code { background: var(--glass-2); padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+.agent-forms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.agent-forms .row { display: flex; gap: 8px; }
+.agent-forms .row input { flex: 1; min-width: 0; }
+details.more { font-size: 13px; border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 10px; }
+details.more summary { cursor: pointer; color: var(--soft); font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+details.more[open] { display: flex; flex-direction: column; gap: 10px; }
+.pc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pc-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--soft); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.pc-table td { padding: 10px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); vertical-align: middle; }
+.pc-table .sub { display: block; font-size: 12px; color: var(--soft); margin-top: 2px; }
+.pc-table .actions { text-align: right; white-space: nowrap; }
+.pc-table .actions .btn { margin-left: 4px; }
+@media (max-width: 760px) {
+  .agent-forms { grid-template-columns: minmax(0, 1fr); }
+  /* On a phone each PC becomes a small card with a label before each value. */
+  .pc-table thead { display: none; }
+  .pc-table, .pc-table tbody, .pc-table tr, .pc-table td { display: block; width: 100%; }
+  .pc-table tr { padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(255, 255, 255, 0.1); }
+  .pc-table td { border: 0; padding: 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: right; }
+  .pc-table td[data-label]::before { content: attr(data-label); color: var(--soft); font-size: 12px; text-align: left; }
+  .pc-table td:first-child { display: block; text-align: left; }
+  .pc-table td:first-child::before { content: none; }
+  .pc-table .actions { justify-content: flex-start; flex-wrap: wrap; white-space: normal; padding-top: 8px; }
+  .pc-table .actions .btn { margin: 0; min-height: 40px; }
+}

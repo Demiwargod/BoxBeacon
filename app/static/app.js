@@ -18,7 +18,7 @@ const HELP = {
   pi: "Run the Python agent on each Pi (Docker or <code>agents/python/install.sh</code>).",
   qnap: "Add a <code>qnap:</code> block per NAS to config.yaml.",
   homeassistant: "Add a <code>homeassistant:</code> block with a long-lived token to config.yaml.",
-  windows: "Run <code>agents/windows/install-task.ps1</code> on each PC.",
+  windows: "Add each PC in <strong>Settings → Windows agents</strong>: it gets its own certificate and reports encrypted. (The older <code>agents/windows/install-task.ps1</code> still works too.)",
   linux: "Run the Python agent on the machine.",
   service: "Add <code>ping:</code> targets (host, host + port, or url) to config.yaml.",
 };
@@ -437,6 +437,9 @@ function renderSettings(s, restarting = false) {
           <section id="settings-qnap" data-panel="qnap" aria-labelledby="qnap-title">${qnapForm(s.qnap)}</section>
         </div>
       </div>
+      <section id="settings-agents" data-panel="windows" aria-labelledby="agents-title">
+        <h3 id="agents-title">Windows agents</h3><p class="note">Loading…</p>
+      </section>
       <section class="tint-about backup" aria-labelledby="about-title">
         <div>
           <h3 id="about-title">Backup</h3>
@@ -447,6 +450,7 @@ function renderSettings(s, restarting = false) {
         <a class="btn primary" href="/api/settings/backup" download>Download settings backup</a>
       </section>
     </div>`;
+  loadAgents();
 }
 
 // ------------------------------------------------------------------ UniFi and Home Assistant in Settings
@@ -666,6 +670,295 @@ async function saveQnaps(form) {
   }
 }
 
+// ------------------------------------------------------------------ Windows agents (encrypted) in Settings
+let agents = null;        // the latest answer from /api/agents
+let recoveryCode = null;  // shown once, straight after Set up; the server never sends it again
+let addedPc = null;       // the PC just added: its one-time code and install line
+
+/** Send a request about secure agents; throws with the server's own message if it says no. */
+async function agentRequest(method, url, body) {
+  const reply = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const answer = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(answer.detail || `HTTP ${reply.status}`);
+  return answer;
+}
+
+/** Fetch the secure agents' state and draw that part of Settings. */
+async function loadAgents() {
+  try {
+    agents = await agentRequest("GET", "/api/agents");
+    drawAgents();
+  } catch (err) {
+    const section = document.getElementById("settings-agents");
+    if (section) section.innerHTML = `<h3 id="agents-title">Windows agents</h3>
+      <p class="note">${pill("crit", "Not loaded")} Couldn't load this part (${esc(err.message)}). Close Settings and open it again.</p>`;
+  }
+}
+
+/** Do something to the secure agents, then redraw. `done` is the message to show when it worked. */
+async function agentAction(method, url, body, done) {
+  const result = document.querySelector('[data-result="agents"]');
+  if (result) result.textContent = "Working…";
+  try {
+    const answer = await agentRequest(method, url, body);
+    agents = answer;
+    if (answer.recovery_code) recoveryCode = answer.recovery_code;
+    addedPc = answer.added || null;
+    drawAgents(done);
+    refresh();
+  } catch (err) {
+    if (result) result.innerHTML = `${pill("crit", "Not done")} ${esc(err.message)}`;
+  }
+}
+
+/** Draw the Windows agents part of Settings for whichever stage it's at. */
+function drawAgents(message) {
+  const section = document.getElementById("settings-agents");
+  if (!section || !agents) return;
+  section.innerHTML = recoveryCode ? recoveryPanel() : agents.set_up ? agentsOn(agents) : agentsOff();
+  const result = section.querySelector('[data-result="agents"]');
+  if (result && message) result.innerHTML = message;
+}
+
+/** Before set-up: what it is, Set up, and Restore for a rebuilt Box Beacon. */
+function agentsOff() {
+  return `<h3 id="agents-title">Windows agents ${pill("unknown", "Off")}</h3>
+    <p class="note">Watch each Windows PC's hardware: CPU, memory, graphics, drives and their health, battery, network and pending restarts.
+      Every PC gets its own certificate and reports encrypted, straight to this Box Beacon. Only PCs you add here can report.</p>
+    <p class="note">Set up makes a <strong>recovery code</strong>, shown once. Keep it safe: it's what lets a rebuilt Box Beacon take back every PC.</p>
+    <div class="buttons"><button type="button" class="btn primary" data-agents="setup">Set up</button></div>
+    <details class="more">
+      <summary>Rebuilt Box Beacon? Restore from your recovery code</summary>
+      <form class="form" data-agents-form="restore" autocomplete="off">
+        <label>Recovery code <input type="text" name="code" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+               autocapitalize="characters" spellcheck="false"></label>
+        <div class="buttons"><button type="submit" class="btn primary">Restore</button></div>
+        <p class="note">PCs that were set up before reconnect by themselves within a minute. Rename them here if you like.</p>
+      </form>
+    </details>
+    <p class="note result" role="status" data-result="agents"></p>`;
+}
+
+/** Straight after set-up: the recovery code, shown this once, with ways to keep it. */
+function recoveryPanel() {
+  return `<h3 id="agents-title">Windows agents ${pill("warn", "Save your recovery code")}</h3>
+    <div class="recovery">
+      <p class="note">This is the <strong>only time</strong> it is shown. You need it if Box Beacon is ever rebuilt: typing it in brings every PC back without visiting them.</p>
+      <div class="code big" id="recovery-code">${esc(recoveryCode)}</div>
+      <div class="buttons">
+        <button type="button" class="btn" data-agents="copy-code">Copy</button>
+        <button type="button" class="btn" data-agents="download-code">Download</button>
+        <button type="button" class="btn" data-agents="print-code">Print</button>
+      </div>
+      <p class="note">Keep it somewhere safe and offline, like a password manager or on paper in a drawer. Don't email it to yourself.</p>
+      <label class="toggle"><input type="checkbox" id="saved-code"> I've saved the recovery code somewhere safe</label>
+      <div class="buttons"><button type="button" class="btn primary" data-agents="code-saved" disabled>Continue</button></div>
+      <p class="note result" role="status" data-result="agents"></p>
+    </div>`;
+}
+
+/** How a PC on the list is doing, as icon and word. */
+function pcStatus(pc, now) {
+  if (pc.status === "waiting") return pc.code_expired ? pill("warn", "Code ran out") : pill("unknown", "Waiting for install");
+  if (!pc.last_report) return pill("unknown", "No report yet");
+  return now - pc.last_report > agents.stale_seconds ? pill("crit", "Not reporting") : pill("ok", "Reporting");
+}
+
+/** A date such as 14 Dec 2027. */
+const day = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** One row of the PC list (shown as a card on a phone). */
+function pcRow(pc, now) {
+  const about = [pc.os.replace(/ \(.*\)$/, ""), pc.ip].filter(Boolean).join(" · ") || (pc.status === "waiting" ? "Not installed yet" : "");
+  const certificate = pc.cert_expires
+    ? `<span>Valid to ${esc(day(pc.cert_expires))}<span class="sub">${pc.renew_due ? "renewing now" : "renews itself"}</span></span>` : "–";
+  return `<tr>
+      <td data-label="PC"><strong>${esc(pc.name)}</strong><span class="sub">${esc(about)}${pc.came_back ? " · came back after a restore" : ""}</span></td>
+      <td data-label="Status">${pcStatus(pc, now)}</td>
+      <td data-label="Connection">${pc.status === "active" ? `<span class="pill lock">🔒 Encrypted</span>` : "–"}</td>
+      <td data-label="Certificate">${certificate}</td>
+      <td data-label="Last report">${pc.last_report ? esc(ago(pc.last_report)) : "–"}</td>
+      <td class="actions">
+        ${pc.status === "waiting" ? `<button type="button" class="btn" data-pc-code="${esc(pc.id)}">New code</button>` : ""}
+        <button type="button" class="btn" data-pc-rename="${esc(pc.id)}">Rename</button>
+        <button type="button" class="btn danger" data-pc-remove="${esc(pc.id)}">Remove</button>
+      </td>
+    </tr>`;
+}
+
+/** After adding a PC: the steps, with its one-time install line. */
+function installPanel(pc, a) {
+  return `<div class="install" aria-live="polite">
+      <h4>Install on ${esc(pc.name)}</h4>
+      <ol>
+        <li>On ${esc(pc.name)}, open <strong>PowerShell as administrator</strong> (right-click the Start button, then <strong>Terminal (Admin)</strong>).</li>
+        <li>Paste this line and press Enter. It works once, within the next hour.
+          <div class="code" id="install-line">${esc(pc.install_line)}</div>
+          <div class="buttons"><button type="button" class="btn primary" data-agents="copy-line">Copy the line</button></div></li>
+        <li>The installer shows Box Beacon's fingerprint and stops if it isn't this one:
+          <code>${esc(a.fingerprint)}</code></li>
+      </ol>
+      <p class="note">One-time code: <strong>${esc(pc.code)}</strong>. Lost the line? Press <strong>New code</strong> next to the PC below.</p>
+      <div class="buttons"><button type="button" class="btn" data-agents="hide-install">Done</button></div>
+    </div>`;
+}
+
+/** Once set up: the agent port, the address, adding PCs, the list, and the recovery code tools. */
+function agentsOn(a) {
+  const now = Date.now() / 1000;
+  const port = a.listener.running
+    ? `${pill("ok", "Agent port open")} <span>PCs report to port <strong>${esc(a.agent_port)}</strong>, encrypted.</span>`
+    : `${pill("crit", "Agent port closed")} <span>${esc(a.listener.problem || "Not started yet. Close Settings and open it again.")}</span>`;
+  // A sensible first guess for the address: the one this page was opened with, when it's a plain IP address.
+  const guess = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.host : "";
+  const list = a.pcs.length
+    ? `<table class="pc-table"><thead><tr><th>PC</th><th>Status</th><th>Connection</th><th>Certificate</th><th>Last report</th><th><span class="sr">Actions</span></th></tr></thead>
+        <tbody>${[...a.pcs].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" })).map((pc) => pcRow(pc, now)).join("")}</tbody></table>`
+    : `<p class="note">No PCs yet. Add one above.</p>`;
+  return `<h3 id="agents-title">Windows agents ${pill("ok", "On")}</h3>
+    <div class="line">${port}</div>
+    <div class="line">Fingerprint <code>${esc(a.fingerprint)}</code></div>
+    <div class="agent-forms">
+      <form class="form" data-agents-form="address" autocomplete="off">
+        <label>Address PCs use to reach Box Beacon
+          <span class="row"><input type="text" name="address" inputmode="url" autocapitalize="off" spellcheck="false"
+                 placeholder="192.168.10.117:8090" value="${esc(a.address || guess)}">
+          <button type="submit" class="btn">Save</button></span></label>
+        <p class="note">The IP address of the machine Box Beacon runs on, with the dashboard's port. Not the Cloudflare address.</p>
+      </form>
+      <form class="form" data-agents-form="add" autocomplete="off">
+        <label>Add a PC
+          <span class="row"><input type="text" name="name" maxlength="60" placeholder="Name, e.g. Office PC">
+          <button type="submit" class="btn primary" ${a.address ? "" : "disabled title=\"Save the address first\""}>Add PC</button></span></label>
+        <p class="note">${a.address ? "You'll get a one-line install for that PC." : "Save the address first."}</p>
+      </form>
+    </div>
+    <p class="note result" role="status" data-result="agents"></p>
+    ${addedPc ? installPanel(addedPc, a) : ""}
+    ${list}
+    <details class="more">
+      <summary>Recovery code and starting over</summary>
+      <form class="form" data-agents-form="check" autocomplete="off">
+        <label>Check a saved copy of your recovery code
+          <span class="row"><input type="text" name="code" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" spellcheck="false">
+          <button type="submit" class="btn">Check</button></span></label>
+        <p class="note">Box Beacon can't show the code again, but it can tell you if a copy is right.</p>
+      </form>
+      <p class="note">Lost the code? <strong>Start over</strong> makes a new one, but every PC stops reporting until it's added again.</p>
+      <div class="buttons"><button type="button" class="btn danger" data-agents="start-over">Start over</button></div>
+    </details>`;
+}
+
+/** Copy text, even on a plain http:// address where the browser's clipboard API isn't allowed. */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = document.createElement("textarea");
+    box.value = text;
+    box.setAttribute("readonly", "");
+    box.style.position = "fixed";
+    box.style.opacity = "0";
+    document.getElementById("settings").append(box);
+    box.select();
+    const copied = document.execCommand("copy");
+    box.remove();
+    return copied;
+  }
+}
+
+/** The recovery code as a small text file, to download or print. */
+function recoveryText() {
+  return `Box Beacon recovery code\n\n${recoveryCode}\n\nFingerprint: ${agents.fingerprint}\nMade: ${new Date().toLocaleString()}\n\n`
+    + "Keep this safe and offline. If Box Beacon is ever rebuilt, open Settings > Windows agents >\n"
+    + "Restore from your recovery code, and type it in. Every PC then reconnects by itself.\n";
+}
+
+/** The buttons in the Windows agents part of Settings. */
+async function agentButton(button) {
+  const what = button.dataset.agents;
+  const result = document.querySelector('[data-result="agents"]');
+  if (what === "setup") {
+    agentAction("POST", "/api/agents/setup");
+  } else if (what === "copy-code" || what === "copy-line") {
+    const text = what === "copy-code" ? recoveryCode : addedPc.install_line;
+    const copied = await copyText(text);
+    if (result) result.innerHTML = copied ? `${pill("ok", "Copied")}` : `${pill("warn", "Not copied")} Select the text and copy it yourself.`;
+  } else if (what === "download-code") {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([recoveryText()], { type: "text/plain" }));
+    link.download = "Box Beacon recovery code.txt";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  } else if (what === "print-code") {
+    const page = window.open("", "_blank", "width=600,height=400");
+    if (!page) { if (result) result.innerHTML = `${pill("warn", "Blocked")} Allow pop-ups for this page to print, or use Download.`; return; }
+    page.document.write(`<pre style="font:16px ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap">${esc(recoveryText())}</pre>`);
+    page.document.close();
+    page.print();
+  } else if (what === "code-saved") {
+    recoveryCode = null; // gone from this page too
+    drawAgents(`${pill("ok", "Set up")} Next, save the address PCs use to reach Box Beacon, then add your first PC.`);
+  } else if (what === "hide-install") {
+    addedPc = null;
+    drawAgents();
+  } else if (what === "start-over") {
+    if (confirm("Start over? Box Beacon forgets its agent key and every PC. They all stop reporting until each is added again with a new code.")) {
+      agentAction("DELETE", "/api/agents", null, `${pill("ok", "Done")} Everything was forgotten. Press Set up to begin again.`);
+    }
+  }
+}
+
+/** The forms in the Windows agents part of Settings. */
+async function agentForm(form) {
+  const what = form.dataset.agentsForm;
+  if (what === "restore") {
+    agentAction("POST", "/api/agents/restore", { code: form.code.value },
+      `${pill("ok", "Restored")} PCs set up before will reconnect by themselves within a minute.`);
+  } else if (what === "address") {
+    agentAction("PUT", "/api/agents/address", { address: form.address.value }, `${pill("ok", "Saved")} PCs will use this address.`);
+  } else if (what === "add") {
+    agentAction("POST", "/api/agents/pcs", { name: form.name.value });
+  } else if (what === "check") {
+    const result = document.querySelector('[data-result="agents"]');
+    try {
+      const answer = await agentRequest("POST", "/api/agents/check-code", { code: form.code.value });
+      result.innerHTML = answer.matches
+        ? `${pill("ok", "Right")} That's your recovery code. Keep it safe.`
+        : `${pill("crit", "Wrong")} That isn't the code in use. Check each group; if it's lost, keep this Box Beacon backed up or use Start over.`;
+    } catch (err) {
+      result.innerHTML = `${pill("crit", "Not checked")} ${esc(err.message)}`;
+    }
+  }
+}
+
+/** Rename, Remove and New code next to each PC. */
+function pcButton(target) {
+  const id = target.dataset.pcRename || target.dataset.pcRemove || target.dataset.pcCode;
+  const pc = agents.pcs.find((p) => p.id === id);
+  if (!pc) return;
+  if (target.dataset.pcRename) {
+    const name = prompt(`New name for ${pc.name}:`, pc.name);
+    if (name && name.trim() !== pc.name) agentAction("PUT", `/api/agents/pcs/${encodeURIComponent(id)}`, { name }, `${pill("ok", "Renamed")}`);
+  } else if (target.dataset.pcRemove) {
+    if (confirm(`Remove ${pc.name}? Its certificate is cancelled straight away, so it can't report again, even with its old files. To uninstall the agent from the PC as well, run the agent with -Uninstall there.`)) {
+      agentAction("DELETE", `/api/agents/pcs/${encodeURIComponent(id)}`, null, `${pill("ok", "Removed")} ${esc(pc.name)} can no longer report.`);
+    }
+  } else {
+    agentAction("POST", `/api/agents/pcs/${encodeURIComponent(id)}/code`);
+  }
+}
+
+// Leaving the page before the recovery code is saved would lose it for good, so ask first.
+window.addEventListener("beforeunload", (ev) => {
+  if (recoveryCode) { ev.preventDefault(); ev.returnValue = ""; }
+});
+
 /** Send a change to the server, then show the new settings. */
 async function changeSettings(method, url, body) {
   const reply = await fetch(url, {
@@ -688,6 +981,7 @@ document.getElementById("open-settings").addEventListener("click", () => {
 });
 document.getElementById("settings").addEventListener("submit", (ev) => {
   if (ev.target.id === "qnap-form") { ev.preventDefault(); saveQnaps(ev.target); }
+  if (ev.target.dataset.agentsForm) { ev.preventDefault(); agentForm(ev.target); }
   const kind = ev.target.dataset.connection;
   if (kind) {
     ev.preventDefault();
@@ -746,8 +1040,14 @@ document.getElementById("settings").addEventListener("click", (ev) => {
   }
   const action = ev.target.closest("[data-update-action]");
   if (action) changeSettings("POST", `/api/updates/${action.dataset.updateAction}`);
+  const agentsButton = ev.target.closest("[data-agents]");
+  if (agentsButton) agentButton(agentsButton);
+  const pcButtonPressed = ev.target.closest("[data-pc-rename], [data-pc-remove], [data-pc-code]");
+  if (pcButtonPressed) pcButton(pcButtonPressed);
 });
 document.getElementById("settings").addEventListener("change", (ev) => {
+  // The recovery code's Continue button only works once its box is ticked.
+  if (ev.target.id === "saved-code") document.querySelector('[data-agents="code-saved"]').disabled = !ev.target.checked;
   if (ev.target.id === "auto-update") changeSettings("PUT", "/api/settings", { auto_update: ev.target.checked });
 });
 
