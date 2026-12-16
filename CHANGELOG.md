@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
 ### Added
 - Secure Windows agents, set up in Settings → Windows agents. Each PC gets
   its own certificate and reports its hardware over an encrypted connection
