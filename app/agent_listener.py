@@ -1,0 +1,187 @@
+"""
+The encrypted door that Windows agents report through.
+
+What it does:
+    Listens on its own port (8443 unless changed) using mutual TLS: Box Beacon
+    shows its certificate to the PC, and the PC must show a certificate signed
+    by the agent key, or the connection is refused before a single byte of a
+    report is read. Each request then carries the PC's certificate, so
+    app/secure_agents.py can tell which PC it is and refuse removed ones.
+
+    Routes on this port (nothing else is served here):
+        GET  /v1/hello    the PC checks the connection works
+        POST /v1/report   the PC sends its hardware readings
+        POST /v1/renew    the PC asks for a new certificate before its old one runs out
+
+What uses it: app/main.py starts and stops it.
+What it needs: uvicorn's h11 protocol (installed with uvicorn), and the
+certificate files made by app/secure_agents.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import ssl
+import time
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from uvicorn.protocols.http.h11_impl import H11Protocol
+from uvicorn.server import ServerState
+
+from .secure_agents import AgentError, SecureAgents
+
+MAX_REPORT_BYTES = 256 * 1024
+
+
+class CertificateProtocol(H11Protocol):
+    """uvicorn's normal HTTP handling, plus: hand each request the PC's certificate.
+
+    By the time connection_made runs, the encrypted handshake has finished and
+    the PC's certificate has been checked, so it can be read from the connection.
+    """
+
+    def connection_made(self, transport) -> None:
+        """Wrap the app so every request on this connection carries the PC's certificate."""
+        super().connection_made(transport)
+        ssl_object = transport.get_extra_info("ssl_object")
+        certificate = ssl_object.getpeercert(binary_form=True) if ssl_object else None
+        inner = self.app
+
+        async def with_certificate(scope, receive, send):
+            """Add the certificate to the request, where the routes below look for it."""
+            scope.setdefault("extensions", {})["tls"] = {"client_cert": certificate}
+            await inner(scope, receive, send)
+
+        self.app = with_certificate
+
+
+def build_app(secure: SecureAgents, on_report) -> FastAPI:
+    """The small web app behind the agent port. `on_report(pc, payload, received)` stores a report."""
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    def which_pc(request: Request) -> dict:
+        """The PC whose certificate came with this request, or a refusal saying why."""
+        certificate = request.scope.get("extensions", {}).get("tls", {}).get("client_cert")
+        try:
+            return secure.who_is(certificate)
+        except AgentError as problem:
+            raise HTTPException(problem.status, str(problem))
+
+    async def json_body(request: Request) -> dict:
+        """The request's JSON, refusing anything too big or not a JSON object."""
+        if int(request.headers.get("content-length") or 0) > MAX_REPORT_BYTES:
+            raise HTTPException(413, "report too large")
+        body = await request.body()
+        if len(body) > MAX_REPORT_BYTES:
+            raise HTTPException(413, "report too large")
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            raise HTTPException(400, "expected JSON")
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "expected a JSON object")
+        return payload
+
+    @api.get("/v1/hello")
+    async def hello(request: Request):
+        """Lets the installer check the encrypted connection works end to end."""
+        pc = which_pc(request)
+        return {"ok": True, "name": pc["name"]}
+
+    @api.post("/v1/report")
+    async def report(request: Request):
+        """A PC's hardware readings. Tells the PC when to renew its certificate."""
+        pc = which_pc(request)
+        payload = await json_body(request)
+        received = time.time()
+        status = on_report(pc, payload, received)
+        return {"ok": True, "status": status, "renew": secure.renew_due(pc, received)}
+
+    @api.post("/v1/renew")
+    async def renew(request: Request):
+        """A new certificate for a PC that is already trusted."""
+        pc = which_pc(request)
+        payload = await json_body(request)
+        try:
+            return {"certificate": secure.renew(pc, str(payload.get("csr", "")))}
+        except AgentError as problem:
+            raise HTTPException(problem.status, str(problem))
+
+    return api
+
+
+def make_ssl_context(secure: SecureAgents) -> ssl.SSLContext:
+    """Mutual TLS: show Box Beacon's certificate, and insist on one signed by the agent key."""
+    cert_file, key_file, ca_file = secure.server_certificate_files()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert_file, key_file)
+    context.load_verify_locations(cafile=str(ca_file))
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
+class AgentListener:
+    """Starts and stops the agent port inside Box Beacon's own process.
+
+    It doesn't use uvicorn.Server, because that one listens for Ctrl+C itself
+    and quits the whole program if its port is busy. Here a busy port just
+    shows as a message in Settings, and the dashboard carries on.
+    """
+
+    def __init__(self, secure: SecureAgents, app: FastAPI, host: str = "0.0.0.0", port: int = 8443):
+        """`port` is the port inside the container; PCs may use another one mapped to it."""
+        self.secure, self.app, self.host, self.port = secure, app, host, port
+        self.server: asyncio.base_events.Server | None = None
+        self.state = ServerState()
+        self.problem = ""
+
+    @property
+    def running(self) -> bool:
+        return self.server is not None
+
+    def status(self) -> dict:
+        """For the Settings window: is the agent port open, and if not, why."""
+        return {"running": self.running, "problem": self.problem}
+
+    async def start(self) -> None:
+        """Open the agent port, if secure agents are set up. Problems are kept, not raised."""
+        await self.stop()
+        if not self.secure.is_set_up:
+            self.problem = ""
+            return
+        try:
+            context = make_ssl_context(self.secure)
+            config = uvicorn.Config(self.app, http=CertificateProtocol, lifespan="off", log_level="warning",
+                                    proxy_headers=False, server_header=False)
+            config.load()
+            loop = asyncio.get_running_loop()
+            self.server = await loop.create_server(
+                lambda: CertificateProtocol(config=config, server_state=self.state, app_state={}, _loop=loop),
+                host=self.host, port=self.port, ssl=context)
+            self.problem = ""
+            print(f"[agents] secure agent port open on {self.port}")
+        except OSError as problem:
+            self.server = None
+            self.problem = (f"Port {self.port} couldn't be opened ({problem.strerror or problem}). "
+                            "Another program may be using it: change BOXBEACON_AGENT_PORT in .env.")
+            print(f"[agents] {self.problem}")
+        except (ValueError, ssl.SSLError) as problem:
+            self.server = None
+            self.problem = f"The agent certificates couldn't be loaded ({problem}). Use Start over in Settings."
+            print(f"[agents] {self.problem}")
+
+    async def stop(self) -> None:
+        """Close the agent port and any open connections."""
+        if self.server is None:
+            return
+        self.server.close()
+        for connection in list(self.state.connections):
+            connection.shutdown()
+        try:
+            await asyncio.wait_for(self.server.wait_closed(), timeout=5)
+        except asyncio.TimeoutError:
+            pass
+        self.server = None

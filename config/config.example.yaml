@@ -19,6 +19,13 @@ thresholds:
   temp_c: [70, 80]           # Pi 5 starts throttling at 85 °C
   disk_temp_c: [50, 60]      # NAS hard drives
   latency_ms: [100, 500]
+  # Windows PCs with the secure agent
+  cpu_temp_c: [85, 95]
+  gpu_temp_c: [85, 95]
+  drive_temp_c: [60, 70]     # PC drives, including NVMe SSDs that run warm
+  disk_wear_percent: [80, 90]
+  network_errors: [100, 1000]
+  battery_health_percent: [60, 40]   # lower is worse: amber at 60% of the original charge, red at 40%
 
 # ---------------------------------------------------------------- UniFi
 # Works with UniFi OS consoles (UDM, UCG, Cloud Key Gen2+) and the self-hosted

@@ -24,6 +24,20 @@ Endpoints:
     POST   /api/updater/report   the updater says what it found (needs AGENT_TOKEN)
     GET    /healthz              for Docker / uptime checks
 
+  Secure Windows agents (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
+    GET    /api/agents                      what Settings → Windows agents shows
+    POST   /api/agents/setup                turn them on: makes the recovery code, shown once
+    POST   /api/agents/restore              bring back the agent key from the recovery code
+    POST   /api/agents/check-code           check a saved copy of the recovery code is right
+    PUT    /api/agents/address              the address PCs use to reach Box Beacon
+    POST   /api/agents/pcs                  add a PC: returns its one-time code and install line
+    POST   /api/agents/pcs/{id}/code        a fresh one-time code for a PC not installed yet
+    PUT    /api/agents/pcs/{id}             rename a PC
+    DELETE /api/agents/pcs/{id}             remove a PC and cancel its certificate
+    DELETE /api/agents                      start over: forget the agent key and every PC
+    GET    /api/enrol/windows    the agent script, for a PC with a valid one-time code
+    POST   /api/enrol            a PC joins with its one-time code and certificate request
+
 Login: every page needs either the Box Beacon username and password, or a
 genuine Cloudflare Access pass when single sign-on is set up (see app/sso.py).
 """
@@ -43,17 +57,21 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from .agent_listener import AgentListener, build_app
 from .agents import ID_PATTERN, build_device
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
+from .hardware import build_pc_device
 from .models import CATEGORIES, Status, natural_key
+from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
+WINDOWS_AGENT = Path(__file__).parent.parent / "agents" / "windows" / "boxbeacon-secure-agent.ps1"
 MAX_REPORT_BYTES = 256 * 1024
 
 cfg = load_config()
@@ -64,6 +82,25 @@ settings = Settings(cfg["general"]["data_dir"])
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
 collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
 qnap_clashes: list[str] = []  # Settings QNAPs not used because config.yaml has one with the same name
+
+# Secure Windows agents. Inside Docker the agent port is always 8443; BOXBEACON_AGENT_PORT
+# is the port PCs use on your network, which docker-compose.yml maps to it.
+secure = SecureAgents(cfg["general"]["data_dir"], int(os.environ.get("BOXBEACON_AGENT_PORT") or 8443))
+pc_reports: dict[str, tuple[dict, float]] = {}  # PC id -> (its last report, when it arrived)
+
+
+def store_pc_report(pc: dict, payload: dict, received: float) -> str:
+    """A report arrived on the agent port: update the PC's card and remember the report."""
+    secure.record_report(pc, payload, received)
+    pc_reports[pc["id"]] = (payload, received)
+    device = build_pc_device(pc, payload, received, cfg)
+    store.upsert(device)
+    store.save_report(device.id, payload, received)
+    return device.status.label
+
+
+listener = AgentListener(secure, build_app(secure, store_pc_report),
+                         port=int(os.environ.get("BOXBEACON_AGENT_LISTEN_PORT") or 8443))
 
 
 # ------------------------------------------------------------------ background loops
@@ -106,6 +143,10 @@ async def agent_watchdog() -> None:
         for agent_id, (payload, received) in list(agent_reports.items()):
             if f"agent:{agent_id}" in store.devices:
                 store.upsert(build_device(agent_id, payload, received, cfg))
+        for pc_id, (payload, received) in list(pc_reports.items()):
+            pc = secure.pcs().get(pc_id)
+            if pc:
+                store.upsert(build_pc_device(pc, payload, received, cfg))
         store.prune()
         await asyncio.sleep(30)
 
@@ -169,18 +210,24 @@ async def apply_settings() -> None:
 async def lifespan(_app: FastAPI):
     # Bring back agents we knew about before a restart.
     for dev_id, payload, received in store.load_reports():
-        agent_id = dev_id.split(":", 1)[1]
-        agent_reports[agent_id] = (payload, received)
-        store.devices[dev_id] = build_device(agent_id, payload, received, cfg)
+        kind, _, agent_id = dev_id.partition(":")
+        if kind == "agent":
+            agent_reports[agent_id] = (payload, received)
+            store.devices[dev_id] = build_device(agent_id, payload, received, cfg)
+        elif kind == "pc" and agent_id in secure.pcs():  # a removed PC's last report is left out
+            pc_reports[agent_id] = (payload, received)
+            store.devices[dev_id] = build_pc_device(secure.pcs()[agent_id], payload, received, cfg)
 
     if not cfg["agents"]["token"]:
         print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
     print(f"[boxbeacon] {len(collectors)} collector(s): {', '.join(c.source for c in collectors) or 'none'}")
 
     await apply_settings()
+    await listener.start()
     watchdog = asyncio.create_task(agent_watchdog())
     yield
     watchdog.cancel()
+    await listener.stop()
     for task in collector_tasks.values():
         task.cancel()
     for collector in set(collectors + running):
@@ -193,8 +240,9 @@ app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_u
 # ------------------------------------------------------------------ login (always required)
 UI_USER = os.environ.get("UI_USERNAME", "")
 UI_PASS = os.environ.get("UI_PASSWORD", "")
-# Agents and the updater use AGENT_TOKEN instead; healthz is for Docker; the logo is public.
-OPEN_PATHS = ("/api/agent/report", "/api/updater/", "/healthz", "/static/logo.svg")
+# Agents and the updater use AGENT_TOKEN instead; a PC joining uses its one-time code;
+# healthz is for Docker; the logo is public.
+OPEN_PATHS = ("/api/agent/report", "/api/updater/", "/api/enrol", "/healthz", "/static/logo.svg")
 MIN_PASSWORD_LENGTH = 12
 SSO = CloudflareAccess.from_env()  # None unless CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set
 
@@ -503,6 +551,152 @@ async def updater_report(request: Request):
         raise HTTPException(400, "expected a JSON object")
     settings.record_report(body)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ secure Windows agents
+def agents_view() -> dict:
+    """What Settings → Windows agents shows, including whether the agent port is open."""
+    view = secure.view(listener.status())
+    view["stale_seconds"] = float(cfg["agents"].get("stale_minutes", 5)) * 60  # when a quiet PC counts as not reporting
+    return view
+
+
+async def json_object(request: Request) -> dict:
+    """The request's JSON, or a 400 if it isn't a JSON object."""
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "expected a JSON object")
+    return body
+
+
+def agent_problem(problem: AgentError) -> HTTPException:
+    """Turn a problem from app/secure_agents.py into an answer for the browser or the PC."""
+    return HTTPException(problem.status, str(problem))
+
+
+@app.get("/api/agents")
+async def get_agents():
+    return agents_view()
+
+
+@app.post("/api/agents/setup")
+async def set_up_agents():
+    """Turn on secure agents. The recovery code is in this answer and nowhere else, ever."""
+    try:
+        code = secure.set_up()
+    except AgentError as problem:
+        raise agent_problem(problem)
+    await listener.start()
+    return {**agents_view(), "recovery_code": code}
+
+
+@app.post("/api/agents/restore")
+async def restore_agents(request: Request):
+    body = await json_object(request)
+    try:
+        secure.restore(str(body.get("code", "")))
+    except AgentError as problem:
+        raise agent_problem(problem)
+    await listener.start()
+    return agents_view()
+
+
+@app.post("/api/agents/check-code")
+async def check_recovery_code(request: Request):
+    """Say whether a saved copy of the recovery code is the right one. Never reveals the code."""
+    body = await json_object(request)
+    return {"matches": secure.check_code(str(body.get("code", "")))}
+
+
+@app.put("/api/agents/address")
+async def set_agent_address(request: Request):
+    body = await json_object(request)
+    try:
+        secure.set_address(str(body.get("address", "")))
+    except AgentError as problem:
+        raise agent_problem(problem)
+    await listener.start()  # the certificate now names the new address
+    return agents_view()
+
+
+@app.post("/api/agents/pcs")
+async def add_pc(request: Request):
+    """Add a PC. Its one-time code and install line are in this answer only."""
+    body = await json_object(request)
+    try:
+        pc, code = secure.add_pc(str(body.get("name", "")))
+    except AgentError as problem:
+        raise agent_problem(problem)
+    return {**agents_view(), "added": {"id": pc["id"], "name": pc["name"], "code": code,
+                                       "install_line": secure.install_line(code)}}
+
+
+@app.post("/api/agents/pcs/{pc_id}/code")
+async def new_pc_code(pc_id: str):
+    try:
+        code = secure.new_code(pc_id)
+    except AgentError as problem:
+        raise agent_problem(problem)
+    pc = secure.pcs()[pc_id]
+    return {**agents_view(), "added": {"id": pc_id, "name": pc["name"], "code": code,
+                                       "install_line": secure.install_line(code)}}
+
+
+@app.put("/api/agents/pcs/{pc_id}")
+async def rename_pc(pc_id: str, request: Request):
+    body = await json_object(request)
+    try:
+        pc = secure.rename(pc_id, str(body.get("name", "")))
+    except AgentError as problem:
+        raise agent_problem(problem)
+    if pc_id in pc_reports:  # show the new name on its card straight away
+        store.upsert(build_pc_device(pc, *pc_reports[pc_id], cfg))
+    return agents_view()
+
+
+@app.delete("/api/agents/pcs/{pc_id}")
+async def remove_pc(pc_id: str):
+    """Remove a PC: its certificate is cancelled at once, and its card goes."""
+    try:
+        secure.remove(pc_id)
+    except AgentError as problem:
+        raise agent_problem(problem)
+    pc_reports.pop(pc_id, None)
+    store.remove(f"pc:{pc_id}")
+    return agents_view()
+
+
+@app.delete("/api/agents")
+async def start_agents_over():
+    """Forget the agent key and every PC. Every PC must be installed again."""
+    await listener.stop()
+    for pc_id in list(secure.pcs()):
+        pc_reports.pop(pc_id, None)
+        store.remove(f"pc:{pc_id}")
+    secure.start_over()
+    return agents_view()
+
+
+@app.get("/api/enrol/windows")
+async def windows_agent_script(request: Request):
+    """The Windows agent, for a PC holding a valid one-time code (checked here, used up at enrolment)."""
+    try:
+        secure.find_waiting(request.headers.get("x-enrol-code", ""))
+    except AgentError as problem:
+        raise agent_problem(problem)
+    return PlainTextResponse(WINDOWS_AGENT.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/enrol")
+async def enrol_pc(request: Request):
+    """A PC joins: it sends its one-time code and a certificate request for the key it made itself."""
+    if int(request.headers.get("content-length") or 0) > 64 * 1024:
+        raise HTTPException(413, "request too large")
+    body = await json_object(request)
+    try:
+        return secure.enrol(str(body.get("code", "")), str(body.get("csr", "")), str(body.get("hostname", "")))
+    except AgentError as problem:
+        raise agent_problem(problem)
 
 
 # ------------------------------------------------------------------ the web page
