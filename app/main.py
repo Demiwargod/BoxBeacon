@@ -24,6 +24,12 @@ Endpoints:
     POST   /api/updater/report   the updater says what it found (needs AGENT_TOKEN)
     GET    /healthz              for Docker / uptime checks
 
+  Device types (Settings → Device types; see app/device_types.py):
+    GET    /api/device-types                what Settings → Device types shows
+    PUT    /api/device-types/devices/{id}   choose a device's type, or give it back to automatic
+    POST   /api/device-types/rules          add one of your own rules
+    DELETE /api/device-types/rules/{n}      remove rule number n (counting from 0)
+
   Secure Windows agents (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Windows agents shows
     POST   /api/agents/setup                turn them on: makes the recovery code, shown once
@@ -63,10 +69,12 @@ from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
+from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, sort_device
 from .hardware import build_pc_device
 from .models import CATEGORIES, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
+from .timing import STAGE_RANK, is_down, scale, stage
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
 
@@ -148,7 +156,28 @@ async def agent_watchdog() -> None:
             if pc:
                 store.upsert(build_pc_device(pc, payload, received, cfg))
         store.prune()
+        record_areas()
         await asyncio.sleep(30)
+
+
+def classified(now: float | None = None) -> list[tuple]:
+    """Every device in name order, with its type (and why), area and stage on the overview."""
+    now = now or time.time()
+    rows = []
+    for device in sorted(store.devices.values(), key=lambda d: natural_key(d.name)):
+        kind = sort_device(device, settings.values["device_types"])
+        since, crit_since = store.problem_times(device.id)
+        rows.append((device, kind, area_of(kind.type), stage(device, crit_since, now, cfg["timing"]), since, crit_since))
+    return rows
+
+
+def record_areas(now: float | None = None) -> None:
+    """Note the worst colour in each area for the 24-hour bars."""
+    worst: dict[str, int] = {}
+    for _, _, area, st, _, _ in classified(now):
+        worst[area] = max(worst.get(area, 0), STAGE_RANK[st])
+    if worst:
+        store.record_areas(worst, now)
 
 
 def start_collector(collector: Collector) -> None:
@@ -330,10 +359,39 @@ async def healthz():
     return {"ok": True, "version": __version__}
 
 
+def areas_view(rows: list[tuple], now: float) -> list[dict]:
+    """The top row of tabs (areas) and the row below (types), with how many devices and the worst colour.
+
+    Only areas and types that have something in them are listed, so nobody sees an empty tab.
+    """
+    order = {stage_name: rank for stage_name, rank in STAGE_RANK.items()}
+    history = store.area_history(list(AREAS), now)
+    out = []
+    for area_key, (area_label, area_icon) in AREAS.items():
+        members = [r for r in rows if r[2] == area_key]
+        if not members:
+            continue
+        types = []
+        for type_key, (type_label, type_area, type_icon) in TYPES.items():
+            inside = [r for r in members if r[1].type == type_key]
+            if type_area == area_key and inside:
+                types.append({"key": type_key, "label": type_label, "icon": type_icon, "count": len(inside),
+                              "worst": max((r[3] for r in inside), key=order.get)})
+        slots = history.get(area_key, [])
+        recorded = [rank for rank in slots if rank is not None]
+        uptime = round(100 * sum(rank < STAGE_RANK["crit"] for rank in recorded) / len(recorded), 1) if recorded else None
+        out.append({"key": area_key, "label": area_label, "icon": area_icon, "count": len(members),
+                    "worst": max((r[3] for r in members), key=order.get), "types": types,
+                    "history": slots, "uptime": uptime})
+    return out
+
+
 @app.get("/api/state")
 async def state(request: Request):
     # Name order everywhere (NAS1, NAS2 ... NAS10), so tiles and cards stay put as statuses change.
-    devices = sorted(store.devices.values(), key=lambda d: natural_key(d.name))
+    now = time.time()
+    rows = classified(now)
+    devices = [r[0] for r in rows]
     counts = {s.label: 0 for s in Status}
     for d in devices:
         counts[d.status.label] += 1
@@ -356,7 +414,14 @@ async def state(request: Request):
         "overall": overall.label,
         "counts": counts,
         "categories": categories,
-        "devices": [d.to_dict() for d in devices],
+        "areas": areas_view(rows, now),
+        "stages": {name: sum(r[3] == name for r in rows) for name in STAGE_RANK},
+        "timing": cfg["timing"],
+        "devices": [
+            {**device.to_dict(), "type": kind.type, "type_label": TYPES[kind.type][0], "area": area, "stage": st,
+             "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": is_down(device)}
+            for device, kind, area, st, since, crit_since in rows
+        ],
     }
 
 
@@ -465,7 +530,8 @@ async def settings_backup():
         "QNAP": [f"{e.get('name') or e.get('host')} ({e.get('host')})" for e in cfg.get("qnap") or []],
     }
     now = time.time()
-    text = settings.backup_markdown(__version__, now, {k: v for k, v in from_config.items() if v})
+    names = {dev_id: device.name for dev_id, device in store.devices.items()}
+    text = settings.backup_markdown(__version__, now, {k: v for k, v in from_config.items() if v}, names)
     filename = f"Box Beacon settings {time.strftime('%Y-%m-%d', time.localtime(now))}.md"
     return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
@@ -551,6 +617,63 @@ async def updater_report(request: Request):
         raise HTTPException(400, "expected a JSON object")
     settings.record_report(body)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ device types
+def device_types_view() -> dict:
+    """What Settings → Device types shows: every device with its type and why, the lists, and your rules."""
+    chosen = settings.values["device_types"]["assign"]
+    devices = []
+    for device, kind, area, _, _, _ in classified():
+        devices.append({"id": device.id, "name": device.name, "type": kind.type, "how": kind.how, "sure": kind.sure,
+                        "chosen": device.id in chosen, "area": area, "address": address_of(device),
+                        "model": device.info.get("Model", "")})
+    return {
+        "areas": [{"key": k, "label": label, "icon": icon} for k, (label, icon) in AREAS.items()],
+        "types": [{"key": k, "label": label, "area": area, "icon": icon} for k, (label, area, icon) in TYPES.items()],
+        "catalogue": [{k: entry[k] for k in ("maker", "examples", "type", "how")} for entry in CATALOGUE],
+        "rule_fields": RULE_FIELDS,
+        "rules": settings.values["device_types"]["rules"],
+        "devices": devices,
+    }
+
+
+@app.get("/api/device-types")
+async def get_device_types():
+    return device_types_view()
+
+
+@app.put("/api/device-types/devices/{dev_id:path}")
+async def choose_device_type(dev_id: str, request: Request):
+    """Put a device in a type of your choice; send type "auto" to give it back to automatic sorting."""
+    body = await json_object(request)
+    if dev_id not in store.devices and dev_id not in settings.values["device_types"]["assign"]:
+        raise HTTPException(404, "That device isn't there any more. Close Settings and open it again.")
+    try:
+        settings.set_device_type(dev_id, body.get("type"), TYPES)
+    except ValueError as problem:
+        raise HTTPException(400, str(problem))
+    return device_types_view()
+
+
+@app.post("/api/device-types/rules")
+async def add_device_type_rule(request: Request):
+    body = await json_object(request)
+    try:
+        settings.add_type_rule(str(body.get("field", "")), str(body.get("value", "")), str(body.get("type", "")),
+                               RULE_FIELDS, TYPES, MAX_RULES)
+    except ValueError as problem:
+        raise HTTPException(400, str(problem))
+    return device_types_view()
+
+
+@app.delete("/api/device-types/rules/{index}")
+async def remove_device_type_rule(index: int):
+    try:
+        settings.remove_type_rule(index)
+    except ValueError as problem:
+        raise HTTPException(404, str(problem))
+    return device_types_view()
 
 
 # ------------------------------------------------------------------ secure Windows agents

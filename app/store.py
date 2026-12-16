@@ -1,9 +1,13 @@
 """
-Keeps the current state of every device in memory, and writes two things to
-a small SQLite database so they survive a restart:
+Keeps the current state of every device in memory, and writes these to a
+small SQLite database so they survive a restart:
 
-  * events  - every time a device changes colour (shown on the Overview page)
-  * reports - the last report from each agent
+  * events       - every time a device changes colour (shown on the Overview page)
+  * reports      - the last report from each agent
+  * problems     - when each current problem started, so it can turn red,
+                   then purple, the longer it lasts (see app/timing.py)
+  * area_history - the worst colour in each area for every half hour, for the
+                   24-hour bars on the Overview page
 """
 
 from __future__ import annotations
@@ -30,10 +34,20 @@ class Store:
             CREATE TABLE IF NOT EXISTS reports (
                 id TEXT PRIMARY KEY, payload TEXT, received REAL
             );
+            CREATE TABLE IF NOT EXISTS problems (
+                device_id TEXT PRIMARY KEY, since REAL, crit_since REAL
+            );
+            CREATE TABLE IF NOT EXISTS area_history (
+                area TEXT, slot INTEGER, worst INTEGER, PRIMARY KEY (area, slot)
+            );
             """
         )
         self.retention_days = retention_days
         self.devices: dict[str, Device] = {}
+        # device id -> [when the problem started, when it turned critical (or None)]
+        self.problems: dict[str, list] = {
+            row[0]: [row[1], row[2]] for row in self.db.execute("SELECT device_id, since, crit_since FROM problems")
+        }
 
     # ---------------------------------------------------------------- devices
     def upsert(self, device: Device) -> None:
@@ -44,6 +58,32 @@ class Store:
         # Log a change, but don't log "nothing -> OK" on first sight (too noisy).
         if old_status != new_status and not (old_status is None and new_status == Status.OK):
             self._log_event(device, old_status, new_status)
+        self._track_problem(device.id, new_status)
+
+    def _track_problem(self, dev_id: str, status: Status, now: float | None = None) -> None:
+        """Remember when a problem started and when it turned critical; forget both once it's fixed."""
+        now = now or time.time()
+        known = self.problems.get(dev_id)
+        if status < Status.WARN:
+            if known:
+                del self.problems[dev_id]
+                self.db.execute("DELETE FROM problems WHERE device_id = ?", (dev_id,))
+                self.db.commit()
+            return
+        since, crit_since = known if known else (now, None)
+        if status == Status.CRIT and crit_since is None:
+            crit_since = now
+        elif status != Status.CRIT:
+            crit_since = None  # back to a warning: the red clock starts again next time
+        if known != [since, crit_since]:
+            self.problems[dev_id] = [since, crit_since]
+            self.db.execute("INSERT OR REPLACE INTO problems VALUES (?,?,?)", (dev_id, since, crit_since))
+            self.db.commit()
+
+    def problem_times(self, dev_id: str) -> tuple[float | None, float | None]:
+        """(when the problem started, when it turned critical), or Nones if there's no problem."""
+        since, crit_since = self.problems.get(dev_id, (None, None))
+        return since, crit_since
 
     def replace_source(self, source: str, devices: list[Device]) -> None:
         """A collector finished: store its devices and drop ones that vanished."""
@@ -86,8 +126,30 @@ class Store:
         dev = self.devices.pop(dev_id, None)
         if dev:
             self.db.execute("DELETE FROM reports WHERE id = ?", (dev_id,))
+            self.problems.pop(dev_id, None)
+            self.db.execute("DELETE FROM problems WHERE device_id = ?", (dev_id,))
             self.db.commit()
         return dev is not None
+
+    # ---------------------------------------------------------------- 24-hour area bars
+    SLOT = 1800  # half an hour
+
+    def record_areas(self, worst: dict[str, int], now: float | None = None) -> None:
+        """Note the worst colour in each area now. Each half hour keeps the worst it saw."""
+        slot = int((now or time.time()) // self.SLOT)
+        for area, rank in worst.items():
+            self.db.execute(
+                "INSERT INTO area_history VALUES (?,?,?) ON CONFLICT(area, slot) "
+                "DO UPDATE SET worst = MAX(worst, excluded.worst)", (area, slot, rank))
+        self.db.execute("DELETE FROM area_history WHERE slot < ?", (slot - 96,))
+        self.db.commit()
+
+    def area_history(self, areas: list[str], now: float | None = None, slots: int = 48) -> dict[str, list]:
+        """For each area, the worst rank in each of the last `slots` half hours, oldest first (None = no data)."""
+        last = int((now or time.time()) // self.SLOT)
+        rows = self.db.execute("SELECT area, slot, worst FROM area_history WHERE slot > ?", (last - slots,)).fetchall()
+        seen = {(area, slot): worst for area, slot, worst in rows}
+        return {area: [seen.get((area, slot)) for slot in range(last - slots + 1, last + 1)] for area in areas}
 
     # ---------------------------------------------------------------- events
     def _log_event(self, device: Device, old: Status | None, new: Status) -> None:

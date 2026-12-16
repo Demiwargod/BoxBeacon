@@ -48,6 +48,8 @@ DEFAULTS = {
         "warn_on_updates": True,  # pending updates show as a warning
         "ignore": ["sensor.*_firmware"],  # entity patterns to leave out of the count
     },
+    # Settings → Device types: a type chosen for a device (device id -> type), and your own rules.
+    "device_types": {"assign": {}, "rules": []},
 }
 
 MAX_IGNORE_PATTERNS = 200
@@ -275,7 +277,45 @@ class Settings:
             self.set_homeassistant(entry.get("url", ""), entry.get("token", ""), entry.get("unavailable"),
                                    entry.get("errors"), entry.get("warn_on_updates"), entry.get("ignore_entities"))
 
-    def backup_markdown(self, version: str, made_at: float, from_config: dict) -> str:
+    # ------------------------------------------------------------ device types
+    def set_device_type(self, device_id: str, type_key: str | None, types: dict) -> None:
+        """Put one device in a type of your choice, or give it back to automatic sorting (None)."""
+        assign = self.values["device_types"]["assign"]
+        if type_key in (None, "", "auto"):
+            assign.pop(device_id, None)
+        elif type_key in types:
+            if len(assign) >= 2000 and device_id not in assign:
+                raise ValueError("That's a lot of chosen types. Use a rule instead, e.g. 'Name contains cam'.")
+            assign[str(device_id)[:200]] = type_key
+        else:
+            raise ValueError("Choose one of the types in the list.")
+        self.save()
+
+    def add_type_rule(self, field: str, value: str, type_key: str, fields: dict, types: dict, limit: int) -> None:
+        """Add one of your own rules, e.g. name contains "cam" goes in Cameras."""
+        value = str(value or "").strip()
+        rules = self.values["device_types"]["rules"]
+        if field not in fields:
+            raise ValueError("Choose what the rule looks at: the name or the address.")
+        if not 1 <= len(value) <= 60:
+            raise ValueError("Type 1 to 60 characters for the rule to look for, e.g. cam or 192.168.20.")
+        if type_key not in types:
+            raise ValueError("Choose the type these devices go in.")
+        if len(rules) >= limit:
+            raise ValueError(f"You can have up to {limit} rules. Remove one you no longer need first.")
+        if any(r["field"] == field and r["value"].casefold() == value.casefold() for r in rules):
+            raise ValueError("There is already a rule like that. Change its type by removing it and adding it again.")
+        rules.append({"field": field, "value": value, "type": type_key})
+        self.save()
+
+    def remove_type_rule(self, index: int) -> None:
+        rules = self.values["device_types"]["rules"]
+        if not 0 <= index < len(rules):
+            raise ValueError("That rule isn't there any more. Close Settings and open it again.")
+        del rules[index]
+        self.save()
+
+    def backup_markdown(self, version: str, made_at: float, from_config: dict, names: dict | None = None) -> str:
         """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
 
         Passwords, API keys and tokens are left out on purpose: the file only says
@@ -336,6 +376,18 @@ class Settings:
                       for d in qnap["devices"]]
         else:
             lines.append("Not set up in Settings.")
+        lines += ["", "## Device types", ""]
+        chosen, rules = self.values["device_types"]["assign"], self.values["device_types"]["rules"]
+        if chosen or rules:
+            if rules:
+                lines += ["Your rules, first match wins:", "", "| Looks at | For | Goes in |", "| --- | --- | --- |"]
+                lines += [f"| {cell(r['field'].replace('_', ' '))} | {cell(r['value'])} | {cell(r['type'])} |" for r in rules]
+                lines.append("")
+            if chosen:
+                lines += ["Types you chose:", "", "| Device | Type |", "| --- | --- |"]
+                lines += [f"| {cell((names or {}).get(dev_id, dev_id))} | {cell(t)} |" for dev_id, t in chosen.items()]
+        else:
+            lines.append("Everything is sorted automatically.")
         extra = [f"- {kind}: {cell(item)}" for kind, items in from_config.items() for item in items]
         if extra:
             lines += ["", "## Also in config.yaml", "",

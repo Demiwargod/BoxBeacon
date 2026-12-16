@@ -7,13 +7,13 @@ A traffic-light dashboard for homes and small businesses, running on a Raspberry
 
 <p align="center"><a href="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml"><img src="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml/badge.svg" alt="Tests"></a></p>
 
-![Box Beacon overview: a heat map of every device, grouped by type](docs/overview.png)
+![Box Beacon overview: what needs attention, a circle of every device, and the last 24 hours for each area](docs/overview.png)
 
-Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Home Assistant and Windows PCs, and shows each one as a green, amber or red tile. Click any tile for the detail, or open a device type's tab to see them all. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
+Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Home Assistant and Windows PCs, and sorts each one into an area (Network, Hardware, Internet, Software, Other) and a type (switches, storage, cameras…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Click anything for the detail. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
 
-| The Network tab | On a phone |
+| The Hardware area | On a phone |
 |---|---|
-| ![Network tab showing switches and access points](docs/network.png) | <img src="docs/mobile.png" width="260" alt="Box Beacon on a phone"> |
+| ![Hardware area with its row of types: computers, servers, cameras, recorders](docs/network.png) | <img src="docs/mobile.png" width="260" alt="Box Beacon on a phone"> |
 
 ## Contents
 
@@ -134,7 +134,7 @@ homeassistant:
 
 Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user. Use the same username and password on every NAS.
 
-**The easy way – in Settings:** open **Settings** (the cog, top right). Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear on the QNAP tab within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.10.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
+**The easy way – in Settings:** open **Settings** (the cog, top right). Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.10.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
 
 **Or in `config.yaml`**, which also lets each NAS have its own login: put the password in `.env` as `QNAP_PASSWORD`, then:
 
@@ -178,7 +178,7 @@ Windows PCs are added in **Settings → Windows agents**. Each PC gets its own c
 3. Press **Copy the line** in Settings, paste it into PowerShell and press Enter. The line works once, within an hour. If it runs out, press **New code** next to the PC.
 4. The installer shows two fingerprints: the one from Settings and the one from the server. If they don't match, it stops and installs nothing.
 
-The PC makes its own key, kept in its security chip (TPM) when it has one, and the key never leaves the PC. The PC then reports every minute and appears on the **Windows** tab.
+The PC makes its own key, kept in its security chip (TPM) when it has one, and the key never leaves the PC. The PC then reports every minute and appears under **Hardware → Computers** (or **Servers** for Windows Server).
 
 **What the list shows**
 
@@ -215,25 +215,75 @@ ping:
     - { name: Recorder web page, url: "http://192.168.1.50", category: network }  # web check
 ```
 
-`category` chooses the tab: `network`, `pi`, `qnap`, `homeassistant`, `windows`, `linux` or `service` (the default).
+Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *UPS* or *NAS* goes to that type, and anything it can't place goes to **Other**. To be sure, choose the type in **Settings → Device types** (see [Device types](#device-types)). The older `category` setting (`pi`, `qnap`, `homeassistant`, `windows`, `linux`) still works as a hint.
 
 ## Using the dashboard
 
-Each type of device has its own tab along the top, shaped like a folder divider and in its own colour. The tab you open joins the panel below it, and the panel takes the same colour, so you can always see where you are.
+The dashboard fits on a laptop screen (1366 × 768) without scrolling.
 
-- **Overview** shows every device as a tile, grouped by type. The coloured square beside each group's name matches that type's tab.
-- **Name order:** devices, and each device's volumes and disks, are listed by name with numbers counted properly (NAS1, NAS2 … NAS10), so nothing moves around when a status changes. Problems are easy to spot by colour, and **Only show problems** hides the rest.
-- **Filter by status:** press one of the four totals at the top of the Overview (Critical, Warning, OK, Unknown) to show only those devices and their recent changes. Press it again, or **Show all**, to see everything.
-- **The issues badge** at the top right (for example **✕ 7 issues**) takes you to the Overview showing only the critical devices, or the warnings if nothing is critical.
-- **The badge on a tab** shows how many devices of that type have problems, in the colour of the worst one: ✕ red for critical, ! amber for a warning. With no problems it shows how many devices there are. A grey tab with **0** has nothing set up yet; open it to see how to add one.
-- **Tap a tile** to open its details in a window. Tap **Close**, tap outside the window or open another tab to close it.
-- **Only show problems** on a type's tab hides everything that is green.
-- **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them.
-- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
-- **Settings backup** – at the bottom of Settings, **Download settings backup** gives you a Markdown file with every setting: addresses, ports, usernames and choices. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
-- **On a phone** the tabs scroll sideways; swipe them to see the rest.
+**Two rows of tabs.** The top row holds the **Overview** and five areas, each a wide folder tab with a picture, its name and a badge:
 
-Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ? Unknown), so nothing depends on colour alone. The dashboard updates itself every few seconds; there is no need to refresh the page.
+| Area | Types inside it |
+|---|---|
+| Network | Routers, Firewalls, Switches, Wi-Fi |
+| Hardware | Storage, Computers, Servers, Cameras, Recorders, UPS, Phones, Printers |
+| Internet | Connection, Websites |
+| Software | Smart home, Apps, Backups |
+| Other | Anything Box Beacon couldn't place |
+
+Open an area and a second, smaller row appears below it with the types in that area, in the same colour. **All** shows the whole area grouped by type. Only types you have devices of are shown. On a phone the top tabs show just their pictures, and the second row scrolls sideways.
+
+**The Overview** has three parts:
+
+- **Needs attention** lists every problem, down first, then the longest-waiting. Each line says what's wrong and for how long.
+- **The circle** has a bubble for every device. Bubbles stay in the same place each time, so you learn where things are. The chips above it (Down, Over 8 h, Critical, Warning, OK) show only that kind; press **All** to see everything again.
+- **Last 24 hours** has a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK. **Recent changes** is below.
+
+**How long a problem has lasted** changes its bubble:
+
+| Stage | Looks like |
+|---|---|
+| ✓ OK | Green |
+| ! Warning | Amber, a little larger (warnings stay amber) |
+| ✕ Critical, first hour | Amber, a little larger |
+| ✕ Critical, after an hour | Red, growing from twice to three times the size by 8 hours |
+| ◆ Over 8 h | Purple, three times the size |
+| ↓ Down | Flashing red, twice the size, moved to the middle of the circle. It goes back to its own place when it comes back. |
+
+A device is **down** when it can't be reached at all (offline, not answering, or its agent has stopped reporting). The hours can be changed in `config/config.yaml`:
+
+```yaml
+timing:
+  amber_hours: 1    # critical problems stay amber this long
+  purple_hours: 8   # then turn purple
+```
+
+**Other things to know:**
+
+- **The problems button** at the top right (for example **↓ 3 down · 11 in all**) opens the Overview showing only the worst kind.
+- **Search** (top left) finds devices by name, type, address or what's wrong, across every area.
+- **The badge on a tab** shows how many devices there have problems, in the colour and icon of the worst one. With no problems it shows how many devices there are.
+- **Tap a bubble, a line or a card** to open its details. Tap **Close** or outside the window to close it.
+- **Only show problems** on an area or type hides everything that is OK.
+- **Name order:** devices, and each device's volumes and disks, are listed by name with numbers counted properly (NAS1, NAS2 … NAS10), so nothing moves around when a status changes.
+- **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them. Bubbles can be reached with Tab and opened with Enter.
+- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage), add [Windows PCs](#windows-pcs) and sort [device types](#device-types). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
+- **Settings backup** – at the bottom of Settings, **Download settings backup** gives you a Markdown file with every setting: addresses, ports, usernames, choices and device types. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
+
+Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ◆ Over 8 h, ↓ Down, ? Unknown), so nothing depends on colour alone. Flashing stops if your device is set to reduce motion. The dashboard updates itself every few seconds; there is no need to refresh the page.
+
+### Device types
+
+Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Smart home, a PC agent is a Computer), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess.
+
+Open **Settings → Device types** to check:
+
+- **Needs a type** lists the devices Box Beacon wasn't sure about, with its best guess already picked. Press **Use this**, or pick another type first. Your choice is remembered.
+- **Change any device** – type part of a name or address, pick a type and press **Save**. Choose **Automatic** to let Box Beacon sort it again.
+- **Your own rules** – for example *Name contains "cam" → Cameras*, or *Address starts with "192.168.20." → Phones*. Rules win over Box Beacon's own guesses; a type you choose for one device wins over both.
+- **How Box Beacon recognises devices** shows the list of makers and models it knows.
+
+Device types are part of the free edition.
 
 ## Remote access
 

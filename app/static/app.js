@@ -2,44 +2,73 @@
   Box Beacon dashboard - what makes the page work.
 
   What it does: asks the server for the latest state every few seconds and
-  redraws the open tab. Builds the folder tabs (one per device type, each in
-  its own colour), the Overview heat map, the device cards and the detail
-  window. Plain JavaScript, no build step.
+  redraws the open tab. The top row of tabs holds the areas (Network,
+  Hardware, Internet, Software, Other); opening one shows a second row with
+  the types in it. The Overview shows the problems, a circle with a bubble
+  for every device (bigger the longer a problem has lasted), a 24-hour bar
+  for each area and the recent changes. Plain JavaScript, no build step.
   What uses it: app/static/index.html.
   What it needs: the server's /api/state and /api/events (behind the login),
-  and the colours in style.css for each device type.
+  and each area's colours in style.css.
 */
 "use strict";
 
-const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?" };
-const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown" };
+// How each stage is shown: always an icon and a word as well as a colour.
+const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓" };
+const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down" };
+const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5 };
+const COLOUR = { ok: "#0aac23", warn: "#fbb315", crit: "#dc3c3d", unknown: "#6b6b6b", purple: "#8b3dff", down: "#dc3c3d" };
+// What to do when an area is empty.
 const HELP = {
-  network: "Add a <code>unifi:</code> block to config.yaml, or <code>ping:</code> targets with <code>category: network</code>.",
-  pi: "Run the Python agent on each Pi (Docker or <code>agents/python/install.sh</code>).",
-  qnap: "Add a <code>qnap:</code> block per NAS to config.yaml.",
-  homeassistant: "Add a <code>homeassistant:</code> block with a long-lived token to config.yaml.",
-  windows: "Add each PC in <strong>Settings → Windows agents</strong>: it gets its own certificate and reports encrypted. (The older <code>agents/windows/install-task.ps1</code> still works too.)",
-  linux: "Run the Python agent on the machine.",
-  service: "Add <code>ping:</code> targets (host, host + port, or url) to config.yaml.",
+  network: "Connect your UniFi network in <strong>Settings</strong>, or add <code>ping:</code> checks to config.yaml.",
+  hardware: "Add a QNAP in <strong>Settings</strong>, add Windows PCs in <strong>Settings → Windows agents</strong>, or run the Python agent on a Pi or Linux machine.",
+  internet: "Connect UniFi for internet health, or add a web check (<code>url:</code>) to config.yaml.",
+  software: "Connect Home Assistant in <strong>Settings</strong>.",
+  other: "Devices Box Beacon couldn't place. Choose their type in <strong>Settings → Device types</strong>.",
+};
+
+// Simple line pictures for the areas and types (drawn here, no brand logos).
+const PICTURES = {
+  overview: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="2"/><circle cx="15" cy="9" r="1.4"/><circle cx="14" cy="15" r="2.6"/><circle cx="8.5" cy="15.5" r="1.2"/>',
+  router: '<rect x="3" y="12" width="18" height="7" rx="2"/><path d="M7 12V5M17 12V5"/><circle cx="7.5" cy="15.5" r=".8"/><circle cx="10.5" cy="15.5" r=".8"/>',
+  firewall: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  switch: '<rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 13v-2M9 13v-2M12 13v-2M15 13v-2M18 13v-2"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19" r="1.2"/>',
+  storage: '<ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13"/><path d="M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/>',
+  computer: '<rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>',
+  server: '<rect x="3.5" y="3.5" width="17" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="7" rx="1.5"/><circle cx="7.5" cy="7" r=".9"/><circle cx="7.5" cy="17" r=".9"/><path d="M12 7h5M12 17h5"/>',
+  camera: '<path d="M3 8h12v8H3z"/><path d="M15 11l6-3v8l-6-3"/><circle cx="7" cy="12" r="1.6"/>',
+  recorder: '<rect x="2.5" y="10" width="19" height="9" rx="2"/><circle cx="7" cy="14.5" r="1.6"/><path d="M11.5 14.5h6"/><path d="M8 10l2-5h4l2 5"/>',
+  ups: '<rect x="3" y="6" width="16" height="13" rx="2"/><path d="M19 10.5h2v4h-2"/><path d="M11.5 8.5L8.5 13h4l-3 4.5"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>',
+  printer: '<path d="M7 9V3.5h10V9"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+  internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+  web: '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M2.5 8.5h19"/><path d="M7 14l2-2-2-2M11 15h5"/>',
+  home: '<path d="M3 11l9-7.5L21 11"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
+  apps: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
+  backup: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/><path d="M12 8v4l3 2"/>',
+  other: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
 };
 
 let state = null;
 let events = [];
 let onlyProblems = false;
-// When set ("crit", "warn", "ok" or "unknown"), the Overview shows only devices
-// and recent changes with that status. Clicking a total box sets it.
-let statusFilter = null;
+// When set to a stage ("down", "crit"...), the Overview shows only that. The chips above the circle set it.
+let stageFilter = null;
+let searchText = "";
+let showAllProblems = false;
 // The version this page was loaded from; if the server's changes, an update has finished.
 let pageVersion = null;
 let timer = null;
 
-// The first tab sits on top of the second, the second on top of the third,
-// and so on, so each tab's sloped edge tucks over the next one.
-const TAB_LAYER_TOP = 20;
-
 /** Make text safe to put on the page: everything that came from a device goes through this. */
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/** A line picture, e.g. picture("storage"). */
+const picture = (name, size = 22) =>
+  `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PICTURES[name] || PICTURES.other}</svg>`;
 
 /** Turn a time (seconds since 1970) into "5m ago" style text. */
 function ago(ts) {
@@ -48,6 +77,14 @@ function ago(ts) {
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
+}
+
+/** How long since a time, as "2 h 04 m" or "18 m". */
+function lasted(ts) {
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
+  if (minutes < 60) return `${minutes} m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${String(minutes % 60).padStart(2, "0")} m` : `${Math.floor(hours / 24)} d`;
 }
 
 /** Show a time as "21:40" if it was today, otherwise as "11 Dec". */
@@ -59,16 +96,28 @@ function clock(ts) {
     : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-/** A coloured status label with its icon and word, e.g. "✕ Critical". */
-const pill = (status, text) =>
-  `<span class="pill ${esc(status)}">${ICON[status] || "?"} ${esc(text ?? WORD[status])}</span>`;
+/** A coloured status label with its icon and word, e.g. "✕ Critical". Down flashes. */
+const pill = (stage, text) =>
+  `<span class="pill ${esc(stage)}${stage === "down" ? " flash" : ""}">${ICON[stage] || "?"} ${esc(text ?? WORD[stage])}</span>`;
 /** A small coloured square holding a status icon. */
-const dot = (status) => `<span class="dot ${esc(status)}" aria-hidden="true">${ICON[status] || "?"}</span>`;
+const dot = (stage) => `<span class="dot ${esc(stage)}${stage === "down" ? " flash" : ""}" aria-hidden="true">${ICON[stage] || "?"}</span>`;
+const isProblem = (d) => RANK[d.stage] >= RANK.warn;
 
-/** Which tab is open, read from the address (#network); Overview if unknown. */
-function currentTab() {
-  const tab = location.hash.replace("#", "");
-  return tab && (tab === "overview" || state?.categories.some((c) => c.key === tab)) ? tab : "overview";
+/** The type picture for a device type, from the server's list. */
+function typePicture(typeKey) {
+  for (const area of state?.areas || []) {
+    const type = area.types.find((t) => t.key === typeKey);
+    if (type) return type.icon;
+  }
+  return "other";
+}
+
+/** Which tab is open, from the address: #overview, #hardware or #hardware/storage. */
+function route() {
+  const [areaKey, typeKey] = location.hash.replace("#", "").split("/");
+  const area = state?.areas.find((a) => a.key === areaKey);
+  if (!area) return { area: null, type: null };
+  return { area, type: area.types.find((t) => t.key === typeKey) || null };
 }
 
 // ------------------------------------------------------------------ data
@@ -91,130 +140,231 @@ async function refresh() {
   timer = setTimeout(refresh, (state?.refresh_seconds || 15) * 1000);
 }
 
-// ------------------------------------------------------------------ chrome
-/** Fill in the title, the overall issues pill, the update time and the version. */
+// ------------------------------------------------------------------ header and tabs
+/** The worst stage among some devices, or "ok". */
+const worstOf = (devices) => devices.reduce((w, d) => (RANK[d.stage] > RANK[w] ? d.stage : w), "ok");
+
+/** Fill in the title, the problems button, the update time and the version. */
 function renderHeader() {
   document.title = state.title;
   document.getElementById("title").textContent = state.title;
-  // Who is signed in, and how: their email through Cloudflare, or the Box Beacon username.
   const who = document.getElementById("signed-in");
   if (state.user) {
     who.textContent = state.user.name;
     who.title = state.user.via === "Cloudflare" ? "Signed in through Cloudflare" : "Signed in with the Box Beacon password";
     who.dataset.via = state.user.via;
   }
+  // The button shows the worst thing going on, and opens the Overview filtered to it.
+  const worst = worstOf(state.devices);
+  const problems = state.devices.filter(isProblem).length;
   const overall = document.getElementById("overall");
-  overall.className = `pill pill-button ${state.overall}`;
-  const worst = state.counts.crit ? "crit" : state.counts.warn ? "warn" : null;
-  overall.title = worst ? `Show ${WORD[worst].toLowerCase()} devices on the Overview` : "Open the Overview";
-  const problems = state.counts.crit + state.counts.warn;
-  overall.textContent = `${ICON[state.overall]} ${
-    state.overall === "ok" ? "All good" : problems ? `${problems} issue${problems > 1 ? "s" : ""}` : WORD[state.overall]
-  }`;
+  overall.className = `pill pill-button ${worst}${worst === "down" ? " flash" : ""}`;
+  overall.dataset.stage = worst;
+  overall.textContent = worst === "ok" ? "✓ All good"
+    : RANK[worst] >= RANK.warn ? `${ICON[worst]} ${state.stages[worst]} ${WORD[worst].toLowerCase()}${problems > state.stages[worst] ? ` · ${problems} in all` : ""}`
+    : `${ICON[worst]} ${WORD[worst]}`;
+  overall.title = RANK[worst] >= RANK.warn ? `Show only ${WORD[worst].toLowerCase()} on the Overview` : "Open the Overview";
   document.getElementById("updated").textContent = `Updated ${clock(state.generated)}`;
   document.getElementById("version").textContent = `v${state.version}`;
 }
 
-/**
- * The small badge on a tab. If any devices of that type have problems it shows
- * how many, with the worst one's colour and icon ("✕ 2"); otherwise it shows
- * how many devices there are.
- */
-function tabBadge(t) {
-  if (t.key === "overview") return `<span class="count">${t.count}</span>`;
-  const devices = state.devices.filter((d) => d.category === t.key);
-  const problems = devices.filter((d) => d.status === "warn" || d.status === "crit").length;
-  const unknown = devices.filter((d) => d.status === "unknown").length;
+/** The badge on a tab: how many have problems, in the worst one's colour, or how many devices there are. */
+function badge(devices) {
+  const problems = devices.filter(isProblem).length;
+  const worst = worstOf(devices);
   if (problems) {
-    const words = `${problems} with problems`;
-    return `<span class="count ${esc(t.status)}" title="${words}"><span aria-hidden="true">${ICON[t.status]}</span> ${problems}<span class="sr"> ${words}</span></span>`;
+    const words = `${problems} with problems, worst: ${WORD[worst]}`;
+    return `<span class="count ${worst}${worst === "down" ? " flash" : ""}" title="${words}"><span aria-hidden="true">${ICON[worst]}</span>${problems}<span class="sr"> ${words}</span></span>`;
   }
-  if (unknown) {
-    return `<span class="count unknown" title="${unknown} unknown"><span aria-hidden="true">?</span> ${unknown}<span class="sr"> unknown</span></span>`;
-  }
-  return `<span class="count">${t.count}</span>`;
+  const unknown = devices.filter((d) => d.stage === "unknown").length;
+  if (unknown) return `<span class="count unknown" title="${unknown} unknown"><span aria-hidden="true">?</span>${unknown}<span class="sr"> unknown</span></span>`;
+  return `<span class="count">${devices.length}</span>`;
 }
 
-/** Draw the folder tabs: one per device type, each in its own colour. */
-function renderTabs(active) {
-  const tabs = [{ key: "overview", label: "Overview", count: state.devices.length, status: null }, ...state.categories];
+/** Row 1: Overview and the areas, each a wide folder tab with a picture and its name. */
+function renderTabs(open) {
+  const tabs = [{ key: "overview", label: "Overview", icon: "overview", devices: state.devices },
+    ...state.areas.map((a) => ({ key: a.key, label: a.label, icon: a.icon, devices: state.devices.filter((d) => d.area === a.key) }))];
   document.getElementById("tabs").innerHTML = tabs
     .map((t, i) => {
-      const open = t.key === active;
-      return `<button class="tab ${t.count ? "" : "empty"}" role="tab" id="tab-${esc(t.key)}"
-                aria-selected="${open}" aria-controls="main" tabindex="${open ? 0 : -1}"
-                style="z-index:${TAB_LAYER_TOP - i}" data-tab="${esc(t.key)}">${esc(t.label)} ${tabBadge(t)}</button>`;
+      const selected = t.key === (open?.key || "overview");
+      return `<button class="tab" role="tab" id="tab-${esc(t.key)}" aria-selected="${selected}" aria-controls="main"
+                tabindex="${selected ? 0 : -1}" title="${esc(t.label)}" style="z-index:${selected ? 40 : 30 - i}" data-tab="${esc(t.key)}">
+                ${picture(t.icon)}<span class="t-label">${esc(t.label)}</span>${badge(t.devices)}</button>`;
     })
     .join("");
+}
+
+/** Row 2: the types in the open area, smaller, names only. Hidden on the Overview. */
+function renderSubtabs(open, openType) {
+  const row = document.getElementById("subtabs");
+  row.hidden = !open;
+  if (!open) { row.innerHTML = ""; return; }
+  row.dataset.panel = open.key;
+  const inArea = state.devices.filter((d) => d.area === open.key);
+  const tabs = [{ key: "", label: "All", devices: inArea },
+    ...open.types.map((t) => ({ key: t.key, label: t.label, devices: inArea.filter((d) => d.type === t.key) }))];
+  row.innerHTML = tabs
+    .map((t) => `<button class="subtab" role="tab" aria-selected="${(openType?.key || "") === t.key}"
+                   data-subtab="${esc(open.key)}${t.key ? "/" + esc(t.key) : ""}">${esc(t.label)} ${badge(t.devices)}</button>`)
+    .join("");
+}
+
+// ------------------------------------------------------------------ the circle
+/** A number from text, always the same for the same text: places each bubble in its own spot. */
+function hashOf(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+/** A stream of "random" numbers between 0 and 1 that starts the same way every time for the same seed. */
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Where each bubble goes. Down devices go in the middle. Every other device has
+ * its own fixed list of random spots and takes the first one that's free, so
+ * bubbles stay put from one refresh to the next. Problems are placed first so
+ * the big ones always find room.
+ */
+function layout(devices, R) {
+  const area = devices.reduce((sum, d) => sum + d.scale * d.scale, 0) || 1;
+  const base = Math.max(4, Math.min(15, R * Math.sqrt(0.3 / area)));
+  const down = devices.filter((d) => d.stage === "down");
+  const rest = devices.filter((d) => d.stage !== "down")
+    .sort((a, b) => (RANK[b.stage] >= RANK.warn) - (RANK[a.stage] >= RANK.warn) || hashOf(a.id) - hashOf(b.id));
+  const placed = [];
+  down.forEach((d, i) => {
+    const r = base * d.scale;
+    // Spread several down devices round the middle, far enough apart that their rings don't touch.
+    const ring = down.length === 1 ? 0 : r * 1.45 / Math.sin(Math.PI / Math.max(down.length, 2));
+    const angle = (2 * Math.PI * i) / down.length;
+    placed.push({ d, r, x: ring * Math.cos(angle), y: ring * Math.sin(angle) });
+  });
+  for (const d of rest) {
+    const r = base * d.scale;
+    const random = seeded(hashOf(d.id));
+    let spot = null;
+    for (let tries = 0; tries < 800 && !spot; tries++) {
+      const angle = random() * 2 * Math.PI;
+      const dist = Math.sqrt(random()) * Math.max(0, R - r - 4);
+      const x = dist * Math.cos(angle), y = dist * Math.sin(angle);
+      // Leave a little more room round a down device for its flashing ring.
+      if (placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r + 2 + (p.d.stage === "down" ? 10 : 0))) spot = { x, y };
+    }
+    placed.push({ d, r, ...(spot || { x: 0, y: 0 }) });
+  }
+  return { placed, base };
+}
+
+/** Text that fits inside a circle of radius r: the font size for this many characters. */
+const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.7 * r) / (0.6 * Math.max(chars, 1))));
+
+/** The circle with a bubble for every device. Bubbles are buttons: they open that device. */
+function bubbles() {
+  const R = 250;
+  const { placed } = layout(state.devices, R);
+  const shown = (d) => (!stageFilter || d.stage === stageFilter) && matchesSearch(d);
+  const parts = [];
+  for (const { d, r, x, y } of placed) {
+    const colour = COLOUR[d.stage] || COLOUR.unknown;
+    const halo = d.stage === "down"
+      ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${colour}" stroke-width="3"/>
+         <circle cx="${x}" cy="${y}" r="${r + 8}" fill="none" stroke="${colour}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 4"/>`
+      : RANK[d.stage] >= RANK.warn ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="${colour}" fill-opacity=".16"/>` : "";
+    let label = "";
+    if (d.stage === "down") {
+      label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>
+               <text x="${x}" y="${y + r / 2.6}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 4.2).toFixed(1)}" font-weight="600" fill="#fff">${esc(d.name)}</text>`;
+    } else if ((d.stage === "crit" || d.stage === "purple") && r >= 16) {
+      const how = d.since ? lasted(d.since) : "";
+      label = `<text x="${x}" y="${y - 1}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 3).toFixed(1)}" font-weight="700" fill="#fff">${esc(d.name)}</text>
+               <text x="${x}" y="${y + r / 3}" text-anchor="middle" font-size="${fit(r, how.length, r / 4.4).toFixed(1)}" fill="#fff" fill-opacity=".9">${esc(how)}</text>`;
+    }
+    const words = `${d.name}: ${WORD[d.stage]}${d.since && isProblem(d) ? ` for ${lasted(d.since)}` : ""}. ${d.summary}`;
+    parts.push(`<g class="b${shown(d) ? "" : " dim"}" data-device="${esc(d.id)}" role="button" tabindex="0" aria-label="${esc(words)}">
+      <title>${esc(words)}</title>${halo}
+      <circle class="fill${d.stage === "down" ? " flash" : ""}" cx="${x}" cy="${y}" r="${r}" fill="${colour}" stroke="#fff" stroke-width="1.5"/>${label}</g>`);
+  }
+  // Problems last, so they're drawn on top of their neighbours.
+  return `<svg class="bubbles" viewBox="${-R - 14} ${-R - 14} ${2 * R + 28} ${2 * R + 28}" role="group" aria-label="Every device as a bubble">
+    <defs><radialGradient id="disc" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef2f7"/></radialGradient></defs>
+    <circle r="${R}" fill="url(#disc)" stroke="#d5dde8" stroke-width="1.5"/>
+    <circle r="${(R * 0.66).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
+    <circle r="${(R * 0.33).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
+    ${parts.reverse().join("")}</svg>`;
 }
 
 // ------------------------------------------------------------------ overview
-/** Build the Overview: the four totals, a heat map grouped by type, and recent changes. */
+/** True when a device matches what's typed in the search box (name, type, summary, address...). */
+function matchesSearch(d) {
+  if (!searchText) return true;
+  const text = [d.name, d.type_label, d.summary, ...Object.values(d.info || {})].join(" ").toLowerCase();
+  return searchText.toLowerCase().split(/\s+/).every((word) => text.includes(word));
+}
+
+/** One line in "Needs attention". */
+function problemRow(d) {
+  return `<button type="button" class="prob" data-device="${esc(d.id)}">${dot(d.stage)}
+    <span style="min-width:0"><span class="p-name">${esc(d.name)}</span> <span class="p-kind">· ${esc(d.type_label)}</span>
+      <span class="p-why"><span class="p-stage" data-stage="${esc(d.stage)}">${WORD[d.stage]}</span> · ${esc(d.summary)}</span></span>
+    <span class="p-when">${d.since ? lasted(d.since) : ""}</span></button>`;
+}
+
+/** One area's 24-hour bar: a little block for each half hour, coloured by the worst thing in it. */
+function areaRow(a) {
+  const names = Object.keys(RANK);
+  const slots = a.history.map((rank) => `<i class="${rank === null ? "" : names[rank]}"></i>`).join("");
+  const now = worstOf(state.devices.filter((d) => d.area === a.key));
+  return `<div class="area-row"><b>${esc(a.label)}</b>
+    <span class="slots" role="img" aria-label="${esc(a.label)}, last 24 hours">${slots}</span>
+    <span class="area-now">${pill(now)}<small>${a.uptime === null ? "No data yet" : `${a.uptime}% OK`}</small></span></div>`;
+}
+
+/** The Overview: what needs attention, the circle, and the four areas with recent changes. */
 function renderOverview() {
-  const c = state.counts;
-  // The four totals are buttons: press one to show only that status, press it again to show all.
-  const stats = ["crit", "warn", "ok", "unknown"]
-    .map(
-      (s) => `<button type="button" class="stat ${statusFilter === s ? "chosen" : ""}" data-filter="${s}"
-                aria-pressed="${statusFilter === s}" title="${statusFilter === s ? "Show all devices" : `Show only ${WORD[s].toLowerCase()}`}">
-                <span class="num">${c[s]}</span><span class="lbl">${dot(s)} ${WORD[s]}</span></button>`
-    )
-    .join("");
-  const shown = (d) => !statusFilter || d.status === statusFilter;
-
-  const groups = state.categories
-    .filter((cat) => state.devices.some((d) => d.category === cat.key && shown(d)))
-    .map((cat) => {
-      const members = state.devices.filter((d) => d.category === cat.key && shown(d));
-      const tiles = members
-        .map(
-          (d) => `<button class="tile ${esc(d.status)}" data-device="${esc(d.id)}"
-                    title="${esc(d.name)} - ${WORD[d.status]}: ${esc(d.summary)}">
-                    <span class="t-name"><span aria-hidden="true">${ICON[d.status]}</span><span>${esc(d.name)}</span></span>
-                    <span class="t-sum"><span class="sr">${WORD[d.status]}: </span>${esc(d.summary)}</span>
-                  </button>`
-        )
-        .join("");
-      const count = statusFilter ? `${members.length} of ${cat.count}` : cat.count;
-      return `<h2><span class="chip" data-panel="${esc(cat.key)}" aria-hidden="true"></span>
-              <a href="#${esc(cat.key)}">${esc(cat.label)}</a> <span class="muted">${count}</span></h2>
-              <div class="heatmap">${tiles}</div>`;
-    })
-    .join("");
-
-  const legend = `<div class="legend">${["ok", "warn", "crit", "unknown"]
-    .map((s) => `<span>${dot(s)} ${WORD[s]}</span>`)
-    .join("")}</div>`;
-
-  const filterBar = statusFilter
-    ? `<div class="filter-bar" role="status">Showing only ${pill(statusFilter)} devices and changes
-         <button type="button" class="btn" data-filter="all">Show all</button></div>`
-    : "";
-
-  const shownEvents = events.filter((e) => !statusFilter || e.new_status === statusFilter);
-  const eventRows = shownEvents.length
-    ? shownEvents
-        .map(
-          (e) => `<div class="event"><span class="when">${clock(e.ts)}</span>
-                  <span class="what"><strong>${esc(e.device_name)}</strong>
-                  ${e.old_status === "new" ? "" : pill(e.old_status) + " →"} ${pill(e.new_status)}
-                  <span class="muted">${esc(e.summary)}</span></span></div>`
-        )
-        .join("")
-    : `<div class="event"><span></span><span class="muted">${statusFilter ? `No recent changes to ${WORD[statusFilter].toLowerCase()}.` : "No changes yet."}</span></div>`;
-
-  let body;
   if (!state.devices.length) {
-    body = `<div class="empty-state">Nothing is being monitored yet.<br>Edit <code>config/config.yaml</code> and start an agent - see the README.</div>`;
-  } else if (!groups) {
-    body = `<div class="empty-state">${dot(statusFilter)} No devices are ${WORD[statusFilter].toLowerCase()} right now.</div>`;
-  } else {
-    body = `${groups}${legend}`;
+    return `<div class="empty-state">Nothing is being watched yet. Open <strong>Settings</strong> (the cog, top right) to connect
+      UniFi, Home Assistant or a QNAP, or add Windows PCs. See the README for Pi and Linux agents.</div>`;
   }
+  const problems = state.devices.filter((d) => isProblem(d) && (!stageFilter || d.stage === stageFilter) && matchesSearch(d))
+    .sort((a, b) => RANK[b.stage] - RANK[a.stage] || (a.since || 0) - (b.since || 0));
+  // Show as many as fit on the screen, so the Overview never needs scrolling; "Show all" lists the rest.
+  const limit = showAllProblems ? problems.length : Math.max(3, Math.floor((window.innerHeight - 330) / 57));
+  const rows = problems.length
+    ? problems.slice(0, limit).map(problemRow).join("") +
+      (problems.length > limit ? `<button type="button" class="btn" data-more>Show all ${problems.length}</button>` : "")
+    : `<div class="all-good">${dot("ok")} ${stageFilter || searchText ? "Nothing matches." : "Nothing needs attention."}</div>`;
 
-  return `<section class="stats" aria-label="Totals - press one to show only that status">${stats}</section>
-          ${filterBar}${body}
-          <h2>Recent changes</h2><div class="events">${eventRows}</div>`;
+  const chips = [`<button type="button" class="chip" data-filter="all" aria-pressed="${!stageFilter}">All ${state.devices.length}</button>`,
+    ...["down", "purple", "crit", "warn", "ok", "unknown"].filter((s) => state.stages[s])
+      .map((s) => `<button type="button" class="chip ${s}" data-filter="${s}" aria-pressed="${stageFilter === s}">${ICON[s]} ${WORD[s]} ${state.stages[s]}</button>`)].join("");
+
+  const changes = events.slice(0, 6).map((e) => `<div class="event"><span class="when">${clock(e.ts)}</span>
+      <span class="spot" style="background:${COLOUR[e.new_status] || COLOUR.unknown}" aria-hidden="true"></span>
+      <span class="what" title="${esc(e.summary)}"><b>${esc(e.device_name)}</b> ${WORD[e.new_status] ? WORD[e.new_status].toLowerCase() : esc(e.new_status)}: ${esc(e.summary)}</span></div>`).join("")
+    || `<div class="muted" style="font-size:12.5px">No changes yet.</div>`;
+
+  return `<div class="ov">
+    <section class="box" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention ${problems.length ? pill(worstOf(problems), String(problems.length)) : ""}</h2>
+      <div>${rows}</div></section>
+    <section class="map" aria-label="Every device">
+      <div class="chips" role="group" aria-label="Show only">${chips}</div>
+      ${bubbles()}
+      <div class="map-note">Bigger means waiting longer: amber first, red after ${state.timing.amber_hours} h, purple after ${state.timing.purple_hours} h. Down flashes in the middle.</div>
+    </section>
+    <div class="side">
+      <section class="box" aria-labelledby="areas-title"><h2 id="areas-title">Last 24 hours <span class="muted">each block is 30 minutes</span></h2>
+        ${state.areas.map(areaRow).join("")}</section>
+      <section class="box" aria-labelledby="changes-title"><h2 id="changes-title">Recent changes</h2>${changes}</section>
+    </div></div>`;
 }
 
 // ------------------------------------------------------------------ device card
@@ -231,27 +381,21 @@ function card(d, { inDialog = false } = {}) {
         })
         .join("")}</div>`
     : "";
-
   const checks = `<ul class="checks">${d.checks
     .map((c) => `<li>${dot(c.status)}<span class="c-name">${esc(c.name)}</span><span class="c-detail">${esc(c.detail)}</span></li>`)
     .join("")}</ul>`;
-
   const infoRows = Object.entries(d.info || {});
-  const info = infoRows.length
-    ? `<dl class="info">${infoRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`
-    : "";
-
+  const info = infoRows.length ? `<dl class="info">${infoRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
   const notes = d.notes?.length
     ? `<details class="notes" ${inDialog ? "open" : ""}><summary>Details (${d.notes.length})</summary>
        <ul>${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`
     : "";
-
-  const cat = state.categories.find((c) => c.key === d.category);
+  const lastedFor = isProblem(d) && d.since ? `<div class="sub">${WORD[d.stage]} for ${lasted(d.since)}</div>` : "";
   return `<article class="card">
-    <div class="card-head">
-      <div><h3 ${inDialog ? 'id="detail-title"' : ""}>${esc(d.name)}</h3>
-        <div class="sub">${esc(cat?.label || d.category)} · ${esc(d.source.split(":")[0])}</div></div>
-      ${pill(d.status)}
+    <div class="card-head"><span class="pic">${picture(typePicture(d.type), 20)}</span>
+      <div class="who"><h3 ${inDialog ? 'id="detail-title"' : ""}>${esc(d.name)}</h3>
+        <div class="sub">${esc(d.type_label)} · ${esc(d.source.split(":")[0])}</div>${lastedFor}</div>
+      ${pill(d.stage)}
       ${inDialog ? `<button class="btn close" data-close>Close</button>` : ""}
     </div>
     ${gauges}${checks}${info}${notes}
@@ -260,47 +404,63 @@ function card(d, { inDialog = false } = {}) {
   </article>`;
 }
 
-/** Build one device type's tab: a heading, the "Only show problems" switch and a card per device. */
-function renderCategory(key) {
-  const cat = state.categories.find((c) => c.key === key);
-  let devices = state.devices.filter((d) => d.category === key);
+/** An area, or one type in it: a heading, the "Only show problems" switch and a card per device. */
+function renderArea(area, type) {
+  let devices = state.devices.filter((d) => d.area === area.key && (!type || d.type === type.key) && matchesSearch(d));
   const total = devices.length;
-  if (onlyProblems) devices = devices.filter((d) => d.status === "warn" || d.status === "crit");
-
-  const toolbar = `<div class="toolbar"><h2>${esc(cat.label)}</h2>
+  if (onlyProblems) devices = devices.filter(isProblem);
+  const title = type ? type.label : area.label;
+  const head = `<div class="page-head"><h2>${picture(type ? type.icon : area.icon, 22)} ${esc(title)}</h2>
+    <span class="muted">${type ? `${esc(area.label)} · ` : ""}${total} device${total === 1 ? "" : "s"}</span>
     <label class="toggle"><input type="checkbox" id="only-problems" ${onlyProblems ? "checked" : ""}> Only show problems</label></div>`;
-
-  if (!total) return `${toolbar}<div class="empty-state">Nothing here yet. ${HELP[key] || ""}</div>`;
-  if (!devices.length) return `${toolbar}<div class="empty-state">${dot("ok")} No problems in ${esc(cat.label)}.</div>`;
-  return `${toolbar}<div class="cards">${devices.map((d) => card(d)).join("")}</div>`;
+  if (!total) return `${head}<div class="empty-state">${searchText ? "Nothing here matches the search." : `Nothing here yet. ${HELP[area.key] || ""}`}</div>`;
+  if (!devices.length) return `${head}<div class="empty-state">${dot("ok")} No problems in ${esc(title)}.</div>`;
+  if (type) return `${head}<div class="cards">${devices.map((d) => card(d)).join("")}</div>`;
+  // "All" in an area: one group per type, in tab order.
+  return head + area.types
+    .map((t) => {
+      const members = devices.filter((d) => d.type === t.key);
+      return members.length
+        ? `<h3 class="group">${picture(t.icon, 18)} ${esc(t.label)} <span class="muted">${members.length}</span></h3>
+           <div class="cards">${members.map((d) => card(d)).join("")}</div>` : "";
+    })
+    .join("");
 }
 
-// ------------------------------------------------------------------ render + events
-/** Redraw everything for the open tab. The panel takes that tab's colour. */
+/** Search results from every area. */
+function renderSearch() {
+  const found = state.devices.filter(matchesSearch);
+  const head = `<div class="page-head"><h2>Search: “${esc(searchText)}”</h2><span class="muted">${found.length} found</span>
+    <button type="button" class="btn" data-clear-search style="margin-left:auto">Clear search</button></div>`;
+  return found.length ? `${head}<div class="cards">${found.map((d) => card(d)).join("")}</div>`
+    : `${head}<div class="empty-state">Nothing matches. Try part of a name, a type such as “storage”, or an IP address.</div>`;
+}
+
+// ------------------------------------------------------------------ render
+/** Redraw everything for the open tab. */
 function render() {
   if (!state) return;
-  const tab = currentTab();
+  const { area, type } = route();
   renderHeader();
-  renderTabs(tab);
+  renderTabs(area);
+  renderSubtabs(area, type);
   const main = document.getElementById("main");
-  main.dataset.panel = tab;
-  main.setAttribute("aria-labelledby", `tab-${tab}`);
-  main.innerHTML = tab === "overview" ? renderOverview() : renderCategory(tab);
-
+  main.dataset.panel = area ? area.key : "overview";
+  main.setAttribute("aria-labelledby", `tab-${area ? area.key : "overview"}`);
+  main.innerHTML = searchText && !area ? renderSearch() : area ? renderArea(area, type) : renderOverview();
   const dlg = document.getElementById("detail");
   if (dlg.open && dlg.dataset.showing) openDetail(dlg.dataset.showing, true);
 }
 
-/** Open (or refresh) the detail window for one device, in its type's colour. */
+/** Open (or refresh) the detail window for one device. */
 function openDetail(id, refreshOnly = false) {
   const d = state.devices.find((x) => x.id === id);
   const dlg = document.getElementById("detail");
   if (!d) { if (dlg.open) dlg.close(); return; }
   const scroll = dlg.scrollTop;
-  // Remember which device is shown. Not called data-device, so a click inside
-  // the window is never mistaken for a click on a heat map tile.
+  // Not called data-device, so a click inside the window is never mistaken for a click on a bubble.
   dlg.dataset.showing = id;
-  dlg.dataset.panel = d.category;
+  dlg.dataset.panel = d.area;
   document.getElementById("detail-body").innerHTML = card(d, { inDialog: true });
   if (!refreshOnly) dlg.showModal();
   dlg.scrollTop = scroll;
@@ -433,12 +593,15 @@ function renderSettings(s, restarting = false) {
           <section id="settings-unifi" data-panel="network" aria-labelledby="unifi-title">${unifiForm(s.unifi)}</section>
         </div>
         <div class="settings-col">
-          <section id="settings-homeassistant" data-panel="homeassistant" aria-labelledby="homeassistant-title">${haForm(s.homeassistant)}</section>
-          <section id="settings-qnap" data-panel="qnap" aria-labelledby="qnap-title">${qnapForm(s.qnap)}</section>
+          <section id="settings-homeassistant" data-panel="software" aria-labelledby="homeassistant-title">${haForm(s.homeassistant)}</section>
+          <section id="settings-qnap" data-panel="hardware" aria-labelledby="qnap-title">${qnapForm(s.qnap)}</section>
         </div>
       </div>
-      <section id="settings-agents" data-panel="windows" aria-labelledby="agents-title">
+      <section id="settings-agents" data-panel="hardware" aria-labelledby="agents-title">
         <h3 id="agents-title">Windows agents</h3><p class="note">Loading…</p>
+      </section>
+      <section id="settings-types" data-panel="other" aria-labelledby="types-title">
+        <h3 id="types-title">Device types</h3><p class="note">Loading…</p>
       </section>
       <section class="tint-about backup" aria-labelledby="about-title">
         <div>
@@ -451,6 +614,7 @@ function renderSettings(s, restarting = false) {
       </section>
     </div>`;
   loadAgents();
+  loadTypes();
 }
 
 // ------------------------------------------------------------------ UniFi and Home Assistant in Settings
@@ -954,6 +1118,82 @@ function pcButton(target) {
   }
 }
 
+// ------------------------------------------------------------------ Device types in Settings
+let types = null; // the latest answer from /api/device-types
+
+/** The list of types to choose from, grouped by area. `pick` is the one already chosen. */
+function typeOptions(pick, withAuto = false) {
+  const groups = types.areas.map((a) => `<optgroup label="${esc(a.label)}">${types.types.filter((t) => t.area === a.key)
+    .map((t) => `<option value="${esc(t.key)}" ${t.key === pick ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</optgroup>`).join("");
+  return (withAuto ? `<option value="auto">Automatic</option>` : "") + groups;
+}
+const typeLabel = (key) => types.types.find((t) => t.key === key)?.label || key;
+
+/** Fetch the device types and draw that part of Settings. */
+async function loadTypes() {
+  try {
+    types = await agentRequest("GET", "/api/device-types");
+    drawTypes();
+  } catch (err) {
+    const section = document.getElementById("settings-types");
+    if (section) section.innerHTML = `<h3 id="types-title">Device types</h3><p class="note">${pill("crit", "Not loaded")} ${esc(err.message)}. Close Settings and open it again.</p>`;
+  }
+}
+
+/** Needs a type, change any device, your own rules, and how Box Beacon recognises devices. */
+function drawTypes(message) {
+  const section = document.getElementById("settings-types");
+  if (!section || !types) return;
+  const keep = section.querySelector("#type-find")?.value || "";
+  const unsure = types.devices.filter((d) => !d.sure && !d.chosen);
+  const row = (d, guess) => `<div class="type-row"><div><b>${esc(d.name)}</b>
+      <span class="sub">${esc([d.how, d.model, d.address].filter(Boolean).join(" · "))}</span></div>
+      <select class="pick ${guess ? "guess" : ""}" data-type-for="${esc(d.id)}" aria-label="Type for ${esc(d.name)}">${typeOptions(d.type, !guess)}</select>
+      <button type="button" class="btn ${guess ? "primary" : ""}" data-type-save="${esc(d.id)}">${guess ? "Use this" : "Save"}</button></div>`;
+  const needs = unsure.length
+    ? unsure.map((d) => row(d, true)).join("")
+    : `<p class="note">${pill("ok", "All sorted")} Every device has a type.</p>`;
+  const found = keep ? types.devices.filter((d) => `${d.name} ${d.address} ${d.model}`.toLowerCase().includes(keep.toLowerCase())).slice(0, 12) : [];
+  const rules = types.rules.length
+    ? types.rules.map((r, i) => `<div class="rule"><span>${esc(types.rule_fields[r.field])} <b>“${esc(r.value)}”</b> → ${esc(typeLabel(r.type))}</span>
+        <button type="button" class="btn danger" data-rule-remove="${i}">Remove</button></div>`).join("")
+    : `<p class="note">No rules yet.</p>`;
+  const catalogue = types.catalogue.map((c) => `<tr><td><b>${esc(c.maker)}</b></td><td>${esc(c.examples)}</td><td>${esc(typeLabel(c.type))}</td><td class="sub">${esc(c.how)}</td></tr>`).join("");
+  section.innerHTML = `<h3 id="types-title">Device types ${unsure.length ? pill("warn", `${unsure.length} to check`) : ""}</h3>
+    <div class="sorted-sum"><b>${types.devices.length - unsure.length} of ${types.devices.length}</b>
+      <span>devices sorted into tabs by themselves. Anything Box Beacon wasn't sure about is below with its best guess: pick a type and it's remembered.</span></div>
+    <p class="note result" role="status" data-result="types"></p>
+    <div><b style="font-size:13.5px">Needs a type</b>${needs}</div>
+    <div class="form"><label>Change any device <input type="text" id="type-find" value="${esc(keep)}" placeholder="Find a device by name or address" autocomplete="off"></label>
+      ${found.map((d) => row(d, false)).join("")}${keep && !found.length ? `<p class="note">No device matches.</p>` : ""}</div>
+    <div><b style="font-size:13.5px">Your own rules</b> <span class="note">For anything Box Beacon can't recognise. Your rules win over its own guesses; a type you choose for one device wins over both.</span>
+      ${rules}
+      <form class="rule-form" id="rule-form" autocomplete="off" style="margin-top:8px">
+        <select class="pick" name="field" aria-label="What the rule looks at">${Object.entries(types.rule_fields).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select>
+        <input class="pick" type="text" name="value" maxlength="60" placeholder="e.g. cam or 192.168.20." aria-label="What to look for">
+        <select class="pick" name="type" aria-label="Goes in">${typeOptions("camera")}</select>
+        <button type="submit" class="btn primary">Add rule</button></form></div>
+    <details class="more"><summary>How Box Beacon recognises devices</summary>
+      <p class="note">Where a device comes from decides most types: a QNAP is Storage, Home Assistant is Smart home, a PC agent is a Computer.
+        UniFi models are recognised exactly. For anything else, these names are a best guess you can confirm above.</p>
+      <table class="type-table"><thead><tr><th>Maker</th><th>Examples</th><th>Goes in</th><th>Recognised by</th></tr></thead><tbody>${catalogue}</tbody></table>
+    </details>`;
+  if (message) section.querySelector('[data-result="types"]').innerHTML = message;
+  if (keep) { const box = section.querySelector("#type-find"); box.focus(); box.setSelectionRange(keep.length, keep.length); }
+}
+
+/** Save a change to device types, then redraw that part and the dashboard. */
+async function typeAction(method, url, body, done) {
+  const result = document.querySelector('[data-result="types"]');
+  try {
+    types = await agentRequest(method, url, body);
+    drawTypes(done);
+    refresh();
+  } catch (err) {
+    if (result) result.innerHTML = `${pill("crit", "Not saved")} ${esc(err.message)}`;
+  }
+}
+
 // Leaving the page before the recovery code is saved would lose it for good, so ask first.
 window.addEventListener("beforeunload", (ev) => {
   if (recoveryCode) { ev.preventDefault(); ev.returnValue = ""; }
@@ -982,6 +1222,12 @@ document.getElementById("open-settings").addEventListener("click", () => {
 document.getElementById("settings").addEventListener("submit", (ev) => {
   if (ev.target.id === "qnap-form") { ev.preventDefault(); saveQnaps(ev.target); }
   if (ev.target.dataset.agentsForm) { ev.preventDefault(); agentForm(ev.target); }
+  if (ev.target.id === "rule-form") {
+    ev.preventDefault();
+    const f = ev.target;
+    typeAction("POST", "/api/device-types/rules", { field: f.field.value, value: f.value.value, type: f.type.value },
+      `${pill("ok", "Rule added")} Matching devices have moved.`);
+  }
   const kind = ev.target.dataset.connection;
   if (kind) {
     ev.preventDefault();
@@ -1040,6 +1286,15 @@ document.getElementById("settings").addEventListener("click", (ev) => {
   }
   const action = ev.target.closest("[data-update-action]");
   if (action) changeSettings("POST", `/api/updates/${action.dataset.updateAction}`);
+  const typeSave = ev.target.closest("[data-type-save]");
+  if (typeSave) {
+    const id = typeSave.dataset.typeSave;
+    const choice = document.querySelector(`[data-type-for="${CSS.escape(id)}"]`).value;
+    typeAction("PUT", `/api/device-types/devices/${encodeURIComponent(id)}`, { type: choice },
+      choice === "auto" ? `${pill("ok", "Saved")} Sorted automatically again.` : `${pill("ok", "Saved")} Moved to ${esc(typeLabel(choice))}.`);
+  }
+  const ruleRemove = ev.target.closest("[data-rule-remove]");
+  if (ruleRemove) typeAction("DELETE", `/api/device-types/rules/${ruleRemove.dataset.ruleRemove}`, null, `${pill("ok", "Removed")}`);
   const agentsButton = ev.target.closest("[data-agents]");
   if (agentsButton) agentButton(agentsButton);
   const pcButtonPressed = ev.target.closest("[data-pc-rename], [data-pc-remove], [data-pc-code]");
@@ -1054,21 +1309,26 @@ document.getElementById("settings").addEventListener("change", (ev) => {
 document.addEventListener("click", async (ev) => {
   const tab = ev.target.closest("[data-tab]");
   if (tab) { location.hash = tab.dataset.tab; return; }
+  const sub = ev.target.closest("[data-subtab]");
+  if (sub) { location.hash = sub.dataset.subtab; return; }
 
-  // A total box on the Overview: show only that status, or everything again.
+  // A chip above the circle: show only that stage, or everything again.
   const filter = ev.target.closest("[data-filter]");
   if (filter) {
     const chosen = filter.dataset.filter;
-    statusFilter = chosen === "all" || chosen === statusFilter ? null : chosen;
+    stageFilter = chosen === "all" || chosen === stageFilter ? null : chosen;
     render();
     return;
   }
+  if (ev.target.closest("[data-more]")) { showAllProblems = true; render(); return; }
+  if (ev.target.closest("[data-clear-search]")) { searchText = ""; document.getElementById("search").value = ""; render(); return; }
 
-  // The issues pill at the top: open the Overview showing the worst problems.
+  // The problems button at the top: open the Overview showing the worst problems.
   if (ev.target.closest("#overall")) {
-    statusFilter = state.counts.crit ? "crit" : state.counts.warn ? "warn" : null;
-    if (currentTab() === "overview") render();
-    else location.hash = "overview";
+    const worst = ev.target.closest("#overall").dataset.stage;
+    stageFilter = RANK[worst] >= RANK.warn ? worst : null;
+    if (route().area) location.hash = "overview";
+    else render();
     document.getElementById("main").focus({ preventScroll: true });
     return;
   }
@@ -1076,8 +1336,8 @@ document.addEventListener("click", async (ev) => {
   // Close first: buttons inside the detail window must never reopen it.
   if (ev.target.closest("[data-close]")) { ev.target.closest("dialog")?.close(); return; }
 
-  const tile = ev.target.closest(".tile[data-device]");
-  if (tile) { openDetail(tile.dataset.device); return; }
+  const opener = ev.target.closest(".prob[data-device], .b[data-device]");
+  if (opener) { openDetail(opener.dataset.device); return; }
 
   const forget = ev.target.closest("[data-forget]");
   if (forget && confirm("Forget this agent? It will come back if it reports again.")) {
@@ -1085,6 +1345,17 @@ document.addEventListener("click", async (ev) => {
     document.getElementById("detail").close();
     refresh();
   }
+});
+
+// Finding a device in Settings → Device types redraws the matches as you type.
+document.getElementById("settings").addEventListener("input", (ev) => {
+  if (ev.target.id === "type-find") drawTypes();
+});
+
+// Bubbles are buttons too: Enter or Space opens the device.
+document.addEventListener("keydown", (ev) => {
+  const bubble = ev.target.closest?.(".b[data-device]");
+  if (bubble && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); openDetail(bubble.dataset.device); }
 });
 
 document.getElementById("detail").addEventListener("click", (ev) => {
@@ -1096,11 +1367,17 @@ document.addEventListener("change", (ev) => {
   if (ev.target.id === "only-problems") { onlyProblems = ev.target.checked; render(); }
 });
 
-// Left and right arrow keys move between tabs, as people expect from a tab row.
+// Typing in the search box shows matching devices from every area (or narrows the open area).
+document.getElementById("search").addEventListener("input", (ev) => {
+  searchText = ev.target.value.trim();
+  render();
+});
+
+// Left and right arrow keys move between the top tabs, as people expect from a tab row.
 document.getElementById("tabs").addEventListener("keydown", (ev) => {
   if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
   const buttons = [...document.querySelectorAll("#tabs [data-tab]")];
-  const now = buttons.findIndex((b) => b.dataset.tab === currentTab());
+  const now = buttons.findIndex((b) => b.getAttribute("aria-selected") === "true");
   const next = buttons[(now + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
   ev.preventDefault();
   location.hash = next.dataset.tab;
@@ -1110,13 +1387,16 @@ window.addEventListener("hashchange", () => {
   // Moving to another tab (for example with the Back button) closes any open detail window.
   const dlg = document.getElementById("detail");
   if (dlg.open) dlg.close();
+  showAllProblems = false;
   render();
   window.scrollTo(0, 0);
-  // On a phone the tabs scroll sideways: bring the open one into view and give it focus.
   const open = document.querySelector('#tabs [aria-selected="true"]');
-  open?.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (document.activeElement?.closest?.("#tabs")) open?.focus();
+  document.querySelector('#subtabs [aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+// A taller or shorter window fits a different number of problems on the Overview.
+let resizing = null;
+window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(render, 200); });
 
 refresh();
