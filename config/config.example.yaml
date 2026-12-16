@@ -27,9 +27,16 @@ thresholds:
   network_errors: [100, 1000]
   battery_health_percent: [60, 40]   # lower is worse: amber at 60% of the original charge, red at 40%
 
+# How long a critical problem waits before its bubble on the Overview changes:
+# amber at first, red (and growing) after amber_hours, purple after purple_hours.
+# Warnings always stay amber; a device that is down always flashes red.
+timing:
+  amber_hours: 1
+  purple_hours: 8
+
 # ---------------------------------------------------------------- UniFi
 # Works with UniFi OS consoles (UDM, UCG, Cloud Key Gen2+) and the self-hosted
-# Network server. Every gateway / switch / AP becomes a tile on the Network tab.
+# Network server. Every gateway / switch / AP appears in the Network area.
 unifi:
   - name: UniFi
     url: https://192.168.1.1            # self-hosted server is usually https://<ip>:8443
@@ -74,7 +81,7 @@ qnap:
 
 # ---------------------------------------------------------------- simple checks
 # host = ping, host + port = TCP check, url = web check.
-# category decides the tab: network, pi, qnap, homeassistant, windows, linux, service
+# Each one is sorted into a type by its name; to be sure, choose it in Settings → Device types.
 ping:
   interval: 60
   targets:

@@ -27,6 +27,32 @@ features, and PATCH fixes bugs.
   charge cycles, network adapters, and a waiting restart. New limits for
   these in `config.yaml`: `cpu_temp_c`, `gpu_temp_c`, `drive_temp_c`,
   `disk_wear_percent`, `network_errors` and `battery_health_percent`.
+- A new Overview: a list of what needs attention (down first, then the
+  longest-waiting), a circle with a bubble for every device, and a 24-hour
+  bar for each area showing the worst thing in each half hour and the share
+  of time it was OK.
+- Bubbles grow the longer a problem lasts: amber for the first hour, then red
+  growing to three times the size, then purple after 8 hours. A device that
+  is down flashes red at twice the size in the middle of the circle, and goes
+  back to its place when it comes back. Change the hours with `timing:` in
+  `config.yaml`.
+- Device types: every device is sorted into a type (switches, storage,
+  cameras, recorders, UPS, printers, websites, smart home and more) using
+  where it came from and a list of common makers and models. Settings →
+  Device types shows the ones Box Beacon wasn't sure about with its best
+  guess, lets you choose the type of any device, and lets you add your own
+  rules such as "Name contains cam → Cameras". Device types are in the
+  settings backup.
+- Search across every device by name, type, address or problem.
+
+### Changed
+- A lighter look. The tabs are now two rows: Overview and five areas
+  (Network, Hardware, Internet, Software, Other) along the top, and the types
+  in the open area in a smaller row below. On a phone the top tabs show their
+  pictures only.
+- The dashboard now fits a 1366 × 768 laptop screen without scrolling.
+- The problems button at the top now says how many are down, and opens the
+  Overview showing only the worst kind.
 
 ## [0.6.0] - 2026-12-14
 

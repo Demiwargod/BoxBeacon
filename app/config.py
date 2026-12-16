@@ -26,6 +26,11 @@ DEFAULTS: dict = {
         "token": "",
         "stale_minutes": 5,
     },
+    # How long a critical problem stays amber, and when it turns purple (app/timing.py).
+    "timing": {
+        "amber_hours": 1,
+        "purple_hours": 8,
+    },
     # [warn, crit] - at or above the first number is amber, the second is red
     "thresholds": {
         "cpu_percent": [85, 95],
