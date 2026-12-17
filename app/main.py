@@ -30,6 +30,11 @@ Endpoints:
     POST   /api/device-types/rules          add one of your own rules
     DELETE /api/device-types/rules/{n}      remove rule number n (counting from 0)
 
+  Wall screen (Settings → Wall screen; the screen itself uses its own port, see app/wall.py):
+    GET    /api/wall                  what Settings → Wall screen shows
+    PUT    /api/wall                  switch it on or off: {"enabled": true}
+    POST   /api/wall/new-address      replace its secret address, cutting off every screen
+
   Secure Windows agents (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Windows agents shows
     POST   /api/agents/setup                turn them on: makes the recovery code, shown once
@@ -46,6 +51,8 @@ Endpoints:
 
 Login: every page needs either the Box Beacon username and password, or a
 genuine Cloudflare Access pass when single sign-on is set up (see app/sso.py).
+The one page without a login, the view-only wall screen, is not served here
+at all: it has its own port, local network only (app/wall.py).
 """
 
 from __future__ import annotations
@@ -64,6 +71,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .agent_listener import AgentListener, build_app
+from .wall import Screens, WallListener, build_wall_app, wall_view
 from .agents import ID_PATTERN, build_device
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
@@ -109,6 +117,12 @@ def store_pc_report(pc: dict, payload: dict, received: float) -> str:
 
 listener = AgentListener(secure, build_app(secure, store_pc_report),
                          port=int(os.environ.get("BOXBEACON_AGENT_LISTEN_PORT") or 8443))
+
+# The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
+# port screens use on your network, which docker-compose.yml maps to it.
+screens = Screens()
+wall_listener = WallListener(build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload()), screens),
+                             port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
 
 
 # ------------------------------------------------------------------ background loops
@@ -253,10 +267,13 @@ async def lifespan(_app: FastAPI):
 
     await apply_settings()
     await listener.start()
+    if settings.values["wall"]["enabled"]:
+        await wall_listener.start()
     watchdog = asyncio.create_task(agent_watchdog())
     yield
     watchdog.cancel()
     await listener.stop()
+    await wall_listener.stop()
     for task in collector_tasks.values():
         task.cancel()
     for collector in set(collectors + running):
@@ -388,6 +405,12 @@ def areas_view(rows: list[tuple], now: float) -> list[dict]:
 
 @app.get("/api/state")
 async def state(request: Request):
+    """Everything the dashboard shows, and who is signed in."""
+    return {**state_payload(), "user": getattr(request.state, "user", None)}
+
+
+def state_payload() -> dict:
+    """Everything the dashboard shows. The wall screen shows a trimmed copy (app/wall.py)."""
     # Name order everywhere (NAS1, NAS2 ... NAS10), so tiles and cards stay put as statuses change.
     now = time.time()
     rows = classified(now)
@@ -410,7 +433,6 @@ async def state(request: Request):
         "version": __version__,
         "generated": time.time(),
         "refresh_seconds": cfg["general"]["refresh_seconds"],
-        "user": getattr(request.state, "user", None),  # who is signed in, and how
         "overall": overall.label,
         "counts": counts,
         "categories": categories,
@@ -834,3 +856,41 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @app.exception_handler(ValueError)
 async def bad_json(_request: Request, exc: ValueError):
     return JSONResponse({"detail": f"bad request: {exc}"}, status_code=400)
+
+
+# ------------------------------------------------------------------ wall screen (Settings)
+def wall_settings_view() -> dict:
+    """What Settings → Wall screen shows: on or off, its address, and the screens using it."""
+    on = settings.values["wall"]["enabled"]
+    return {"enabled": on, "running": wall_listener.running, "problem": wall_listener.problem if on else "",
+            "port": int(os.environ.get("BOXBEACON_WALL_PORT") or 8082),
+            "path": f"/wall/{settings.wall_secret()}/" if on else "",
+            "screens": screens.recent() if on else []}
+
+
+@app.get("/api/wall")
+async def get_wall():
+    return wall_settings_view()
+
+
+@app.put("/api/wall")
+async def switch_wall(request: Request):
+    """Switch the wall screen on (opening its port) or off (closing it)."""
+    body = await json_object(request)
+    if not isinstance(body.get("enabled"), bool):
+        raise HTTPException(400, 'Send {"enabled": true} or {"enabled": false}.')
+    settings.set_wall(body["enabled"])
+    if body["enabled"]:
+        await wall_listener.start()
+    else:
+        await wall_listener.stop()
+        screens.clear()
+    return wall_settings_view()
+
+
+@app.post("/api/wall/new-address")
+async def new_wall_address():
+    """Replace the secret address. Screens using the old one stop at their next refresh."""
+    settings.new_wall_address()
+    screens.clear()
+    return wall_settings_view()

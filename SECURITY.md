@@ -1,8 +1,8 @@
 # Security policy
 
-Box Beacon is made by Demi War Gods Software.
+Box Beacon is produced by Demi War Gods Software.
 
-Box Beacon watches people's home and business networks, so security problems
+Box Beacon watches the networks of small offices and the MSPs who look after them, so security problems
 are treated as the top priority.
 
 ## Reporting a problem
@@ -22,5 +22,9 @@ Only the latest release receives security fixes until version 1.0.
 ## What Box Beacon promises
 
 - Every page and API needs a login; agents use their own revocable tokens.
+- The one exception is the view-only wall screen for TVs. It is off until
+  switched on, has its own port, only answers the local network (never through
+  Cloudflare), uses a secret address that can be replaced, and shows names and
+  colours only.
 - Box Beacon only reads from your devices. It never sends them commands.
 - Secrets stay in your `.env` file and are never sent anywhere else.

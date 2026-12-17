@@ -9,6 +9,27 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- A wall screen for a TV or spare screen on site: the bubble circle, what
+  needs attention (names, types and how long) and the last 24 hours, with a
+  clock, big enough to read across a room and fitting the screen without
+  scrolling. Switch it on in Settings → Wall screen, which shows its address
+  and the screens that opened it in the last day.
+
+### Changed
+- Wording throughout is now for offices and the small MSPs who look after
+  them: "local network" and "on site" instead of words about houses, and the
+  "Smart home" type is now **Automation** (with a building picture). Choices
+  and rules saved for the old type move across by themselves.
+- The dashboard, Settings and the wall screen say "Produced by Demi War Gods
+  Software".
+
+### Security
+- The wall screen needs no login, so it is kept apart from the dashboard: off
+  until switched on, its own port (8082, `BOXBEACON_WALL_PORT`), local network
+  only, refusing anything through Cloudflare, a secret address that can be
+  replaced to cut off every screen, and names and colours only.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added
@@ -39,7 +60,7 @@ features, and PATCH fixes bugs.
   back to its place when it comes back. Change the hours with `timing:` in
   `config.yaml`.
 - Device types: every device is sorted into a type (switches, storage,
-  cameras, recorders, UPS, printers, websites, smart home and more) using
+  cameras, recorders, UPS, printers, websites, automation and more) using
   where it came from and a list of common makers and models. Settings →
   Device types shows the ones Box Beacon wasn't sure about with its best
   guess, lets you choose the type of any device, and lets you add your own
@@ -164,8 +185,7 @@ features, and PATCH fixes bugs.
   dashboard header and the browser tab; SVG and PNG files in `assets/`.
 
 ### Changed
-- The example settings now name the dashboard "Box Beacon" instead of
-  "Home Lab".
+- The example settings now name the dashboard "Box Beacon".
 - New dashboard look: each device type has a folder-shaped tab in its own
   dark colour, and the open tab joins a panel of the same colour. The tab row
   lines up exactly with the panel, and scrolls sideways on phones. The page

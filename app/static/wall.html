@@ -1,0 +1,50 @@
+<!doctype html>
+<!--
+  Box Beacon wall screen - the page a TV or spare screen shows.
+
+  What it does: holds the page's skeleton; wall.js fills it in and refreshes
+  it every few seconds. View only: nothing on it can be pressed or changed.
+  What uses it: app/wall.py serves it on the wall port, at the secret address.
+  What it needs: circle.js, wall.js and wall.css, served next to it.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Box Beacon wall screen</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="stylesheet" href="wall.css">
+</head>
+<body>
+  <header class="w-head">
+    <img src="logo.svg" alt="" class="w-logo">
+    <h1 id="title">Box Beacon</h1>
+    <span class="w-tag">Wall screen · view only</span>
+    <span id="overall" class="pill unknown" role="status">? Loading</span>
+    <time id="clock" class="w-clock"></time>
+  </header>
+  <p id="banner" class="w-banner" role="alert" hidden></p>
+  <main id="wall" class="w-main" aria-live="polite">
+    <section class="w-circle" id="circle" aria-label="Every device"></section>
+    <section class="w-side">
+      <div class="w-box">
+        <h2>Needs attention <span id="count"></span></h2>
+        <ol id="problems" class="w-problems"></ol>
+      </div>
+      <div class="w-box">
+        <h2>Last 24 hours</h2>
+        <div id="areas"></div>
+      </div>
+    </section>
+  </main>
+  <footer class="w-foot">
+    <span id="updated">Waiting for Box Beacon…</span>
+    <span>Bigger bubbles have waited longer: amber first, then red, then purple. Down flashes in the middle.</span>
+  </footer>
+  <script src="circle.js"></script>
+  <script src="wall.js"></script>
+</body>
+</html>

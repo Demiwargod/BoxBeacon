@@ -16,19 +16,19 @@ def device(name, category="service", source="checks", ident=None, **info):
 
 def test_where_a_device_came_from_decides_its_type():
     assert sort_device(device("NAS2", "qnap", "qnap:NAS2"), NONE).type == "storage"
-    assert sort_device(device("Home Assistant", "homeassistant", "homeassistant:HA"), NONE).type == "smarthome"
+    assert sort_device(device("Home Assistant", "homeassistant", "homeassistant:HA"), NONE).type == "automation"
     assert sort_device(device("Pi Beacon", "pi", "agent"), NONE).type == "computer"
     assert sort_device(device("Docker host", "linux", "agent"), NONE).type == "server"
     assert sort_device(device("Office PC", "windows", "agent", OS="Windows 11 Pro"), NONE).type == "computer"
     assert sort_device(device("DC1", "windows", "agent", OS="Windows Server 2022"), NONE).type == "server"
     assert sort_device(device("Website", URL="https://example.com"), NONE).type == "website"
-    assert sort_device(device("Internet", "network", "unifi:Home", ident="unifi:Home:internet"), NONE).type == "connection"
+    assert sort_device(device("Internet", "network", "unifi:Office", ident="unifi:Office:internet"), NONE).type == "connection"
 
 
 def test_unifi_models_are_certain():
     for model, wanted in [("UDM-Pro", "firewall"), ("USW-24-PoE", "switch"), ("U6-Lite", "wifi"), ("U7 Pro", "wifi"),
                           ("Cloud Gateway Ultra", "firewall"), ("USW Flex Mini", "switch")]:
-        sorted_as = sort_device(device("Hall", "network", "unifi:Home", Model=model), NONE)
+        sorted_as = sort_device(device("Hall", "network", "unifi:Office", Model=model), NONE)
         assert (sorted_as.type, sorted_as.sure) == (wanted, True), model
 
 
@@ -47,8 +47,8 @@ def test_names_are_only_a_best_guess():
 
 def test_your_choice_beats_your_rules_which_beat_the_built_in_list():
     printer = device("Office printer", IP="192.168.20.5")
-    rules = {"assign": {}, "rules": [{"field": "address_starts", "value": "192.168.20.", "type": "smarthome"}]}
-    assert sort_device(printer, rules).type == "smarthome"
+    rules = {"assign": {}, "rules": [{"field": "address_starts", "value": "192.168.20.", "type": "automation"}]}
+    assert sort_device(printer, rules).type == "automation"
     rules["assign"][printer.id] = "camera"
     chosen = sort_device(printer, rules)
     assert (chosen.type, chosen.sure, chosen.how) == ("camera", True, "You chose this")

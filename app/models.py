@@ -104,7 +104,7 @@ class Device:
     id: str                       # unique, stable id, e.g. "agent:pi5" or "unifi:aa:bb:cc..."
     name: str                     # what people see
     category: str                 # one of CATEGORIES
-    source: str                   # which collector made it, e.g. "unifi:Home"
+    source: str                   # which collector made it, e.g. "unifi:Office"
     checks: list[Check] = field(default_factory=list)
     gauges: list[Gauge] = field(default_factory=list)
     info: dict[str, str] = field(default_factory=dict)   # model, IP, version...

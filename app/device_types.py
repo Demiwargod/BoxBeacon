@@ -51,7 +51,7 @@ TYPES: dict[str, tuple[str, str, str]] = {
     "printer": ("Printers", "hardware", "printer"),
     "connection": ("Connection", "internet", "internet"),
     "website": ("Websites", "internet", "web"),
-    "smarthome": ("Smart home", "software", "home"),
+    "automation": ("Automation", "software", "building"),
     "app": ("Apps", "software", "apps"),
     "backup": ("Backups", "software", "backup"),
     "other": ("Other", "other", "other"),
@@ -108,7 +108,7 @@ CATALOGUE: list[dict] = [
      "pattern": r"\b(dns|pi-?hole|adguard|vpn|plex|jellyfin|docker|mail)\b", "sure": False},
     {"maker": "Any", "examples": "Backups", "type": "backup", "how": "Name",
      "pattern": r"\b(backup|veeam|borg|restic)\b", "sure": False},
-    {"maker": "Home Assistant, Hue, Hive", "examples": "Hubs and bridges", "type": "smarthome", "how": "Connection type or name",
+    {"maker": "Home Assistant, Hue, Hive", "examples": "Hubs and bridges", "type": "automation", "how": "Connection type or name",
      "pattern": r"\b(home assistant|hue|hive|zigbee|z-wave|lightwave|node-red)\b", "sure": False},
 ]
 _COMPILED = [(re.compile(entry["pattern"], re.IGNORECASE), entry) for entry in CATALOGUE]
@@ -145,7 +145,7 @@ def known_type(device: Device) -> Sorted | None:
     if category == "qnap":
         return Sorted("storage", "QNAP connection", True)
     if category == "homeassistant":
-        return Sorted("smarthome", "Home Assistant connection", True)
+        return Sorted("automation", "Home Assistant connection", True)
     if category == "pi":
         return Sorted("computer", "Raspberry Pi agent", True)
     if category == "windows":

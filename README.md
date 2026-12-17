@@ -3,7 +3,8 @@
 <h1 align="center">Box Beacon</h1>
 
 <p align="center"><strong>See the health of every device on your network at a glance.</strong><br>
-A traffic-light dashboard for homes and small businesses, running on a Raspberry Pi.</p>
+A traffic-light dashboard for home offices, small offices and small MSPs, running on a Raspberry Pi.<br>
+Produced by Demi War Gods Software.</p>
 
 <p align="center"><a href="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml"><img src="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml/badge.svg" alt="Tests"></a></p>
 
@@ -22,6 +23,7 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 - [Install](#install)
 - [Connect your devices](#connect-your-devices)
 - [Using the dashboard](#using-the-dashboard)
+- [Wall screen](#wall-screen)
 - [Remote access](#remote-access)
 - [Settings](#settings)
 - [Updating](#updating)
@@ -58,7 +60,7 @@ A device that stops reporting for 5 minutes turns red, and every colour change i
 | **Hardware** | Raspberry Pi 4 or 5 (64-bit), or any computer that runs Docker |
 | **Software** | Docker with the Docker Compose plugin |
 | **Network** | The Pi needs to reach the devices you want to watch |
-| **Optional** | A Cloudflare account and domain, for viewing it away from home |
+| **Optional** | A Cloudflare account and domain, for viewing it from anywhere |
 
 ## Install
 
@@ -155,7 +157,7 @@ The Pi running Box Beacon is watched automatically. For each other Pi or Linux c
 
   ```bash
   cd agents/python
-  sudo ./install.sh http://<box-beacon-pi>:8080 YOUR_AGENT_TOKEN "Kitchen Pi"
+  sudo ./install.sh http://<box-beacon-pi>:8080 YOUR_AGENT_TOKEN "Office Pi"
   ```
 
 To see exactly what the agent reports, without sending anything, run `python3 boxbeacon_agent.py --print`.
@@ -199,7 +201,7 @@ powershell -ExecutionPolicy Bypass -File "$env:ProgramData\BoxBeacon\SecureAgent
 **Good to know**
 
 - PCs report to port **8443** on Box Beacon's address. If something else uses 8443, set `BOXBEACON_AGENT_PORT` in `.env` and run `docker compose up -d`.
-- PCs report on your home network. A laptop away from home shows as Not reporting until it's back.
+- PCs report on your local network. A laptop away from the office shows as Not reporting until it's back.
 - Plain Windows doesn't report every temperature. If a PC's CPU temperature isn't available, its card says so instead of turning red. Graphics card temperatures and fan speeds aren't shown yet.
 - To see what a PC would send, run the agent with `-Print` in PowerShell as administrator.
 
@@ -228,7 +230,7 @@ The dashboard fits on a laptop screen (1366 × 768) without scrolling.
 | Network | Routers, Firewalls, Switches, Wi-Fi |
 | Hardware | Storage, Computers, Servers, Cameras, Recorders, UPS, Phones, Printers |
 | Internet | Connection, Websites |
-| Software | Smart home, Apps, Backups |
+| Software | Automation, Apps, Backups |
 | Other | Anything Box Beacon couldn't place |
 
 Open an area and a second, smaller row appears below it with the types in that area, in the same colour. **All** shows the whole area grouped by type. Only types you have devices of are shown. On a phone the top tabs show just their pictures, and the second row scrolls sideways.
@@ -274,7 +276,7 @@ Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, �
 
 ### Device types
 
-Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Smart home, a PC agent is a Computer), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess.
+Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Automation, a PC agent is a Computer), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess.
 
 Open **Settings → Device types** to check:
 
@@ -285,9 +287,33 @@ Open **Settings → Device types** to check:
 
 Device types are part of the free edition.
 
+## Wall screen
+
+Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the bubble circle, what needs attention and the last 24 hours, with text big enough to read across a room. It refreshes itself, has a clock, and fits the screen without scrolling. Nothing on it can be pressed or changed.
+
+![The wall screen on a TV: the bubble circle, what needs attention and the last 24 hours](docs/wall.png)
+
+**To set it up:**
+
+1. Open **Settings** (the cog) and, under **Wall screen**, press **Switch on the wall screen**.
+2. Settings shows its address, for example `http://192.168.1.10:8082/wall/Xy7…/`. Open that address in the TV's web browser (or a Fire TV Stick, Chromecast with Google TV, a spare tablet or an old laptop) and leave it open.
+3. If you opened Settings from outside your network, the address shows `BOX-BEACON-ADDRESS`: put your Box Beacon's address on your local network there instead.
+
+No login is needed to look at it, because a TV can't sign in. To keep it safe, it is kept apart from the dashboard:
+
+- **Off until you switch it on**, and only someone signed in to the dashboard can do that.
+- **Its own port**, 8082 (change `BOXBEACON_WALL_PORT` in `.env` if something else uses it, then run `docker compose up -d`). The dashboard's port never shows it.
+- **Local network only.** It refuses anything from the internet, and anything that comes through Cloudflare, even from inside your own network. **Never point a Cloudflare tunnel or a router port-forward at port 8082.**
+- **A secret address.** Keep it to yourself: anyone on your network who has it can look. **New address** in Settings cuts off every screen using the old one; open the new one on the screens you want.
+- **Names and colours only.** No IP addresses, no details of what's wrong, no settings.
+
+Settings lists the screens that opened it in the last day, so you can see if one you don't recognise has. **Switch off** closes its port; screens showing it then say it has been switched off.
+
+The wall screen is part of the free edition.
+
 ## Remote access
 
-View Box Beacon away from home without opening any ports on your router:
+View Box Beacon from anywhere without opening any ports on your router:
 
 1. In Cloudflare, go to **Zero Trust → Networks → Tunnels → Create a tunnel** and choose **Cloudflared**. Copy the token into `.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
 2. Add a **public hostname**, for example `status.example.com`, pointing to `http://boxbeacon:8080`.
@@ -299,7 +325,7 @@ View Box Beacon away from home without opening any ports on your router:
 
 4. **Add a second lock:** in **Zero Trust → Access → Applications**, add a **Self-hosted** application for `status.example.com` that only allows your email address. Cloudflare then asks for a one-time code before the Box Beacon login.
 
-Agents outside your home can report over the internet too: add a second Access application for the path `status.example.com/api/agent/report` with a **Bypass** policy. That path still needs your `AGENT_TOKEN`.
+Agents outside your office can report over the internet too: add a second Access application for the path `status.example.com/api/agent/report` with a **Bypass** policy. That path still needs your `AGENT_TOKEN`.
 
 Already run a Cloudflare tunnel on the same machine or network? You can add Box Beacon to it instead of starting a new one: give that tunnel a public hostname pointing at `http://<pi-address>:8080`, and leave `CLOUDFLARE_TUNNEL_TOKEN` empty.
 
@@ -322,7 +348,7 @@ Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens wi
 
 **Signing in with your work or Microsoft account.** Cloudflare Access can use Microsoft Entra ID (or Google, GitHub and others) instead of email codes: in Zero Trust, go to **Settings → Authentication → Login methods → Add new** and follow the steps, then allow it in your Box Beacon Access application. Box Beacon needs no change: it trusts whoever Cloudflare lets in.
 
-**Still asked for the Box Beacon password through Cloudflare?** Single sign-on is not set up yet, or the settings don't match. Check both lines are in `.env` and Box Beacon was restarted with `docker compose up -d`, then look for the reason with `docker compose logs boxbeacon | grep sso` (for example `InvalidAudienceError` means the AUD tag is wrong). At home, the local address (`http://<pi-address>:8080`) still asks for `UI_USERNAME` and `UI_PASSWORD`. To allow only Cloudflare sign-in, leave `UI_PASSWORD` empty; the local address then shows a page pointing you to the Cloudflare address.
+**Still asked for the Box Beacon password through Cloudflare?** Single sign-on is not set up yet, or the settings don't match. Check both lines are in `.env` and Box Beacon was restarted with `docker compose up -d`, then look for the reason with `docker compose logs boxbeacon | grep sso` (for example `InvalidAudienceError` means the AUD tag is wrong). On site, the local address (`http://<pi-address>:8080`) still asks for `UI_USERNAME` and `UI_PASSWORD`. To allow only Cloudflare sign-in, leave `UI_PASSWORD` empty; the local address then shows a page pointing you to the Cloudflare address.
 
 ## Settings
 
@@ -384,7 +410,7 @@ Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) fo
 
 ## Security
 
-- **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard.
+- **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN`, and they cannot read anything back.
 - **Windows agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts PCs you added, and each PC only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.

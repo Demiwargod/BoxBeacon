@@ -4,7 +4,8 @@ Settings you can change from the dashboard, kept between restarts.
 What it does:
     Holds the choices made on the Settings window: whether updates install
     themselves, and what to watch: the UniFi network, Home Assistant, and QNAP
-    storage (one login, any number of addresses). Anything set up here takes
+    storage (one login, any number of addresses), device types, and the wall
+    screen (on or off, and the secret part of its address). Anything set up here takes
     the place of the same kind of entry in config.yaml. Also what the updater last reported, and the "check now" /
     "update now" requests waiting for it. Everything is saved to
     settings.json in the data folder, so it survives restarts and updates.
@@ -25,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -50,6 +52,8 @@ DEFAULTS = {
     },
     # Settings → Device types: a type chosen for a device (device id -> type), and your own rules.
     "device_types": {"assign": {}, "rules": []},
+    # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
+    "wall": {"enabled": False, "secret": ""},
 }
 
 MAX_IGNORE_PATTERNS = 200
@@ -161,6 +165,15 @@ class Settings:
                     self.values[key] = value
         except (OSError, ValueError):
             pass  # first run, or an unreadable file: the defaults are safe
+        self.rename_old_types()
+
+    def rename_old_types(self) -> None:
+        """Bring settings saved by older versions up to date: the "smarthome" type is now "automation"."""
+        types = self.values["device_types"]
+        types["assign"] = {dev: ("automation" if t == "smarthome" else t) for dev, t in types["assign"].items()}
+        for rule in types["rules"]:
+            if rule.get("type") == "smarthome":
+                rule["type"] = "automation"
 
     def save(self) -> None:
         """Write the settings to disk, via a temporary file so a power cut cannot half-write them."""
@@ -315,6 +328,28 @@ class Settings:
         del rules[index]
         self.save()
 
+    def set_wall(self, on: bool) -> None:
+        """Switch the wall screen on or off. The first time it's switched on, it gets its secret address.
+
+        Switching it off and on again keeps the same address, so screens don't
+        need setting up again; use new_wall_address() to cut them off.
+        """
+        wall = self.values["wall"]
+        wall["enabled"] = bool(on)
+        if wall["enabled"] and not wall["secret"]:
+            wall["secret"] = secrets.token_urlsafe(24)
+        self.save()
+
+    def new_wall_address(self) -> None:
+        """Replace the wall screen's secret address: every screen using the old one stops working."""
+        self.values["wall"]["secret"] = secrets.token_urlsafe(24)
+        self.save()
+
+    def wall_secret(self) -> str:
+        """The secret part of the wall screen's address, or "" while the wall screen is off."""
+        wall = self.values["wall"]
+        return wall["secret"] if wall["enabled"] else ""
+
     def backup_markdown(self, version: str, made_at: float, from_config: dict, names: dict | None = None) -> str:
         """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
 
@@ -388,6 +423,9 @@ class Settings:
                 lines += [f"| {cell((names or {}).get(dev_id, dev_id))} | {cell(t)} |" for dev_id, t in chosen.items()]
         else:
             lines.append("Everything is sorted automatically.")
+        lines += ["", "## Wall screen", "",
+                  f"- Wall screen: **{'on' if self.values['wall']['enabled'] else 'off'}**",
+                  "- Its secret address is not in this file: after a rebuild, switch it on and use the new address."]
         extra = [f"- {kind}: {cell(item)}" for kind, items in from_config.items() for item in items]
         if extra:
             lines += ["", "## Also in config.yaml", "",
