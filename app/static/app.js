@@ -9,15 +9,13 @@
   for each area and the recent changes. Plain JavaScript, no build step.
   What uses it: app/static/index.html.
   What it needs: the server's /api/state and /api/events (behind the login),
-  and each area's colours in style.css.
+  each area's colours in style.css, and circle.js loaded before it.
 */
 "use strict";
 
-// How each stage is shown: always an icon and a word as well as a colour.
-const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓" };
-const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down" };
-const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5 };
-const COLOUR = { ok: "#0aac23", warn: "#fbb315", crit: "#dc3c3d", unknown: "#6b6b6b", purple: "#8b3dff", down: "#dc3c3d" };
+// The stages' icons, words and colours, esc(), lasted(), clock() and the bubble
+// circle come from circle.js, which index.html loads first.
+
 // What to do when an area is empty.
 const HELP = {
   network: "Connect your UniFi network in <strong>Settings</strong>, or add <code>ping:</code> checks to config.yaml.",
@@ -44,7 +42,7 @@ const PICTURES = {
   printer: '<path d="M7 9V3.5h10V9"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
   internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
   web: '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M2.5 8.5h19"/><path d="M7 14l2-2-2-2M11 15h5"/>',
-  home: '<path d="M3 11l9-7.5L21 11"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
+  building: '<rect x="4.5" y="3" width="15" height="18" rx="1.5"/><path d="M8.5 7h2M13.5 7h2M8.5 11h2M13.5 11h2M8.5 15h2M13.5 15h2"/><path d="M10.5 21v-3h3v3"/>',
   apps: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
   backup: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/><path d="M12 8v4l3 2"/>',
   other: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
@@ -61,10 +59,6 @@ let showAllProblems = false;
 let pageVersion = null;
 let timer = null;
 
-/** Make text safe to put on the page: everything that came from a device goes through this. */
-const esc = (v) =>
-  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
 /** A line picture, e.g. picture("storage"). */
 const picture = (name, size = 22) =>
   `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -77,23 +71,6 @@ function ago(ts) {
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
-}
-
-/** How long since a time, as "2 h 04 m" or "18 m". */
-function lasted(ts) {
-  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
-  if (minutes < 60) return `${minutes} m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h ${String(minutes % 60).padStart(2, "0")} m` : `${Math.floor(hours / 24)} d`;
-}
-
-/** Show a time as "21:40" if it was today, otherwise as "11 Dec". */
-function clock(ts) {
-  const d = new Date(ts * 1000);
-  const today = new Date().toDateString() === d.toDateString();
-  return today
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
 /** A coloured status label with its icon and word, e.g. "✕ Critical". Down flashes. */
@@ -211,95 +188,14 @@ function renderSubtabs(open, openType) {
 }
 
 // ------------------------------------------------------------------ the circle
-/** A number from text, always the same for the same text: places each bubble in its own spot. */
-function hashOf(text) {
-  let h = 2166136261;
-  for (const ch of String(text)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-
-/** A stream of "random" numbers between 0 and 1 that starts the same way every time for the same seed. */
-function seeded(seed) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/**
- * Where each bubble goes. Down devices go in the middle. Every other device has
- * its own fixed list of random spots and takes the first one that's free, so
- * bubbles stay put from one refresh to the next. Problems are placed first so
- * the big ones always find room.
- */
-function layout(devices, R) {
-  const area = devices.reduce((sum, d) => sum + d.scale * d.scale, 0) || 1;
-  const base = Math.max(4, Math.min(15, R * Math.sqrt(0.3 / area)));
-  const down = devices.filter((d) => d.stage === "down");
-  const rest = devices.filter((d) => d.stage !== "down")
-    .sort((a, b) => (RANK[b.stage] >= RANK.warn) - (RANK[a.stage] >= RANK.warn) || hashOf(a.id) - hashOf(b.id));
-  const placed = [];
-  down.forEach((d, i) => {
-    const r = base * d.scale;
-    // Spread several down devices round the middle, far enough apart that their rings don't touch.
-    const ring = down.length === 1 ? 0 : r * 1.45 / Math.sin(Math.PI / Math.max(down.length, 2));
-    const angle = (2 * Math.PI * i) / down.length;
-    placed.push({ d, r, x: ring * Math.cos(angle), y: ring * Math.sin(angle) });
-  });
-  for (const d of rest) {
-    const r = base * d.scale;
-    const random = seeded(hashOf(d.id));
-    let spot = null;
-    for (let tries = 0; tries < 800 && !spot; tries++) {
-      const angle = random() * 2 * Math.PI;
-      const dist = Math.sqrt(random()) * Math.max(0, R - r - 4);
-      const x = dist * Math.cos(angle), y = dist * Math.sin(angle);
-      // Leave a little more room round a down device for its flashing ring.
-      if (placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r + 2 + (p.d.stage === "down" ? 10 : 0))) spot = { x, y };
-    }
-    placed.push({ d, r, ...(spot || { x: 0, y: 0 }) });
-  }
-  return { placed, base };
-}
-
-/** Text that fits inside a circle of radius r: the font size for this many characters. */
-const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.7 * r) / (0.6 * Math.max(chars, 1))));
-
-/** The circle with a bubble for every device. Bubbles are buttons: they open that device. */
+/** The circle with a bubble for every device (drawn by circle.js). Bubbles are buttons: they open that device. */
 function bubbles() {
-  const R = 250;
-  const { placed } = layout(state.devices, R);
-  const shown = (d) => (!stageFilter || d.stage === stageFilter) && matchesSearch(d);
-  const parts = [];
-  for (const { d, r, x, y } of placed) {
-    const colour = COLOUR[d.stage] || COLOUR.unknown;
-    const halo = d.stage === "down"
-      ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${colour}" stroke-width="3"/>
-         <circle cx="${x}" cy="${y}" r="${r + 8}" fill="none" stroke="${colour}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 4"/>`
-      : RANK[d.stage] >= RANK.warn ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="${colour}" fill-opacity=".16"/>` : "";
-    let label = "";
-    if (d.stage === "down") {
-      label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>
-               <text x="${x}" y="${y + r / 2.6}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 4.2).toFixed(1)}" font-weight="600" fill="#fff">${esc(d.name)}</text>`;
-    } else if ((d.stage === "crit" || d.stage === "purple") && r >= 16) {
-      const how = d.since ? lasted(d.since) : "";
-      label = `<text x="${x}" y="${y - 1}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 3).toFixed(1)}" font-weight="700" fill="#fff">${esc(d.name)}</text>
-               <text x="${x}" y="${y + r / 3}" text-anchor="middle" font-size="${fit(r, how.length, r / 4.4).toFixed(1)}" fill="#fff" fill-opacity=".9">${esc(how)}</text>`;
-    }
-    const words = `${d.name}: ${WORD[d.stage]}${d.since && isProblem(d) ? ` for ${lasted(d.since)}` : ""}. ${d.summary}`;
-    parts.push(`<g class="b${shown(d) ? "" : " dim"}" data-device="${esc(d.id)}" role="button" tabindex="0" aria-label="${esc(words)}">
-      <title>${esc(words)}</title>${halo}
-      <circle class="fill${d.stage === "down" ? " flash" : ""}" cx="${x}" cy="${y}" r="${r}" fill="${colour}" stroke="#fff" stroke-width="1.5"/>${label}</g>`);
-  }
-  // Problems last, so they're drawn on top of their neighbours.
-  return `<svg class="bubbles" viewBox="${-R - 14} ${-R - 14} ${2 * R + 28} ${2 * R + 28}" role="group" aria-label="Every device as a bubble">
-    <defs><radialGradient id="disc" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef2f7"/></radialGradient></defs>
-    <circle r="${R}" fill="url(#disc)" stroke="#d5dde8" stroke-width="1.5"/>
-    <circle r="${(R * 0.66).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
-    <circle r="${(R * 0.33).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
-    ${parts.reverse().join("")}</svg>`;
+  return drawCircle(state.devices, {
+    idOf: (d) => d.id,
+    dimmed: (d) => !((!stageFilter || d.stage === stageFilter) && matchesSearch(d)),
+    describe: (d) => d.summary,
+    buttons: true,
+  });
 }
 
 // ------------------------------------------------------------------ overview
@@ -603,18 +499,22 @@ function renderSettings(s, restarting = false) {
       <section id="settings-types" data-panel="other" aria-labelledby="types-title">
         <h3 id="types-title">Device types</h3><p class="note">Loading…</p>
       </section>
+      <section id="settings-wall" data-panel="overview" aria-labelledby="wall-title">
+        <h3 id="wall-title">Wall screen</h3><p class="note">Loading…</p>
+      </section>
       <section class="tint-about backup" aria-labelledby="about-title">
         <div>
           <h3 id="about-title">Backup</h3>
           <p class="note">Download all these settings as a file to keep somewhere safe: addresses, ports, usernames and choices.
             Passwords, API keys and tokens are <strong>never</strong> included, so the file is safe to email or print.</p>
-          <p class="note">Box Beacon v${esc(s.version)} by Demi War Gods Software.</p>
+          <p class="note">Box Beacon v${esc(s.version)}, produced by Demi War Gods Software.</p>
         </div>
         <a class="btn primary" href="/api/settings/backup" download>Download settings backup</a>
       </section>
     </div>`;
   loadAgents();
   loadTypes();
+  loadWall();
 }
 
 // ------------------------------------------------------------------ UniFi and Home Assistant in Settings
@@ -1174,7 +1074,7 @@ function drawTypes(message) {
         <select class="pick" name="type" aria-label="Goes in">${typeOptions("camera")}</select>
         <button type="submit" class="btn primary">Add rule</button></form></div>
     <details class="more"><summary>How Box Beacon recognises devices</summary>
-      <p class="note">Where a device comes from decides most types: a QNAP is Storage, Home Assistant is Smart home, a PC agent is a Computer.
+      <p class="note">Where a device comes from decides most types: a QNAP is Storage, Home Assistant is Automation, a PC agent is a Computer.
         UniFi models are recognised exactly. For anything else, these names are a best guess you can confirm above.</p>
       <table class="type-table"><thead><tr><th>Maker</th><th>Examples</th><th>Goes in</th><th>Recognised by</th></tr></thead><tbody>${catalogue}</tbody></table>
     </details>`;
@@ -1191,6 +1091,90 @@ async function typeAction(method, url, body, done) {
     refresh();
   } catch (err) {
     if (result) result.innerHTML = `${pill("crit", "Not saved")} ${esc(err.message)}`;
+  }
+}
+
+// ------------------------------------------------------------------ Wall screen in Settings
+let wall = null; // the latest answer from /api/wall
+
+/**
+ * The address to show for the wall screen. If this dashboard was opened at a local-network
+ * address, use it; if it was opened through Cloudflare, that address won't work for the
+ * wall screen, so say what to put instead.
+ */
+function wallAddress() {
+  const host = location.hostname;
+  const local = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /\.(local|lan|internal)$/.test(host)
+    || (!host.includes(".") && host !== "localhost");
+  const shownHost = local ? host : "BOX-BEACON-ADDRESS";
+  return { local, link: `http://${shownHost}:${wall.port}${wall.path}` };
+}
+
+/** Fetch the wall screen's state and draw that part of Settings. */
+async function loadWall() {
+  try {
+    wall = await agentRequest("GET", "/api/wall");
+    drawWall();
+  } catch (err) {
+    const section = document.getElementById("settings-wall");
+    if (section) section.innerHTML = `<h3 id="wall-title">Wall screen</h3>
+      <p class="note">${pill("crit", "Not loaded")} Couldn't load this part (${esc(err.message)}). Close Settings and open it again.</p>`;
+  }
+}
+
+/** Off: what it is and a button to switch it on. On: its address, the screens using it, and how to cut them off. */
+function drawWall(message) {
+  const section = document.getElementById("settings-wall");
+  if (!section || !wall) return;
+  const safety = `<ul class="note wall-safe">
+      <li>No login is needed to look at it, so it shows <strong>names and colours only</strong>: no addresses, no details, nothing to press or change.</li>
+      <li>It only opens on screens connected to your <strong>local network</strong>. Anything from the internet or through Cloudflare is refused.</li>
+      <li>It has its own port, ${esc(wall.port)}. <strong>Never point a Cloudflare tunnel or a router port-forward at it.</strong></li>
+    </ul>`;
+  if (!wall.enabled) {
+    section.innerHTML = `<h3 id="wall-title">Wall screen ${pill("unknown", "Off")}</h3>
+      <p class="note">Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the bubble circle, what needs attention and the last 24 hours, big enough to read across a room.</p>
+      ${safety}
+      <p class="note result" role="status" data-result="wall"></p>
+      <div class="buttons"><button type="button" class="btn primary" data-wall="on">Switch on the wall screen</button></div>`;
+  } else {
+    const { local, link } = wallAddress();
+    const state = wall.running ? pill("ok", "On") : pill("crit", "Port closed");
+    const screens = wall.screens.length
+      ? `<table class="type-table"><thead><tr><th>Screen</th><th>Address</th><th>Last seen</th></tr></thead><tbody>
+          ${wall.screens.map((s) => `<tr><td>${esc(s.browser)}</td><td>${esc(s.address)}</td><td>${ago(s.seen)}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="note">No screen has opened it in the last day.</p>`;
+    section.innerHTML = `<h3 id="wall-title">Wall screen ${state}</h3>
+      ${wall.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(wall.problem)}</p>` : ""}
+      <div class="form"><label>Open this address on the TV or screen
+        <input type="text" id="wall-link" readonly value="${esc(link)}" spellcheck="false"></label></div>
+      <p class="note">${local ? "Tap the box to select it." : `You opened this dashboard from outside your network, so use your Box Beacon's address on your local network in place of <code>BOX-BEACON-ADDRESS</code> (for example 192.168.1.10).`}
+        Keep the address to yourself: anyone on your network who has it can look.</p>
+      <b class="wall-sub">Screens seen in the last day</b>${screens}
+      ${safety}
+      <p class="note result" role="status" data-result="wall">${message || ""}</p>
+      <div class="buttons">
+        <button type="button" class="btn" data-wall="new">New address</button>
+        <button type="button" class="btn danger" data-wall="off">Switch off</button>
+      </div>`;
+  }
+  if (message && !wall.enabled) section.querySelector('[data-result="wall"]').innerHTML = message;
+}
+
+/** The wall screen's buttons: switch on, switch off, new address. */
+async function wallButton(button) {
+  const what = button.dataset.wall;
+  if (what === "new" && !confirm("Make a new address? Every screen using the old one stops showing Box Beacon until you open the new address on it.")) return;
+  if (what === "off" && !confirm("Switch off the wall screen? Screens showing it will say it has been switched off.")) return;
+  try {
+    wall = what === "new" ? await agentRequest("POST", "/api/wall/new-address")
+      : await agentRequest("PUT", "/api/wall", { enabled: what === "on" });
+    drawWall(what === "on" ? `${pill("ok", "Switched on")} Open the address above on your TV.`
+      : what === "new" ? `${pill("ok", "New address")} Old screens have been cut off. Open this address on the screens you want.`
+      : `${pill("ok", "Switched off")} Its port is closed.`);
+  } catch (err) {
+    const result = document.querySelector('[data-result="wall"]');
+    if (result) result.innerHTML = `${pill("crit", "Not changed")} ${esc(err.message)}. Try again, or restart Box Beacon.`;
   }
 }
 
@@ -1297,6 +1281,9 @@ document.getElementById("settings").addEventListener("click", (ev) => {
   if (ruleRemove) typeAction("DELETE", `/api/device-types/rules/${ruleRemove.dataset.ruleRemove}`, null, `${pill("ok", "Removed")}`);
   const agentsButton = ev.target.closest("[data-agents]");
   if (agentsButton) agentButton(agentsButton);
+  const wallPressed = ev.target.closest("[data-wall]");
+  if (wallPressed) wallButton(wallPressed);
+  if (ev.target.id === "wall-link") ev.target.select();
   const pcButtonPressed = ev.target.closest("[data-pc-rename], [data-pc-remove], [data-pc-code]");
   if (pcButtonPressed) pcButton(pcButtonPressed);
 });

@@ -1,0 +1,138 @@
+/*
+  Box Beacon - the bubble circle, and what the dashboard and the wall screen share.
+
+  What it does: the stages' icons, words and colours, safe text, "how long"
+  times, and the circle with a bubble for every device: placed at random but
+  always in the same spot, bigger the longer a problem has lasted, down
+  devices flashing in the middle.
+  What uses it: app/static/app.js (the dashboard) and app/static/wall.js (the
+  wall screen). Each page loads this file first.
+  What it needs: nothing else.
+*/
+"use strict";
+
+// How each stage is shown: always an icon and a word as well as a colour.
+const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓" };
+const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down" };
+const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5 };
+const COLOUR = { ok: "#0aac23", warn: "#fbb315", crit: "#dc3c3d", unknown: "#6b6b6b", purple: "#8b3dff", down: "#dc3c3d" };
+
+/** Make text safe to put on the page: everything that came from a device goes through this. */
+const esc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/** How long since a time, as "2 h 04 m" or "18 m". */
+function lasted(ts) {
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
+  if (minutes < 60) return `${minutes} m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${String(minutes % 60).padStart(2, "0")} m` : `${Math.floor(hours / 24)} d`;
+}
+
+/** Show a time as "21:40" if it was today, otherwise as "11 Dec". */
+function clock(ts) {
+  const d = new Date(ts * 1000);
+  const today = new Date().toDateString() === d.toDateString();
+  return today
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+// ------------------------------------------------------------------ the circle
+/** A number from text, always the same for the same text: places each bubble in its own spot. */
+function hashOf(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+/** A stream of "random" numbers between 0 and 1 that starts the same way every time for the same seed. */
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Where each bubble goes. Down devices go in the middle. Every other device has
+ * its own fixed list of random spots and takes the first one that's free, so
+ * bubbles stay put from one refresh to the next. Problems are placed first so
+ * the big ones always find room.
+ */
+function layout(devices, R, idOf) {
+  const area = devices.reduce((sum, d) => sum + d.scale * d.scale, 0) || 1;
+  const base = Math.max(4, Math.min(15, R * Math.sqrt(0.3 / area)));
+  const down = devices.filter((d) => d.stage === "down");
+  const rest = devices.filter((d) => d.stage !== "down")
+    .sort((a, b) => (RANK[b.stage] >= RANK.warn) - (RANK[a.stage] >= RANK.warn) || hashOf(idOf(a)) - hashOf(idOf(b)));
+  const placed = [];
+  down.forEach((d, i) => {
+    const r = base * d.scale;
+    // Spread several down devices round the middle, far enough apart that their rings don't touch.
+    const ring = down.length === 1 ? 0 : r * 1.45 / Math.sin(Math.PI / Math.max(down.length, 2));
+    const angle = (2 * Math.PI * i) / down.length;
+    placed.push({ d, r, x: ring * Math.cos(angle), y: ring * Math.sin(angle) });
+  });
+  for (const d of rest) {
+    const r = base * d.scale;
+    const random = seeded(hashOf(idOf(d)));
+    let spot = null;
+    for (let tries = 0; tries < 800 && !spot; tries++) {
+      const angle = random() * 2 * Math.PI;
+      const dist = Math.sqrt(random()) * Math.max(0, R - r - 4);
+      const x = dist * Math.cos(angle), y = dist * Math.sin(angle);
+      // Leave a little more room round a down device for its flashing ring.
+      if (placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r + 2 + (p.d.stage === "down" ? 10 : 0))) spot = { x, y };
+    }
+    placed.push({ d, r, ...(spot || { x: 0, y: 0 }) });
+  }
+  return { placed, base };
+}
+
+/** Text that fits inside a circle of radius r: the font size for this many characters. */
+const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.7 * r) / (0.6 * Math.max(chars, 1))));
+
+/**
+ * The circle itself, as SVG. Used by the dashboard and the wall screen.
+ *   idOf(d)      what keeps each bubble in its own place
+ *   dimmed(d)    true to fade a bubble (filtered out)
+ *   describe(d)  extra words for the bubble's tooltip
+ *   buttons      true when bubbles can be pressed to open the device
+ */
+function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", buttons = false }) {
+  const R = 250;
+  const { placed } = layout(devices, R, idOf);
+  const parts = [];
+  for (const { d, r, x, y } of placed) {
+    const colour = COLOUR[d.stage] || COLOUR.unknown;
+    const halo = d.stage === "down"
+      ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${colour}" stroke-width="3"/>
+         <circle cx="${x}" cy="${y}" r="${r + 8}" fill="none" stroke="${colour}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 4"/>`
+      : RANK[d.stage] >= RANK.warn ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="${colour}" fill-opacity=".16"/>` : "";
+    let label = "";
+    if (d.stage === "down") {
+      label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>
+               <text x="${x}" y="${y + r / 2.6}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 4.2).toFixed(1)}" font-weight="600" fill="#fff">${esc(d.name)}</text>`;
+    } else if ((d.stage === "crit" || d.stage === "purple") && r >= 16) {
+      const how = d.since ? lasted(d.since) : "";
+      label = `<text x="${x}" y="${y - 1}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 3).toFixed(1)}" font-weight="700" fill="#fff">${esc(d.name)}</text>
+               <text x="${x}" y="${y + r / 3}" text-anchor="middle" font-size="${fit(r, how.length, r / 4.4).toFixed(1)}" fill="#fff" fill-opacity=".9">${esc(how)}</text>`;
+    }
+    const problem = RANK[d.stage] >= RANK.warn;
+    const words = `${d.name}: ${WORD[d.stage]}${d.since && problem ? ` for ${lasted(d.since)}` : ""}. ${describe(d)}`.trim();
+    const pressable = buttons ? `data-device="${esc(idOf(d))}" role="button" tabindex="0" aria-label="${esc(words)}"` : "";
+    parts.push(`<g class="b${dimmed(d) ? " dim" : ""}" ${pressable}>
+      <title>${esc(words)}</title>${halo}
+      <circle class="fill${d.stage === "down" ? " flash" : ""}" cx="${x}" cy="${y}" r="${r}" fill="${colour}" stroke="#fff" stroke-width="1.5"/>${label}</g>`);
+  }
+  // Problems last, so they're drawn on top of their neighbours.
+  return `<svg class="bubbles" viewBox="${-R - 14} ${-R - 14} ${2 * R + 28} ${2 * R + 28}" role="${buttons ? "group" : "img"}" aria-label="Every device as a bubble">
+    <defs><radialGradient id="disc" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef2f7"/></radialGradient></defs>
+    <circle r="${R}" fill="url(#disc)" stroke="#d5dde8" stroke-width="1.5"/>
+    <circle r="${(R * 0.66).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
+    <circle r="${(R * 0.33).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
+    ${parts.reverse().join("")}</svg>`;
+}

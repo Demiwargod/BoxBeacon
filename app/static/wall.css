@@ -1,0 +1,102 @@
+/*
+  Box Beacon wall screen - how it looks.
+
+  What it does: lays the wall screen out to fill a TV or spare screen without
+  scrolling: the bubble circle on the left, what needs attention and the last
+  24 hours on the right. Text is sized from the screen's height, so it can be
+  read from across a room. Same light theme and status colours as the dashboard.
+  What uses it: app/static/wall.html.
+  What it needs: nothing else.
+*/
+:root {
+  --page: #f4f6fa;
+  --card: #ffffff;
+  --text: #0e1a2b;
+  --soft: #4a5568;
+  --muted: #718096;
+  --line: #e3e8ef;
+  --navy: #0e1a2b;
+  --gold: #f5b400;
+  --ok: #0aac23;
+  --warn: #fbb315;
+  --crit: #dc3c3d;
+  --purple: #8b3dff;
+  --unknown: #6b6b6b;
+  /* One unit for everything, from the screen's height: 1080 high gives 10.8px. */
+  --u: clamp(7px, 1vh, 16px);
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--page); color: var(--text); }
+body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; cursor: none; }
+
+.w-head { display: flex; align-items: center; gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.6) calc(var(--u) * 3); background: var(--navy); color: #fff; }
+.w-logo { width: calc(var(--u) * 4.4); height: calc(var(--u) * 4.4); }
+.w-head h1 { margin: 0; font-size: calc(var(--u) * 3); font-weight: 750; }
+.w-tag { color: #dce6f2; font-size: calc(var(--u) * 1.6); }
+.w-head .pill { margin-left: auto; font-size: calc(var(--u) * 2.2); padding: calc(var(--u) * 0.6) calc(var(--u) * 1.8); }
+.w-clock { font-size: calc(var(--u) * 3.4); font-weight: 700; font-variant-numeric: tabular-nums; min-width: 4.6ch; text-align: right; }
+
+.w-banner { margin: 0; padding: calc(var(--u) * 1.2) calc(var(--u) * 3); background: #fff4d6; color: #5c3d00; font-size: calc(var(--u) * 1.9); font-weight: 600; border-bottom: 1px solid #f1d27c; }
+
+.w-main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: calc(var(--u) * 2.4); padding: calc(var(--u) * 2.4) calc(var(--u) * 3); min-height: 0; }
+.w-main.stale { opacity: 0.55; }
+.w-circle { display: grid; place-items: center; min-height: 0; }
+.bubbles { height: 100%; max-height: calc(100vh - var(--u) * 20); width: auto; max-width: 100%; display: block; }
+.bubbles .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.6s ease-out infinite; }
+
+.w-side { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: calc(var(--u) * 2); min-height: 0; }
+.w-box { background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--u) * 1.4); padding: calc(var(--u) * 1.8) calc(var(--u) * 2.2); min-height: 0; overflow: hidden; }
+.w-box h2 { margin: 0 0 calc(var(--u) * 1.2); font-size: calc(var(--u) * 2.2); display: flex; align-items: center; gap: calc(var(--u)); }
+.w-box h2 .pill { font-size: calc(var(--u) * 1.6); }
+
+.w-problems { list-style: none; margin: 0; padding: 0; }
+.w-problems li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: calc(var(--u) * 1.2); padding: calc(var(--u) * 0.9) 0; border-top: 1px solid var(--line); }
+.w-problems li:first-child { border-top: 0; }
+.w-problems .name { font-size: calc(var(--u) * 2.2); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-problems .kind { font-size: calc(var(--u) * 1.6); color: var(--muted); }
+.w-problems .when { font-size: calc(var(--u) * 2); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w-problems .more { display: block; color: var(--soft); font-size: calc(var(--u) * 1.7); padding-top: calc(var(--u) * 0.9); border-top: 1px solid var(--line); }
+.all-good { display: flex; align-items: center; gap: calc(var(--u) * 1.4); font-size: calc(var(--u) * 3); font-weight: 700; color: #077a19; padding: calc(var(--u) * 2) 0; }
+
+.dot { width: calc(var(--u) * 3); height: calc(var(--u) * 3); border-radius: calc(var(--u) * 0.8); display: inline-flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 1.7); font-weight: 800; }
+.pill { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.25em 0.75em; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.ok { background: var(--ok); color: #fff; }
+.warn { background: var(--warn); color: #0b0b0b; }
+.crit, .down { background: var(--crit); color: #fff; }
+.purple { background: var(--purple); color: #fff; }
+.unknown { background: var(--unknown); color: #fff; }
+
+.area-row { display: grid; grid-template-columns: 9em minmax(0, 1fr) 8.5em; gap: calc(var(--u) * 1.2); align-items: center; font-size: calc(var(--u) * 1.8); padding: calc(var(--u) * 0.55) 0; }
+.area-now { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.area-row .pill { font-size: calc(var(--u) * 1.5); }
+.area-row small { color: var(--muted); font-size: calc(var(--u) * 1.4); }
+.slots { display: flex; gap: 2px; height: calc(var(--u) * 2); }
+.slots i { flex: 1; border-radius: 2px; background: #cbd5e1; }
+.slots i.ok { background: var(--ok); } .slots i.unknown { background: #9aa4b5; } .slots i.warn { background: var(--warn); }
+.slots i.crit, .slots i.down { background: var(--crit); } .slots i.purple { background: var(--purple); }
+
+.w-foot { display: flex; justify-content: space-between; gap: calc(var(--u) * 2); padding: calc(var(--u) * 1) calc(var(--u) * 3) calc(var(--u) * 1.4); color: var(--muted); font-size: calc(var(--u) * 1.5); }
+
+.w-gone { grid-row: 2 / -1; display: grid; place-items: center; padding: 6vh 6vw; text-align: center; }
+.w-gone h2 { font-size: calc(var(--u) * 4); margin: 0 0 calc(var(--u) * 2); }
+.w-gone p { font-size: calc(var(--u) * 2.2); color: var(--soft); max-width: 60ch; margin: 0 auto calc(var(--u)); }
+
+@keyframes flash { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.4; } }
+@keyframes pulse { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.9); opacity: 0; } }
+.flash { animation: flash 1s infinite; }
+@media (prefers-reduced-motion: reduce) { .flash, .pulse { animation: none !important; } }
+
+/* A screen taller than it is wide (a tablet on its side, a phone): circle above, lists below. */
+@media (orientation: portrait), (max-width: 760px) {
+  body { overflow: auto; cursor: auto; height: auto; }
+  html { height: auto; }
+  .w-main { grid-template-columns: 1fr; grid-template-rows: auto; }
+  .area-row { grid-template-columns: 6.5em minmax(0, 1fr) 6.5em; }
+  .bubbles { width: 100%; height: auto; max-height: none; }
+  .w-tag { display: none; }
+  .w-head { flex-wrap: wrap; }
+  .w-foot { flex-direction: column; }
+}

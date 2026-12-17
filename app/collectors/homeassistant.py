@@ -36,7 +36,7 @@ def unavailable_summary(entities: list[dict]) -> str:
     """Say how many entities are unavailable and of which types, biggest first.
 
     For example "420 unavailable: 180 sensor, 120 switch, 60 light and 3 more types".
-    The type is the part of the entity id before the dot (sensor.kitchen -> sensor),
+    The type is the part of the entity id before the dot (sensor.office -> sensor),
     which shows at a glance where most of them come from.
     """
     if not entities:

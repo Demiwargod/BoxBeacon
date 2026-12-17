@@ -8,6 +8,8 @@ the updater and is cleared once the updater has dealt with it.
 What it needs: the shared test setup in conftest.py.
 """
 
+import json
+
 import pytest
 
 from app.settings import Settings, version_tuple
@@ -232,9 +234,9 @@ def test_empty_key_keeps_the_saved_one(client, auth):
     from app import main
 
     client.put("/api/settings/connection/unifi", headers=auth, json=UNIFI)
-    client.put("/api/settings/connection/unifi", headers=auth, json={**UNIFI, "api_key": "", "site": "home"})
+    client.put("/api/settings/connection/unifi", headers=auth, json={**UNIFI, "api_key": "", "site": "office"})
     entry = dict(main.settings.connection_entries())["unifi"]
-    assert entry["api_key"] == "unifi-key-123" and entry["site"] == "home"
+    assert entry["api_key"] == "unifi-key-123" and entry["site"] == "office"
 
 
 def test_switching_unifi_to_username_and_password_drops_the_key(client, auth):
@@ -369,7 +371,7 @@ def test_saving_only_the_address_keeps_the_limits(client, auth):
         ({"unavailable": [20, 5]}, "must be the same as or more than"),
         ({"unavailable": ["five", 20]}, "whole numbers"),
         ({"errors": [0, 10]}, "from 1 to 100000"),
-        ({"ignore": "sensor.kitchen; rm -rf"}, "not an entity pattern"),
+        ({"ignore": "sensor.office; rm -rf"}, "not an entity pattern"),
     ],
 )
 def test_home_assistant_limit_mistakes_are_explained(client, auth, change, problem):
@@ -398,3 +400,12 @@ def test_qnap_name_clash_with_config_is_shown(client, auth, monkeypatch):
     monkeypatch.setattr(main, "collectors", [from_config])
     shown = client.put("/api/settings/qnap", headers=auth, json=QNAPS).json()["qnap"]
     assert shown["clashes"] == ["NAS1"]
+
+
+def test_older_smart_home_type_becomes_automation(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"device_types": {
+        "assign": {"ha:hub": "smarthome", "pc:1": "computer"},
+        "rules": [{"field": "name_contains", "value": "hue", "type": "smarthome"}]}}))
+    types = Settings(tmp_path).values["device_types"]
+    assert types["assign"] == {"ha:hub": "automation", "pc:1": "computer"}
+    assert types["rules"][0]["type"] == "automation"

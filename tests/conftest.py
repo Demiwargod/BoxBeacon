@@ -37,6 +37,8 @@ def _free_port() -> int:
 
 AGENT_PORT = _free_port()
 os.environ["BOXBEACON_AGENT_PORT"] = os.environ["BOXBEACON_AGENT_LISTEN_PORT"] = str(AGENT_PORT)
+WALL_PORT = _free_port()
+os.environ["BOXBEACON_WALL_PORT"] = os.environ["BOXBEACON_WALL_LISTEN_PORT"] = str(WALL_PORT)
 
 TOKEN_HEADER = {"Authorization": "Bearer test-agent-token"}
 
