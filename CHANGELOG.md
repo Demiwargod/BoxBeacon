@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-17
+
 ### Added
 - A wall screen for a TV or spare screen on site: the bubble circle, what
   needs attention (names, types and how long) and the last 24 hours, with a
