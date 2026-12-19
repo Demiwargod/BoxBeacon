@@ -9,6 +9,23 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+- Sign in with Microsoft (Entra ID) on site: staff sign in to the local HTTPS
+  address with their Microsoft work account. Set it up in Settings → Sign-in
+  on site, which shows the redirect URIs to copy into Entra and the steps.
+  Optionally limit it to listed emails or domains. A sign-in lasts 12 hours;
+  Sign out is next to your name.
+- A local HTTPS address (port 8444, `BOXBEACON_HTTPS_PORT`) with Box Beacon's
+  own certificate for the addresses you type, renewed by itself. Download the
+  certificate from Settings to make PCs and phones trust it.
+
+### Security
+- Microsoft sign-in checks Microsoft's signature, the app, your organisation,
+  the expiry, a one-time nonce and PKCE, and only returns to pages on this Box
+  Beacon. Sessions use a secure, HTTP-only cookie, and changes sent from other
+  sites are refused. The client secret is never shown again or put in the
+  settings backup. The Box Beacon password keeps working as a way in.
+
 ## [1.0.0] - 2026-12-17
 
 ### Added

@@ -24,7 +24,7 @@ RUN useradd --system --uid 1000 --home /opt/boxbeacon boxbeacon \
  && mkdir -p /data /config && chown boxbeacon /data
 USER boxbeacon
 
-EXPOSE 8080 8443 8082
+EXPOSE 8080 8443 8082 8444
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"
 

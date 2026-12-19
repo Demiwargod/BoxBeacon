@@ -269,7 +269,7 @@ timing:
 - **Only show problems** on an area or type hides everything that is OK.
 - **Name order:** devices, and each device's volumes and disks, are listed by name with numbers counted properly (NAS1, NAS2 … NAS10), so nothing moves around when a status changes.
 - **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them. Bubbles can be reached with Tab and opened with Enter.
-- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage), add [Windows PCs](#windows-pcs) and sort [device types](#device-types). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
+- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage), add [Windows PCs](#windows-pcs), sort [device types](#device-types), switch on the [wall screen](#wall-screen) and set up [signing in with Microsoft](#signing-in-with-microsoft-on-site). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
 - **Settings backup** – at the bottom of Settings, **Download settings backup** gives you a Markdown file with every setting: addresses, ports, usernames, choices and device types. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
 
 Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ◆ Over 8 h, ↓ Down, ? Unknown), so nothing depends on colour alone. Flashing stops if your device is set to reduce motion. The dashboard updates itself every few seconds; there is no need to refresh the page.
@@ -350,6 +350,30 @@ Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens wi
 
 **Still asked for the Box Beacon password through Cloudflare?** Single sign-on is not set up yet, or the settings don't match. Check both lines are in `.env` and Box Beacon was restarted with `docker compose up -d`, then look for the reason with `docker compose logs boxbeacon | grep sso` (for example `InvalidAudienceError` means the AUD tag is wrong). On site, the local address (`http://<pi-address>:8080`) still asks for `UI_USERNAME` and `UI_PASSWORD`. To allow only Cloudflare sign-in, leave `UI_PASSWORD` empty; the local address then shows a page pointing you to the Cloudflare address.
 
+### Signing in with Microsoft on site
+
+Staff can sign in to Box Beacon on your network with their Microsoft work account (Microsoft Entra ID), without going through Cloudflare and without the Box Beacon password. Microsoft only sends people back from its sign-in page to `https://` addresses, so this has two parts, both in **Settings → Sign-in on site**.
+
+**1. The local HTTPS address**
+
+1. Type the addresses people use to reach Box Beacon on site, one per line: its IP address (for example `192.168.10.50`) and any name your network gives it (for example `boxbeacon.local`). No port.
+2. Press **Save and switch on**. Box Beacon makes its own certificate for those addresses and opens `https://<address>:8444/` (change `BOXBEACON_HTTPS_PORT` in `.env` if 8444 is in use, then run `docker compose up -d`).
+3. Browsers warn about the certificate until a device trusts it. Press **Download certificate** and install it once on each PC and phone: Settings shows the steps for Windows, Mac, iPhone and Android, and the fingerprint to check. MSPs can push it to many PCs as a trusted root certificate with Intune or group policy. The certificate renews itself before it runs out.
+
+**2. Sign in with Microsoft**
+
+1. In the Microsoft Entra admin centre, open **App registrations → New registration**. Name it **Box Beacon** and choose **Accounts in this organizational directory only**.
+2. Under **Redirect URI**, pick **Web** and paste the first address Settings shows under **Redirect URIs to add in Entra** (for example `https://192.168.10.50:8444/auth/entra/callback`). Add the others in **Authentication**.
+3. In **Certificates & secrets**, make a **New client secret** and copy its **Value** straight away. Note when it expires: make a new one before then.
+4. From the **Overview** page, copy the **Directory (tenant) ID** and **Application (client) ID** into Settings, paste the secret, tick **Switch on Microsoft sign-in** and press **Save**. Then press **Try signing in**.
+5. Optional: list who may sign in (an email, or everyone at a domain such as `@example.com`). Or, in Entra, set **Enterprise applications → Box Beacon → Properties → Assignment required** to Yes and choose people under **Users and groups**.
+
+On the HTTPS address, people then see a **Sign in with Microsoft** page. A sign-in lasts 12 hours, or until **Sign out** (next to your name at the top). Restarting Box Beacon signs everyone out; Microsoft signs them straight back in. The Box Beacon password still works: on the plain address (`http://<address>:8080`), or with **Use the Box Beacon password instead** on the sign-in page, so you can always get in if Microsoft or the internet is down. Through Cloudflare, nothing changes: Cloudflare Access signs people in as before.
+
+**Sign-in didn't work?** The page says why and what to do. The usual causes: the redirect URI in Entra doesn't exactly match the address you opened (add it in Entra's **Authentication**), the client secret has expired (make a new one and save it in Settings), or you're not assigned to the app in Entra.
+
+Signing in with Microsoft on site is part of the free edition.
+
 ## Settings
 
 Warning levels are set as `[amber, red]` in `config/config.yaml` and apply to every device:
@@ -410,7 +434,7 @@ Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) fo
 
 ## Security
 
-- **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
+- **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN`, and they cannot read anything back.
 - **Windows agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts PCs you added, and each PC only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.

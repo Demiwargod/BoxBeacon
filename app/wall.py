@@ -23,23 +23,21 @@ What it does:
         GET /wall/<secret>/circle.js, wall.js, wall.css, logo.svg   the page's own files
 
 What uses it: app/main.py starts and stops it, and gives it what to show.
-What it needs: uvicorn (already used to run Box Beacon).
+What it needs: app/port_listener.py to open its port.
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import ipaddress
 import time
 from pathlib import Path
 
-import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from uvicorn.protocols.http.h11_impl import H11Protocol
-from uvicorn.server import ServerState
+
+from .port_listener import PortListener
 
 STATIC = Path(__file__).parent / "static"
 FILES = {"circle.js": "text/javascript", "wall.js": "text/javascript", "wall.css": "text/css", "logo.svg": "image/svg+xml"}
@@ -212,54 +210,9 @@ def build_wall_app(get_secret, get_view, screens: Screens) -> FastAPI:
     return api
 
 
-class WallListener:
-    """Opens and closes the wall port inside Box Beacon's own process.
-
-    Like the agent port, a busy port just shows as a message in Settings and
-    the dashboard carries on.
-    """
+class WallListener(PortListener):
+    """Opens and closes the wall port. A busy port shows as a message in Settings."""
 
     def __init__(self, app: FastAPI, host: str = "0.0.0.0", port: int = 8082):
         """`port` is the port inside the container; screens may use another one mapped to it."""
-        self.app, self.host, self.port = app, host, port
-        self.server: asyncio.base_events.Server | None = None
-        self.state = ServerState()
-        self.problem = ""
-
-    @property
-    def running(self) -> bool:
-        return self.server is not None
-
-    async def start(self) -> None:
-        """Open the wall port. Problems are kept for Settings to show, not raised."""
-        await self.stop()
-        try:
-            # The address of each screen must be its own: don't take one from a header.
-            config = uvicorn.Config(self.app, lifespan="off", log_level="warning", proxy_headers=False,
-                                    server_header=False)
-            config.load()
-            loop = asyncio.get_running_loop()
-            self.server = await loop.create_server(
-                lambda: H11Protocol(config=config, server_state=self.state, app_state={}, _loop=loop),
-                host=self.host, port=self.port)
-            self.problem = ""
-            print(f"[wall] wall screen port open on {self.port}")
-        except OSError as problem:
-            self.server = None
-            self.problem = (f"Port {self.port} couldn't be opened ({problem.strerror or problem}). "
-                            "Another program may be using it: change BOXBEACON_WALL_PORT in .env.")
-            print(f"[wall] {self.problem}")
-
-    async def stop(self) -> None:
-        """Close the wall port and any screens connected to it."""
-        if self.server is None:
-            return
-        self.server.close()
-        for connection in list(self.state.connections):
-            connection.shutdown()
-        try:
-            await asyncio.wait_for(self.server.wait_closed(), timeout=5)
-        except asyncio.TimeoutError:
-            pass
-        self.server = None
-        print("[wall] wall screen port closed")
+        super().__init__(app, port, "wall", "BOXBEACON_WALL_PORT", host)

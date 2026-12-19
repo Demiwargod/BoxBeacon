@@ -103,6 +103,8 @@ async function refresh() {
   clearTimeout(timer);
   try {
     const [s, e] = await Promise.all([fetch("/api/state"), fetch("/api/events?limit=25")]);
+    // Signed out (a Microsoft session ran out): reloading goes to the sign-in page.
+    if (s.status === 401) { location.reload(); return; }
     if (!s.ok) throw new Error(`HTTP ${s.status}`);
     state = await s.json();
     // After an update, load the page again so the new version's look and features appear.
@@ -127,8 +129,10 @@ function renderHeader() {
   document.getElementById("title").textContent = state.title;
   const who = document.getElementById("signed-in");
   if (state.user) {
-    who.textContent = state.user.name;
-    who.title = state.user.via === "Cloudflare" ? "Signed in through Cloudflare" : "Signed in with the Box Beacon password";
+    const how = { Cloudflare: "Signed in through Cloudflare", Microsoft: "Signed in with Microsoft" };
+    // A Microsoft session can be ended here; the other two end when the browser or Cloudflare forgets them.
+    who.innerHTML = esc(state.user.name) + (state.user.via === "Microsoft" ? ` · <a href="/auth/signout">Sign out</a>` : "");
+    who.title = how[state.user.via] || "Signed in with the Box Beacon password";
     who.dataset.via = state.user.via;
   }
   // The button shows the worst thing going on, and opens the Overview filtered to it.
@@ -502,6 +506,9 @@ function renderSettings(s, restarting = false) {
       <section id="settings-wall" data-panel="overview" aria-labelledby="wall-title">
         <h3 id="wall-title">Wall screen</h3><p class="note">Loading…</p>
       </section>
+      <section id="settings-signin" data-panel="network" aria-labelledby="signin-title">
+        <h3 id="signin-title">Sign-in on site</h3><p class="note">Loading…</p>
+      </section>
       <section class="tint-about backup" aria-labelledby="about-title">
         <div>
           <h3 id="about-title">Backup</h3>
@@ -515,6 +522,7 @@ function renderSettings(s, restarting = false) {
   loadAgents();
   loadTypes();
   loadWall();
+  loadSignin();
 }
 
 // ------------------------------------------------------------------ UniFi and Home Assistant in Settings
@@ -1178,6 +1186,107 @@ async function wallButton(button) {
   }
 }
 
+// ------------------------------------------------------------------ Sign-in on site in Settings
+let signin = null; // the latest answer from /api/signin
+
+/** Fetch the sign-in settings and draw that part of Settings. */
+async function loadSignin() {
+  try {
+    signin = await agentRequest("GET", "/api/signin");
+    drawSignin();
+  } catch (err) {
+    const section = document.getElementById("settings-signin");
+    if (section) section.innerHTML = `<h3 id="signin-title">Sign-in on site</h3>
+      <p class="note">${pill("crit", "Not loaded")} Couldn't load this part (${esc(err.message)}). Close Settings and open it again.</p>`;
+  }
+}
+
+/** A box showing text to copy: tapping it selects it all. */
+const copyBox = (value, label) =>
+  `<input type="text" class="copy" readonly value="${esc(value)}" aria-label="${esc(label)}" spellcheck="false">`;
+
+/** Part 1, the local HTTPS address; part 2, Microsoft Entra sign-in. */
+function drawSignin(message, where) {
+  const section = document.getElementById("settings-signin");
+  if (!section || !signin) return;
+  const { https, entra } = signin;
+  const suggest = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname) ? location.hostname : "";
+  const addresses = https.addresses.join("\n") || suggest;
+  const httpsState = !https.enabled ? pill("unknown", "Off") : https.running ? pill("ok", "On") : pill("crit", "Port closed");
+  const entraState = entra.ready ? pill("ok", "On") : entra.enabled ? pill("warn", "Needs HTTPS") : pill("unknown", "Off");
+  const expires = https.expires ? new Date(https.expires * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "";
+  const trust = `<details class="more"><summary>How to make devices trust it (stops the browser warning)</summary>
+      <ol class="note steps">
+        <li><b>Windows:</b> open the downloaded file, choose <b>Install Certificate</b> → <b>Local Machine</b> → <b>Place all certificates in the following store</b> → <b>Trusted Root Certification Authorities</b>.</li>
+        <li><b>Mac:</b> open the file; in Keychain Access double-click <b>Box Beacon local CA</b> → <b>Trust</b> → <b>Always Trust</b>.</li>
+        <li><b>iPhone and iPad:</b> open the file, then <b>Settings → General → VPN & Device Management</b> to install it, then <b>Settings → General → About → Certificate Trust Settings</b> and switch it on.</li>
+        <li><b>Android:</b> <b>Settings → Security → Encryption & credentials → Install a certificate → CA certificate</b>.</li>
+        <li><b>Many PCs (MSPs):</b> push it as a trusted root certificate with Intune or group policy.</li>
+      </ol>
+      <p class="note">Check the fingerprint matches what your device shows: <code>${esc(https.fingerprint)}</code></p></details>`;
+  const httpsPart = `<div class="signin-part">
+      <b class="wall-sub">1. Local HTTPS address ${httpsState}</b>
+      <p class="note">Box Beacon on your network over HTTPS, with its own certificate. Microsoft only signs people in to https addresses, so this comes first.</p>
+      ${https.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(https.problem)}</p>` : ""}
+      <form class="form" id="https-form" autocomplete="off">
+        <label>Addresses people use to reach Box Beacon on site
+          <textarea name="addresses" rows="2" placeholder="192.168.10.50&#10;boxbeacon.local">${esc(addresses)}</textarea>
+          <span class="note">One per line: its IP address, and any name your network gives it. No port.</span></label>
+        <div class="buttons">
+          <button type="submit" class="btn primary">${https.enabled ? "Save" : "Save and switch on"}</button>
+          ${https.enabled ? `<button type="button" class="btn danger" data-signin="https-off">Switch off</button>` : ""}
+        </div>
+      </form>
+      <p class="note result" role="status" data-result="https">${where === "https" ? message : ""}</p>
+      ${https.enabled ? `<p class="note">Open it at: ${https.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener">${esc(l)}</a>`).join(" · ")}
+          ${expires ? ` · certificate renews itself before ${esc(expires)}` : ""}</p>
+        <p class="note"><a class="btn" href="/api/signin/certificate" download>Download certificate</a></p>${trust}` : ""}
+    </div>`;
+  const redirects = entra.redirects.length
+    ? entra.redirects.map((r) => copyBox(r, "Redirect URI")).join("")
+    : `<span class="note">Save the local HTTPS addresses first; the redirect URIs to copy will show here.</span>`;
+  const entraPart = `<div class="signin-part">
+      <b class="wall-sub">2. Sign in with Microsoft ${entraState}</b>
+      <p class="note">People sign in with their Microsoft work account on the local HTTPS address. Through Cloudflare, Cloudflare Access does the sign-in as before. The Box Beacon password still works on the plain address (port 8080), so you can always get in.</p>
+      <details class="more"><summary>Set up the app in Microsoft Entra (5 minutes)</summary>
+        <ol class="note steps">
+          <li>In the Microsoft Entra admin centre, open <b>App registrations → New registration</b>. Name it <b>Box Beacon</b> and choose <b>Accounts in this organizational directory only</b>.</li>
+          <li>Under <b>Redirect URI</b>, pick <b>Web</b> and paste the first address below. Then, in <b>Authentication</b>, add the others.</li>
+          <li>Open <b>Certificates & secrets → New client secret</b>. Copy its <b>Value</b> straight away; Microsoft only shows it once. Note when it expires.</li>
+          <li>On the <b>Overview</b> page, copy the <b>Directory (tenant) ID</b> and the <b>Application (client) ID</b> into the boxes below.</li>
+          <li>Optional: in <b>Enterprise applications → Box Beacon → Properties</b>, set <b>Assignment required</b> to Yes, then choose who may sign in under <b>Users and groups</b>.</li>
+        </ol></details>
+      <div class="form"><label>Redirect URIs to add in Entra ${redirects}</label></div>
+      <form class="form" id="entra-form" autocomplete="off">
+        <label>Directory (tenant) ID <input type="text" name="tenant" value="${esc(entra.tenant)}" placeholder="1a2b3c4d-…" spellcheck="false"></label>
+        <label>Application (client) ID <input type="text" name="client_id" value="${esc(entra.client_id)}" placeholder="5e6f7a8b-…" spellcheck="false"></label>
+        <label>Client secret value <input type="password" name="secret" autocomplete="new-password"
+          placeholder="${entra.secret_set ? "Saved. Leave empty to keep it" : "Paste the secret's Value"}"></label>
+        <label>Who may sign in <textarea name="allowed" rows="2" placeholder="Leave empty for anyone in your organisation">${esc(entra.allowed.join("\n"))}</textarea>
+          <span class="note">Optional: one per line, an email (sam@example.com) or everyone at a domain (@example.com).</span></label>
+        <label class="toggle"><input type="checkbox" name="enabled" ${entra.enabled ? "checked" : ""}> Switch on Microsoft sign-in</label>
+        <div class="buttons">
+          <button type="submit" class="btn primary">Save</button>
+          ${entra.tenant || entra.secret_set ? `<button type="button" class="btn danger" data-signin="entra-clear">Clear</button>` : ""}
+          ${entra.ready && https.links.length ? `<a class="btn" href="${esc(https.links[0])}auth/signin" target="_blank" rel="noopener">Try signing in</a>` : ""}
+        </div>
+      </form>
+      <p class="note result" role="status" data-result="entra">${where === "entra" ? message : ""}</p>
+    </div>`;
+  section.innerHTML = `<h3 id="signin-title">Sign-in on site</h3>${httpsPart}${entraPart}`;
+}
+
+/** Save one part of Sign-in on site, then redraw it with the result. */
+async function signinAction(method, url, body, where, done) {
+  try {
+    signin = await agentRequest(method, url, body);
+    drawSignin(done, where);
+  } catch (err) {
+    const result = document.querySelector(`[data-result="${where}"]`);
+    if (result) result.innerHTML = `${pill("crit", "Not saved")} ${esc(err.message)}`;
+  }
+}
+
 // Leaving the page before the recovery code is saved would lose it for good, so ask first.
 window.addEventListener("beforeunload", (ev) => {
   if (recoveryCode) { ev.preventDefault(); ev.returnValue = ""; }
@@ -1206,6 +1315,18 @@ document.getElementById("open-settings").addEventListener("click", () => {
 document.getElementById("settings").addEventListener("submit", (ev) => {
   if (ev.target.id === "qnap-form") { ev.preventDefault(); saveQnaps(ev.target); }
   if (ev.target.dataset.agentsForm) { ev.preventDefault(); agentForm(ev.target); }
+  if (ev.target.id === "https-form") {
+    ev.preventDefault();
+    signinAction("PUT", "/api/signin/https", { enabled: true, addresses: ev.target.addresses.value }, "https",
+      `${pill("ok", "Saved")} The HTTPS address is on. Download the certificate below to stop browser warnings.`);
+  }
+  if (ev.target.id === "entra-form") {
+    ev.preventDefault();
+    const f = ev.target;
+    signinAction("PUT", "/api/signin/entra", { enabled: f.enabled.checked, tenant: f.tenant.value, client_id: f.client_id.value,
+      secret: f.secret.value, allowed: f.allowed.value }, "entra",
+      f.enabled.checked ? `${pill("ok", "Saved")} Microsoft sign-in is on. Press <b>Try signing in</b> to check it.` : `${pill("ok", "Saved")} Saved, but switched off.`);
+  }
   if (ev.target.id === "rule-form") {
     ev.preventDefault();
     const f = ev.target;
@@ -1281,6 +1402,14 @@ document.getElementById("settings").addEventListener("click", (ev) => {
   if (ruleRemove) typeAction("DELETE", `/api/device-types/rules/${ruleRemove.dataset.ruleRemove}`, null, `${pill("ok", "Removed")}`);
   const agentsButton = ev.target.closest("[data-agents]");
   if (agentsButton) agentButton(agentsButton);
+  const signinPressed = ev.target.closest("[data-signin]");
+  if (signinPressed?.dataset.signin === "https-off" && confirm("Switch off the HTTPS address? Microsoft sign-in stops working until it's back on.")) {
+    signinAction("PUT", "/api/signin/https", { enabled: false }, "https", `${pill("ok", "Switched off")} Its port is closed.`);
+  }
+  if (signinPressed?.dataset.signin === "entra-clear" && confirm("Clear the Microsoft sign-in settings, secret included?")) {
+    signinAction("DELETE", "/api/signin/entra", null, "entra", `${pill("ok", "Cleared")}`);
+  }
+  if (ev.target.classList?.contains("copy")) ev.target.select();
   const wallPressed = ev.target.closest("[data-wall]");
   if (wallPressed) wallButton(wallPressed);
   if (ev.target.id === "wall-link") ev.target.select();

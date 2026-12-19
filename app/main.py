@@ -30,6 +30,15 @@ Endpoints:
     POST   /api/device-types/rules          add one of your own rules
     DELETE /api/device-types/rules/{n}      remove rule number n (counting from 0)
 
+  Sign-in on site (Settings → Sign-in on site; see app/local_tls.py and app/entra.py):
+    GET    /api/signin                the local HTTPS address and Microsoft sign-in, secret left out
+    PUT    /api/signin/https          {"enabled": true, "addresses": "192.168.10.50 boxbeacon.local"}
+    PUT    /api/signin/entra          {"enabled", "tenant", "client_id", "secret", "allowed"}
+    DELETE /api/signin/entra          forget the Entra settings
+    GET    /api/signin/certificate    the local CA certificate, to install on PCs and phones
+    GET    /auth/signin, /auth/entra/start, /auth/entra/callback, /password-signin, /auth/signout
+                                      the sign-in pages (shown before signing in)
+
   Wall screen (Settings → Wall screen; the screen itself uses its own port, see app/wall.py):
     GET    /api/wall                  what Settings → Wall screen shows
     PUT    /api/wall                  switch it on or off: {"enabled": true}
@@ -49,8 +58,10 @@ Endpoints:
     GET    /api/enrol/windows    the agent script, for a PC with a valid one-time code
     POST   /api/enrol            a PC joins with its one-time code and certificate request
 
-Login: every page needs either the Box Beacon username and password, or a
-genuine Cloudflare Access pass when single sign-on is set up (see app/sso.py).
+Login: every page needs the Box Beacon username and password, a genuine
+Cloudflare Access pass when single sign-on is set up (see app/sso.py), or, on
+the local HTTPS address, a Microsoft Entra session (see app/entra.py). The
+sign-in pages under /auth/ are the only pages shown before signing in.
 The one page without a login, the view-only wall screen, is not served here
 at all: it has its own port, local network only (app/wall.py).
 """
@@ -63,10 +74,12 @@ import hmac
 import os
 import time
 from contextlib import asynccontextmanager
+from html import escape
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -77,8 +90,11 @@ from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
+from .entra import COOKIE, SESSION_SECONDS, EntraSignIn, Sessions, SignInRefused
 from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, sort_device
 from .hardware import build_pc_device
+from .local_tls import LocalCertificates
+from .port_listener import PortListener
 from .models import CATEGORIES, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
@@ -269,11 +285,15 @@ async def lifespan(_app: FastAPI):
     await listener.start()
     if settings.values["wall"]["enabled"]:
         await wall_listener.start()
+    await start_https()
     watchdog = asyncio.create_task(agent_watchdog())
+    renewer = asyncio.create_task(https_watch())
     yield
     watchdog.cancel()
+    renewer.cancel()
     await listener.stop()
     await wall_listener.stop()
+    await https_listener.stop()
     for task in collector_tasks.values():
         task.cancel()
     for collector in set(collectors + running):
@@ -282,6 +302,50 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
 
+# ------------------------------------------------------------------ local HTTPS and Microsoft Entra
+# The same dashboard, over HTTPS on the local network (needed for Microsoft sign-in).
+# Inside Docker its port is always 8444; BOXBEACON_HTTPS_PORT is the port people type.
+certificates = LocalCertificates(cfg["general"]["data_dir"])
+https_listener = PortListener(app, port=int(os.environ.get("BOXBEACON_HTTPS_LISTEN_PORT") or 8444),
+                              name="https", env_hint="BOXBEACON_HTTPS_PORT")
+sessions = Sessions()
+entra: EntraSignIn | None = None  # set by apply_entra() when sign-in with Microsoft is switched on
+
+
+def apply_entra() -> None:
+    """Use the Entra settings saved in Settings; everyone signed in with Microsoft is signed out."""
+    global entra
+    saved = settings.values["entra"]
+    entra = (EntraSignIn(saved["tenant"], saved["client_id"], saved["secret"], saved["allowed"])
+             if settings.entra_ready() else None)
+    sessions.close_all()
+
+
+async def start_https() -> None:
+    """Open (or close) the local HTTPS port to match Settings, with a current certificate."""
+    https = settings.values["https"]
+    if https["enabled"] and https["addresses"]:
+        try:
+            tls = await asyncio.to_thread(certificates.context, https["addresses"])
+        except (OSError, ValueError) as problem:
+            await https_listener.stop()
+            https_listener.problem = f"The certificate couldn't be made ({problem}). Check the data folder can be written."
+            return
+        await https_listener.start(tls)
+    else:
+        await https_listener.stop()
+        https_listener.problem = ""
+    apply_entra()
+
+
+async def https_watch() -> None:
+    """Once an hour, replace the certificate if it's within 30 days of running out."""
+    while True:
+        await asyncio.sleep(3600)
+        https = settings.values["https"]
+        if https["enabled"] and certificates.needs_new(https["addresses"]):
+            await start_https()
+
 
 # ------------------------------------------------------------------ login (always required)
 UI_USER = os.environ.get("UI_USERNAME", "")
@@ -289,6 +353,8 @@ UI_PASS = os.environ.get("UI_PASSWORD", "")
 # Agents and the updater use AGENT_TOKEN instead; a PC joining uses its one-time code;
 # healthz is for Docker; the logo is public.
 OPEN_PATHS = ("/api/agent/report", "/api/updater/", "/api/enrol", "/healthz", "/static/logo.svg")
+# The sign-in pages themselves: they can't need a login to show (see "sign-in pages" below).
+SIGNIN_PATHS = ("/auth/signin", "/auth/entra/start", "/auth/entra/callback", "/password-signin", "/auth/signout")
 MIN_PASSWORD_LENGTH = 12
 SSO = CloudflareAccess.from_env()  # None unless CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set
 
@@ -352,22 +418,126 @@ async def require_login(request: Request, call_next):
     set up, show a page explaining how, instead of leaving the dashboard open
     to anyone on the network.
     """
-    if request.url.path.startswith(OPEN_PATHS):
+    if request.url.path.startswith(OPEN_PATHS) or request.url.path in SIGNIN_PATHS:
         return await call_next(request)
-    if not login_configured() and SSO is None:
+    if not login_configured() and SSO is None and entra is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
     # Remember who signed in, and how, so the dashboard can show it.
     email = await sso_user(request)
     if email:
         request.state.user = {"name": email, "via": "Cloudflare"}
         return await call_next(request)
+    signed_in = sessions.who(request.cookies.get(COOKIE, "")) if request.url.scheme == "https" else None
+    if signed_in:
+        # A cookie is sent by the browser on its own, so a change must come from a Box Beacon page,
+        # not from another site the person happens to have open.
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin != f"https://{request.url.netloc}":
+            return JSONResponse({"detail": "Refused: that request came from another site."}, status_code=403)
+        request.state.user = {"name": signed_in, "via": "Microsoft"}
+        return await call_next(request)
     if login_configured() and credentials_ok(request.headers.get("authorization", "")):
         request.state.user = {"name": UI_USER, "via": "password"}
         return await call_next(request)
+    if entra is not None and request.url.scheme == "https":
+        # Microsoft sign-in is on here: pages go to the sign-in page; the dashboard's data asks it to reload.
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": "Signed out. Reload the page to sign in again."}, status_code=401)
+        then = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/auth/signin?{urlencode({'then': then})}", status_code=303)
     if not login_configured():
         # Single sign-on only: there is no password to ask for here.
         return HTMLResponse(SSO_ONLY_PAGE, status_code=401)
     return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Box Beacon"'})
+
+
+# ------------------------------------------------------------------ sign-in pages
+def signin_page(title: str, message: str, button: str = "", status: int = 200) -> HTMLResponse:
+    """A small branded page for signing in, signing out, or saying why sign-in didn't work."""
+    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - {escape(title)}</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
+<body style="font-family:system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="max-width:460px;padding:32px;text-align:center"><img src="/static/logo.svg" width="72" height="72" alt="Box Beacon logo">
+<h1 style="font-size:26px">{escape(title)}</h1>{message}{button}
+<p style="color:#9fb0c6;font-size:13px;margin-top:28px">Box Beacon · Produced by Demi War Gods Software</p></main></body></html>"""
+    return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+BUTTON = ('<p><a href="{href}" style="display:inline-block;background:#F5B400;color:#0E1A2B;font-weight:700;'
+          'text-decoration:none;padding:12px 22px;border-radius:10px;font-size:16px">{text}</a></p>')
+
+
+def safe_then(then: str) -> str:
+    """Only ever go back to a page on this Box Beacon, never to another site."""
+    return then if then.startswith("/") and not then.startswith("//") and not then.startswith("/auth/") else "/"
+
+
+@app.get("/auth/signin")
+async def signin(then: str = "/"):
+    """The sign-in page on the local HTTPS address: Microsoft, or the Box Beacon password."""
+    if entra is None:
+        return RedirectResponse(safe_then(then), status_code=303)
+    password = (f'<p><a href="/password-signin?{urlencode({"then": safe_then(then)})}" style="color:#DCE6F2">'
+                "Use the Box Beacon password instead</a></p>") if login_configured() else ""
+    return signin_page("Sign in to Box Beacon", "<p>Sign in with your Microsoft work account.</p>",
+                       BUTTON.format(href=f"/auth/entra/start?{urlencode({'then': safe_then(then)})}",
+                                     text="Sign in with Microsoft") + password)
+
+
+@app.get("/auth/entra/start")
+async def entra_start(request: Request, then: str = "/"):
+    """Off to Microsoft's sign-in page."""
+    if entra is None or request.url.scheme != "https":
+        return signin_page("Microsoft sign-in isn't on here",
+                           "<p>Open Box Beacon at its local HTTPS address, or switch on Microsoft sign-in in "
+                           "Settings → Sign-in on site.</p>", status=404)
+    return RedirectResponse(entra.start(f"https://{request.url.netloc}/auth/entra/callback", safe_then(then)),
+                            status_code=303)
+
+
+@app.get("/auth/entra/callback")
+async def entra_callback(code: str = "", state: str = "", error: str = "", error_description: str = ""):
+    """Back from Microsoft: check the pass, then give this browser a session."""
+    again = BUTTON.format(href="/auth/signin", text="Try again")
+    if entra is None:
+        return signin_page("Microsoft sign-in isn't on here",
+                           "<p>It may have just been switched off in Settings.</p>", status=404)
+    if error:
+        reason = (error_description or error).split("\r")[0].split("\n")[0][:200]
+        return signin_page("Sign-in didn't work", f"<p>Microsoft said: {escape(reason)}</p>"
+                           "<p>If you weren't given access, ask your administrator to assign you to the Box Beacon "
+                           "app in Microsoft Entra.</p>", again, status=401)
+    try:
+        email, then = await entra.finish(code, state)
+    except SignInRefused as problem:
+        return signin_page("Sign-in didn't work", f"<p>{escape(str(problem))}</p>", again, status=401)
+    response = RedirectResponse(safe_then(then), status_code=303)
+    response.set_cookie(COOKIE, sessions.open(email), max_age=SESSION_SECONDS, httponly=True, secure=True,
+                        samesite="lax", path="/")
+    print(f"[entra] {email} signed in")
+    return response
+
+
+@app.get("/password-signin")
+async def password_signin(request: Request, then: str = "/"):
+    """Sign in with the Box Beacon password: the browser asks for it, then you're taken back."""
+    if login_configured() and credentials_ok(request.headers.get("authorization", "")):
+        return RedirectResponse(safe_then(then), status_code=303)
+    if not login_configured():
+        return signin_page("No password here", "<p>This Box Beacon has no password set. Sign in with Microsoft.</p>",
+                           BUTTON.format(href="/auth/signin", text="Back"), status=404)
+    return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Box Beacon"'})
+
+
+@app.get("/auth/signout")
+async def signout(request: Request):
+    """Sign this browser out of its Microsoft session."""
+    sessions.close(request.cookies.get(COOKIE, ""))
+    response = signin_page("Signed out", "<p>You've been signed out of Box Beacon.</p>",
+                           BUTTON.format(href="/auth/signin", text="Sign in again"))
+    response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+    return response
 
 
 # ------------------------------------------------------------------ API
@@ -894,3 +1064,71 @@ async def new_wall_address():
     settings.new_wall_address()
     screens.clear()
     return wall_settings_view()
+
+
+# ------------------------------------------------------------------ sign-in on site (Settings)
+def signin_view(request: Request | None = None) -> dict:
+    """What Settings → Sign-in on site shows. The client secret is never sent back, only whether it's saved."""
+    https, saved = settings.values["https"], settings.values["entra"]
+    port = int(os.environ.get("BOXBEACON_HTTPS_PORT") or 8444)
+    suffix = "" if port == 443 else f":{port}"
+    return {
+        "https": {"enabled": https["enabled"], "addresses": https["addresses"], "port": port,
+                  "running": https_listener.running, "problem": https_listener.problem if https["enabled"] else "",
+                  "links": [f"https://{a if ':' not in a else '[' + a + ']'}{suffix}/" for a in https["addresses"]],
+                  "fingerprint": certificates.ca_fingerprint() if https["enabled"] else "",
+                  "expires": certificates.expires() if https["enabled"] else None},
+        "entra": {"enabled": saved["enabled"], "ready": settings.entra_ready(), "tenant": saved["tenant"],
+                  "client_id": saved["client_id"], "secret_set": bool(saved["secret"]), "allowed": saved["allowed"],
+                  "redirects": [f"https://{a if ':' not in a else '[' + a + ']'}{suffix}/auth/entra/callback"
+                                for a in https["addresses"]]},
+        "you": getattr(request.state, "user", None) if request else None,
+    }
+
+
+@app.get("/api/signin")
+async def get_signin(request: Request):
+    return signin_view(request)
+
+
+@app.put("/api/signin/https")
+async def save_https(request: Request):
+    """Switch the local HTTPS address on or off, and set the addresses its certificate covers."""
+    body = await json_object(request)
+    if not isinstance(body.get("enabled"), bool):
+        raise HTTPException(400, 'Send {"enabled": true, "addresses": "192.168.10.50"}.')
+    try:
+        settings.set_https(body["enabled"], body.get("addresses"))
+    except ValueError as problem:
+        raise HTTPException(400, str(problem)) from None
+    await start_https()
+    return signin_view(request)
+
+
+@app.put("/api/signin/entra")
+async def save_entra(request: Request):
+    """Save Microsoft Entra sign-in. Everyone signed in with Microsoft signs in again."""
+    body = await json_object(request)
+    try:
+        settings.set_entra(bool(body.get("enabled")), body.get("tenant", ""), body.get("client_id", ""),
+                           body.get("secret", ""), body.get("allowed"))
+    except ValueError as problem:
+        raise HTTPException(400, str(problem)) from None
+    apply_entra()
+    return signin_view(request)
+
+
+@app.delete("/api/signin/entra")
+async def clear_entra(request: Request):
+    """Forget the Entra settings, client secret included."""
+    settings.forget_entra()
+    apply_entra()
+    return signin_view(request)
+
+
+@app.get("/api/signin/certificate")
+async def download_certificate():
+    """The local CA certificate, to install on PCs and phones so they trust Box Beacon's HTTPS address."""
+    pem = await asyncio.to_thread(certificates.ca_pem)
+    return Response(pem, media_type="application/x-x509-ca-cert",
+                    headers={"Content-Disposition": 'attachment; filename="BoxBeacon-local-CA.crt"'})
