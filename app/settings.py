@@ -4,8 +4,9 @@ Settings you can change from the dashboard, kept between restarts.
 What it does:
     Holds the choices made on the Settings window: whether updates install
     themselves, and what to watch: the UniFi network, Home Assistant, and QNAP
-    storage (one login, any number of addresses), device types, and the wall
-    screen (on or off, and the secret part of its address). Anything set up here takes
+    storage (one login, any number of addresses), device types, the wall
+    screen (on or off, and the secret part of its address), and sign-in on
+    site (the local HTTPS address and Microsoft Entra). Anything set up here takes
     the place of the same kind of entry in config.yaml. Also what the updater last reported, and the "check now" /
     "update now" requests waiting for it. Everything is saved to
     settings.json in the data folder, so it survives restarts and updates.
@@ -54,6 +55,9 @@ DEFAULTS = {
     "device_types": {"assign": {}, "rules": []},
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
     "wall": {"enabled": False, "secret": ""},
+    # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
+    "https": {"enabled": False, "addresses": []},
+    "entra": {"enabled": False, "tenant": "", "client_id": "", "secret": "", "allowed": []},
 }
 
 MAX_IGNORE_PATTERNS = 200
@@ -350,6 +354,49 @@ class Settings:
         wall = self.values["wall"]
         return wall["secret"] if wall["enabled"] else ""
 
+    # ------------------------------------------------------------ sign-in on site
+    def set_https(self, on: bool, addresses) -> None:
+        """Switch the local HTTPS address on or off, for the addresses people type to reach Box Beacon."""
+        from .local_tls import check_addresses
+
+        https = self.values["https"]
+        if on or addresses:
+            https["addresses"] = check_addresses(addresses if addresses is not None else https["addresses"])
+        https["enabled"] = bool(on)
+        self.save()
+
+    def set_entra(self, on: bool, tenant: str, client_id: str, secret: str = "", allowed=None) -> None:
+        """Check and save Microsoft Entra sign-in. An empty secret box keeps the saved secret."""
+        from .entra import TENANT_ID, check_allowed
+
+        tenant, client_id = str(tenant or "").strip().lower(), str(client_id or "").strip().lower()
+        if not TENANT_ID.match(tenant):
+            raise ValueError("The tenant ID looks like 1a2b3c4d-1234-... (36 characters). Copy the "
+                             "Directory (tenant) ID from the app registration's Overview page.")
+        if not TENANT_ID.match(client_id):
+            raise ValueError("The client ID looks like 1a2b3c4d-1234-... (36 characters). Copy the "
+                             "Application (client) ID from the app registration's Overview page.")
+        old = self.values["entra"]
+        secret = str(secret or "").strip() or (old["secret"] if old["client_id"] == client_id else "")
+        if not secret:
+            raise ValueError("Paste the client secret's Value (not its Secret ID) from Certificates & secrets.")
+        if on and not self.values["https"]["enabled"]:
+            raise ValueError("Switch on the local HTTPS address first: Microsoft only signs people in to https addresses.")
+        self.values["entra"] = {"enabled": bool(on), "tenant": tenant, "client_id": client_id, "secret": secret,
+                                "allowed": check_allowed(allowed if allowed is not None else old["allowed"])}
+        self.save()
+
+    def forget_entra(self) -> None:
+        """Clear the Entra settings, secret included."""
+        self.values["entra"] = json.loads(json.dumps(DEFAULTS["entra"]))
+        self.save()
+
+    def entra_ready(self) -> bool:
+        """True when Entra sign-in is switched on, fully set up, and the HTTPS address is on."""
+        entra = self.values["entra"]
+        return bool(entra["enabled"] and entra["tenant"] and entra["client_id"] and entra["secret"]
+                    and self.values["https"]["enabled"])
+
     def backup_markdown(self, version: str, made_at: float, from_config: dict, names: dict | None = None) -> str:
         """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
 
@@ -426,6 +473,17 @@ class Settings:
         lines += ["", "## Wall screen", "",
                   f"- Wall screen: **{'on' if self.values['wall']['enabled'] else 'off'}**",
                   "- Its secret address is not in this file: after a rebuild, switch it on and use the new address."]
+        https, entra = self.values["https"], self.values["entra"]
+        lines += ["", "## Sign-in on site", "",
+                  f"- Local HTTPS address: **{'on' if https['enabled'] else 'off'}**",
+                  f"- Addresses: {cell(', '.join(https['addresses']) or 'none')}",
+                  f"- Microsoft Entra sign-in: **{'on' if entra['enabled'] else 'off'}**",
+                  f"- Tenant ID: {cell(entra['tenant'] or 'not set')}",
+                  f"- Client ID: {cell(entra['client_id'] or 'not set')}",
+                  f"- Client secret: {saved(bool(entra['secret']))}",
+                  f"- Who may sign in: {cell(', '.join(entra['allowed']) or 'anyone in the organisation')}",
+                  "- The local certificate is not in this file: a rebuilt Box Beacon makes a new one, "
+                  "which devices need to trust again."]
         extra = [f"- {kind}: {cell(item)}" for kind, items in from_config.items() for item in items]
         if extra:
             lines += ["", "## Also in config.yaml", "",
