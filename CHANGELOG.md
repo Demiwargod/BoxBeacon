@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-19
+
 ### Added
 - Sign in with Microsoft (Entra ID) on site: staff sign in to the local HTTPS
   address with their Microsoft work account. Set it up in Settings → Sign-in
