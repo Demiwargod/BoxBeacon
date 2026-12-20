@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
 ### Added
 
 - Show the wall screen inside Home Assistant or another page: name the pages
