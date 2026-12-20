@@ -1009,7 +1009,7 @@ async def enrol_pc(request: Request):
         raise HTTPException(413, "request too large")
     body = await json_object(request)
     try:
-        return secure.enrol(str(body.get("code", "")), str(body.get("csr", "")), str(body.get("hostname", "")))
+        return secure.enrol(str(body.get("code", "")), body.get("csr", ""), str(body.get("hostname", "")))
     except AgentError as problem:
         raise agent_problem(problem)
 

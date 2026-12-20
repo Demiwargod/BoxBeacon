@@ -10,6 +10,7 @@ a certificate from somewhere else, a removed PC, and a replaced certificate.
 import hashlib
 import ssl
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -174,6 +175,34 @@ def der(cert) -> bytes:
     return cert.public_bytes(serialization.Encoding.DER)
 
 
+def windows_powershell_shape(csr: str) -> dict:
+    """The request as Windows PowerShell 5.1 sends it after Get-Content -Raw and ConvertTo-Json:
+    wrapped in an object with the file's details, and with Windows line endings."""
+    return {"value": csr.replace("\n", "\r\n"), "PSPath": "Microsoft.PowerShell.Core\\FileSystem::C:\\ProgramData\\BoxBeacon\\request.csr",
+            "PSParentPath": "Microsoft.PowerShell.Core\\FileSystem::C:\\ProgramData\\BoxBeacon", "PSChildName": "request.csr",
+            "PSDrive": {"CurrentLocation": "", "Name": "C"}, "PSProvider": {"ImplementingType": "x", "Name": "FileSystem"},
+            "ReadCount": 1}
+
+
+def test_wrapped_request_from_older_windows_agents_still_works(tmp_path):
+    # Installed agents keep their own copy of the script, so their renewals send the wrapped shape.
+    agents = ready(tmp_path)
+    _, code = agents.add_pc("Office PC")
+    answer = agents.enrol(code, windows_powershell_shape(pc_key_and_request()[1]))
+    cert = x509.load_pem_x509_certificate(answer["certificate"].encode())
+    pc = agents.who_is(der(cert))
+    renewed = agents.renew(pc, windows_powershell_shape(pc_key_and_request()[1]))
+    assert agents.who_is(der(x509.load_pem_x509_certificate(renewed.encode())))["id"] == pc["id"]
+    with pytest.raises(AgentError, match="can't read"):
+        agents.renew(pc, {"value": 42})
+
+
+def test_windows_agent_sends_the_request_as_plain_text():
+    script = (Path(__file__).parent.parent / "agents" / "windows" / "boxbeacon-secure-agent.ps1").read_text()
+    assert "[IO.File]::ReadAllText($csr)" in script
+    assert "Get-Content $csr" not in script
+
+
 def test_removed_pc_is_refused(tmp_path):
     agents = ready(tmp_path)
     pc_id, _, cert = enrolled(agents)
@@ -267,7 +296,9 @@ def test_end_to_end_over_real_mutual_tls(client, auth, tmp_path):
     assert script.status_code == 200 and "function Install-BoxBeacon" in script.text
 
     key, csr = pc_key_and_request()
-    joined = client.post("/api/enrol", json={"code": added["code"], "csr": csr, "hostname": "OFFICE-PC"})
+    # Sent the way Windows PowerShell 5.1 sent it before the fix, to prove the server copes.
+    joined = client.post("/api/enrol", json={"code": added["code"], "csr": windows_powershell_shape(csr),
+                                             "hostname": "OFFICE-PC"})
     assert joined.status_code == 200, joined.text
     bundle = joined.json()
     assert fingerprint_like_windows(bundle["ca_certificate"]) == bundle["fingerprint"]

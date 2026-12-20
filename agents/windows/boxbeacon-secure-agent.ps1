@@ -138,7 +138,9 @@ FriendlyName = "Box Beacon agent"
         & certreq.exe -new -q -machine $inf $csr | Out-Null
         if ($LASTEXITCODE -eq 0 -and (Test-Path $csr)) {
             Remove-Item $inf
-            return @{ Request = (Get-Content $csr -Raw); Where = $provider }
+            # ReadAllText gives plain text. Get-Content would add hidden properties (the file's path
+            # and more) that ConvertTo-Json sends too, turning the request into something unreadable.
+            return @{ Request = [IO.File]::ReadAllText($csr); Where = $provider }
         }
     }
     throw 'Windows could not make a key for this PC (certreq failed). Make sure PowerShell was opened as administrator, then try again.'
