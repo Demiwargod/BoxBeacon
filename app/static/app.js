@@ -1056,7 +1056,9 @@ function drawTypes(message) {
   const unsure = types.devices.filter((d) => !d.sure && !d.chosen);
   const row = (d, guess) => `<div class="type-row"><div><b>${esc(d.name)}</b>
       <span class="sub">${esc([d.how, d.model, d.address].filter(Boolean).join(" · "))}</span></div>
-      <select class="pick ${guess ? "guess" : ""}" data-type-for="${esc(d.id)}" aria-label="Type for ${esc(d.name)}">${typeOptions(d.type, !guess)}</select>
+      <select class="pick ${guess ? "guess" : ""}" data-type-for data-was="${guess ? "" : esc(d.type)}" aria-label="Type for ${esc(d.name)}">${typeOptions(d.type, !guess)}</select>
+      <input class="pick short" type="text" maxlength="5" data-short-for value="${d.short_chosen ? esc(d.short) : ""}"
+        placeholder="${esc(d.short_auto)}" title="Short name in its bubble, up to 5 characters. Empty: ${esc(d.short_auto)}" aria-label="Short name for ${esc(d.name)}">
       <button type="button" class="btn ${guess ? "primary" : ""}" data-type-save="${esc(d.id)}">${guess ? "Use this" : "Save"}</button></div>`;
   const needs = unsure.length
     ? unsure.map((d) => row(d, true)).join("")
@@ -1069,7 +1071,8 @@ function drawTypes(message) {
   const catalogue = types.catalogue.map((c) => `<tr><td><b>${esc(c.maker)}</b></td><td>${esc(c.examples)}</td><td>${esc(typeLabel(c.type))}</td><td class="sub">${esc(c.how)}</td></tr>`).join("");
   section.innerHTML = `<h3 id="types-title">Device types ${unsure.length ? pill("warn", `${unsure.length} to check`) : ""}</h3>
     <div class="sorted-sum"><b>${types.devices.length - unsure.length} of ${types.devices.length}</b>
-      <span>devices sorted into tabs by themselves. Anything Box Beacon wasn't sure about is below with its best guess: pick a type and it's remembered.</span></div>
+      <span>devices sorted into tabs by themselves. Anything Box Beacon wasn't sure about is below with its best guess: pick a type and it's remembered.
+        The small box beside each type is the short name in its bubble on the Overview (up to 5 characters); leave it empty for the one shown in grey.</span></div>
     <p class="note result" role="status" data-result="types"></p>
     <div><b style="font-size:13.5px">Needs a type</b>${needs}</div>
     <div class="form"><label>Change any device <input type="text" id="type-find" value="${esc(keep)}" placeholder="Find a device by name or address" autocomplete="off"></label>
@@ -1443,9 +1446,19 @@ document.getElementById("settings").addEventListener("click", (ev) => {
   const typeSave = ev.target.closest("[data-type-save]");
   if (typeSave) {
     const id = typeSave.dataset.typeSave;
-    const choice = document.querySelector(`[data-type-for="${CSS.escape(id)}"]`).value;
-    typeAction("PUT", `/api/device-types/devices/${encodeURIComponent(id)}`, { type: choice },
-      choice === "auto" ? `${pill("ok", "Saved")} Sorted automatically again.` : `${pill("ok", "Saved")} Moved to ${esc(typeLabel(choice))}.`);
+    // Read this row's own boxes: the same device can be listed twice (Needs a type, and a search).
+    const row = typeSave.closest(".type-row");
+    const pick = row.querySelector("[data-type-for]");
+    const choice = pick.value;
+    const short = row.querySelector("[data-short-for]").value.trim();
+    // Only send the type when it was picked or changed, so changing just the short name
+    // never pins a device that Box Beacon is sorting by itself.
+    const body = { short };
+    if (choice !== pick.dataset.was) body.type = choice;
+    const moved = !("type" in body) ? `${pill("ok", "Saved")}`
+      : choice === "auto" ? `${pill("ok", "Saved")} Sorted automatically again.` : `${pill("ok", "Saved")} Moved to ${esc(typeLabel(choice))}.`;
+    typeAction("PUT", `/api/device-types/devices/${encodeURIComponent(id)}`, body,
+      moved + (short ? ` Its bubble shows ${esc(short.toUpperCase())}.` : " Its bubble uses the automatic short name."));
   }
   const ruleRemove = ev.target.closest("[data-rule-remove]");
   if (ruleRemove) typeAction("DELETE", `/api/device-types/rules/${ruleRemove.dataset.ruleRemove}`, null, `${pill("ok", "Removed")}`);

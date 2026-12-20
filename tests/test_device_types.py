@@ -3,7 +3,9 @@ Tests for device types and areas (app/device_types.py) and the Device types
 settings: which tab each device goes in, and how people can change it.
 """
 
-from app.device_types import TYPES, area_of, sort_device
+import pytest
+
+from app.device_types import TYPES, area_of, check_short, short_name, sort_device
 from app.models import Check, Device, Status
 
 NONE = {"assign": {}, "rules": []}
@@ -91,3 +93,50 @@ def test_choose_a_type_and_add_a_rule(client, auth):
     assert client.delete("/api/device-types/rules/0", headers=auth).status_code == 404
     backup = client.get("/api/settings/backup", headers=auth).text
     assert "## Device types" in backup
+
+
+# ------------------------------------------------------------------ short names in the bubbles
+@pytest.mark.parametrize("name, short", [
+    ("NAS1", "NAS1"),                 # short enough already
+    ("Main office PC", "MO PC"),      # initials, with well-known words kept whole
+    ("BarNAS 1", "BNAS1"),
+    ("BarNAS1", "BNAS1"),             # split where small letters meet capitals and digits
+    ("File server", "FS"),
+    ("Warehouse AP", "W AP"),
+    ("NAS10 Backup", "NAS10"),
+    ("Home Assistant", "HA"),
+    ("", "?"),
+])
+def test_short_names_are_made_from_the_name(name, short):
+    assert short_name(name) == short
+    assert len(short_name(name)) <= 5
+
+
+def test_short_names_typed_in_settings_are_checked():
+    assert check_short(" mo  pc ") == "MO PC"
+    for bad in ("TOOLONG", "a/b", "", "   "):
+        with pytest.raises(ValueError, match="1 to 5"):
+            check_short(bad)
+
+
+def test_choose_a_short_name_for_a_bubble(client, auth):
+    from app.main import store
+
+    store.upsert(device("Main office PC", ident="checks:mopc"))
+    state = client.get("/api/state", headers=auth).json()
+    assert next(d for d in state["devices"] if d["id"] == "checks:mopc")["short"] == "MO PC"
+
+    answer = client.put("/api/device-types/devices/checks:mopc", headers=auth, json={"short": "boss"})
+    row = next(d for d in answer.json()["devices"] if d["id"] == "checks:mopc")
+    assert (row["short"], row["short_auto"], row["short_chosen"]) == ("BOSS", "MO PC", True)
+    state = client.get("/api/state", headers=auth).json()
+    assert next(d for d in state["devices"] if d["id"] == "checks:mopc")["short"] == "BOSS"
+    assert "| Main office PC | BOSS |" in client.get("/api/settings/backup", headers=auth).text
+
+    bad = client.put("/api/device-types/devices/checks:mopc", headers=auth, json={"short": "much too long"})
+    assert bad.status_code == 400 and "1 to 5" in bad.json()["detail"]
+    assert client.put("/api/device-types/devices/checks:mopc", headers=auth, json={}).status_code == 400
+    client.put("/api/device-types/devices/checks:mopc", headers=auth, json={"short": ""})
+    state = client.get("/api/state", headers=auth).json()
+    assert next(d for d in state["devices"] if d["id"] == "checks:mopc")["short"] == "MO PC"
+

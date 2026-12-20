@@ -92,7 +92,7 @@ from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
 from .entra import COOKIE, SESSION_SECONDS, EntraSignIn, Sessions, SignInRefused
-from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, sort_device
+from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, short_name, sort_device
 from .hardware import build_pc_device
 from .local_tls import LocalCertificates
 from .port_listener import PortListener
@@ -637,7 +637,8 @@ def state_payload() -> dict:
         "stages": {name: sum(r[3] == name for r in rows) for name in STAGE_RANK},
         "timing": cfg["timing"],
         "devices": [
-            {**device.to_dict(), "type": kind.type, "type_label": TYPES[kind.type][0], "area": area, "stage": st,
+            {**device.to_dict(), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
+             "area": area, "stage": st,
              "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": is_down(device)}
             for device, kind, area, st, since, crit_since in rows
         ],
@@ -839,6 +840,11 @@ async def updater_report(request: Request):
 
 
 # ------------------------------------------------------------------ device types
+def short_of(device) -> str:
+    """The short name in a device's bubble: yours from Settings, or Box Beacon's own."""
+    return settings.values["device_types"].get("short", {}).get(device.id) or short_name(device.name)
+
+
 def device_types_view() -> dict:
     """What Settings → Device types shows: every device with its type and why, the lists, and your rules."""
     chosen = settings.values["device_types"]["assign"]
@@ -846,6 +852,8 @@ def device_types_view() -> dict:
     for device, kind, area, _, _, _ in classified():
         devices.append({"id": device.id, "name": device.name, "type": kind.type, "how": kind.how, "sure": kind.sure,
                         "chosen": device.id in chosen, "area": area, "address": address_of(device),
+                        "short": short_of(device), "short_auto": short_name(device.name),
+                        "short_chosen": device.id in settings.values["device_types"].get("short", {}),
                         "model": device.info.get("Model", "")})
     return {
         "areas": [{"key": k, "label": label, "icon": icon} for k, (label, icon) in AREAS.items()],
@@ -864,12 +872,21 @@ async def get_device_types():
 
 @app.put("/api/device-types/devices/{dev_id:path}")
 async def choose_device_type(dev_id: str, request: Request):
-    """Put a device in a type of your choice; send type "auto" to give it back to automatic sorting."""
+    """Put a device in a type of your choice, and/or give it a short name for its bubble.
+
+    {"type": "camera"} or "auto" for automatic sorting; {"short": "MO PC"} or "" for the automatic short name.
+    """
     body = await json_object(request)
-    if dev_id not in store.devices and dev_id not in settings.values["device_types"]["assign"]:
+    saved = settings.values["device_types"]
+    if dev_id not in store.devices and dev_id not in saved["assign"] and dev_id not in saved.get("short", {}):
         raise HTTPException(404, "That device isn't there any more. Close Settings and open it again.")
+    if "type" not in body and "short" not in body:
+        raise HTTPException(400, 'Send {"type": "camera"} and/or {"short": "MO PC"}.')
     try:
-        settings.set_device_type(dev_id, body.get("type"), TYPES)
+        if "short" in body:
+            settings.set_short_name(dev_id, body.get("short"))
+        if "type" in body:
+            settings.set_device_type(dev_id, body.get("type"), TYPES)
     except ValueError as problem:
         raise HTTPException(400, str(problem))
     return device_types_view()

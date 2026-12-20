@@ -54,7 +54,7 @@ DEFAULTS = {
         "ignore": ["sensor.*_firmware"],  # entity patterns to leave out of the count
     },
     # Settings → Device types: a type chosen for a device (device id -> type), and your own rules.
-    "device_types": {"assign": {}, "rules": []},
+    "device_types": {"assign": {}, "rules": [], "short": {}},
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
     "wall": {"enabled": False, "secret": "", "frame_from": []},
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
@@ -310,6 +310,19 @@ class Settings:
             raise ValueError("Choose one of the types in the list.")
         self.save()
 
+    def set_short_name(self, device_id: str, text: str | None) -> None:
+        """Give one device your own short name for its bubble, or "" for the automatic one."""
+        from .device_types import check_short
+
+        short = self.values["device_types"].setdefault("short", {})
+        if text in (None, "", "auto"):
+            short.pop(device_id, None)
+        else:
+            if len(short) >= 2000 and device_id not in short:
+                raise ValueError("That's a lot of short names. Rename some devices instead.")
+            short[str(device_id)[:200]] = check_short(text)
+        self.save()
+
     def add_type_rule(self, field: str, value: str, type_key: str, fields: dict, types: dict, limit: int) -> None:
         """Add one of your own rules, e.g. name contains "cam" goes in Cameras."""
         value = str(value or "").strip()
@@ -481,7 +494,7 @@ class Settings:
             lines.append("Not set up in Settings.")
         lines += ["", "## Device types", ""]
         chosen, rules = self.values["device_types"]["assign"], self.values["device_types"]["rules"]
-        if chosen or rules:
+        if chosen or rules or self.values["device_types"].get("short"):
             if rules:
                 lines += ["Your rules, first match wins:", "", "| Looks at | For | Goes in |", "| --- | --- | --- |"]
                 lines += [f"| {cell(r['field'].replace('_', ' '))} | {cell(r['value'])} | {cell(r['type'])} |" for r in rules]
@@ -489,6 +502,10 @@ class Settings:
             if chosen:
                 lines += ["Types you chose:", "", "| Device | Type |", "| --- | --- |"]
                 lines += [f"| {cell((names or {}).get(dev_id, dev_id))} | {cell(t)} |" for dev_id, t in chosen.items()]
+        shorts = self.values["device_types"].get("short", {})
+        if shorts:
+            lines += ["", "Short names you chose for the bubbles:", "", "| Device | Short name |", "| --- | --- |"]
+            lines += [f"| {cell((names or {}).get(dev_id, dev_id))} | {cell(t)} |" for dev_id, t in shorts.items()]
         else:
             lines.append("Everything is sorted automatically.")
         lines += ["", "## Wall screen", "",

@@ -9,6 +9,18 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Short names in the bubbles: every bubble on the Overview and the wall
+  screen shows a short name of up to 5 characters, such as MO PC for "Main
+  office PC". Box Beacon makes one from each device's name; choose your own
+  in Settings → Device types. Short names are in the settings backup.
+
+### Fixed
+
+- Settings → Device types: saving a device that was listed twice (under Needs
+  a type and in a search) now always saves the row you pressed.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added

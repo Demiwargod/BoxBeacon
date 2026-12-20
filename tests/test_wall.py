@@ -28,7 +28,7 @@ SAMPLE_STATE = {
                "types": [{"key": "switch"}], "history": [0, 5], "uptime": 50.0}],
     "devices": [
         {"id": "unifi:unifi:aa-bb-cc-dd-ee-ff", "name": "Office switch", "type": "switch", "type_label": "Switches",
-         "area": "network", "stage": "down", "since": 100.0, "scale": 2, "down": True,
+         "short": "OS", "area": "network", "stage": "down", "since": 100.0, "scale": 2, "down": True,
          "summary": "Connection – Offline", "info": {"IP": "192.168.1.2", "MAC": "aa:bb:cc:dd:ee:ff"},
          "checks": [{"name": "Connection"}], "notes": ["secret note"], "gauges": [], "source": "unifi:unifi"},
     ],
@@ -101,7 +101,7 @@ def test_wall_shows_names_and_colours_only():
     with wall_client() as wall:
         view = wall.get("/wall/s3cret-part/state").json()
     device = view["devices"][0]
-    assert set(device) == {"key", "name", "type", "type_label", "area", "stage", "since", "scale"}
+    assert set(device) == {"key", "name", "short", "type", "type_label", "area", "stage", "since", "scale"}
     assert device["name"] == "Office switch" and device["stage"] == "down"
     text = str(view)
     for private in ("192.168.1.2", "aa-bb-cc", "aa:bb:cc", "Offline", "secret note", "admin", "unifi"):

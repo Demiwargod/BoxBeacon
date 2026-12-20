@@ -285,7 +285,9 @@ Open **Settings → Device types** to check:
 - **Your own rules** – for example *Name contains "cam" → Cameras*, or *Address starts with "192.168.20." → Phones*. Rules win over Box Beacon's own guesses; a type you choose for one device wins over both.
 - **How Box Beacon recognises devices** shows the list of makers and models it knows.
 
-Device types are part of the free edition.
+**Short names.** Each bubble on the Overview and the wall screen shows a short name of up to 5 characters, so you can tell what it is at a glance. Box Beacon makes one from the device's name: *Main office PC* becomes **MO PC**, *File server* becomes **FS**, and names that are short already, like *NAS1*, stay as they are. To choose your own, type it in the small box beside the device's type in **Settings → Device types** and press **Save** (letters, digits, spaces, dots and dashes; for example **BNAS1**). Empty the box and save to go back to Box Beacon's own, which is shown in grey. The full name is always shown when you hover over or tap a bubble.
+
+Device types and short names are part of the free edition.
 
 ## Wall screen
 
