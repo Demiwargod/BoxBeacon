@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-20
+
 ### Fixed
 - Adding a Windows PC with the secure agent failed with "The PC sent a
   certificate request Box Beacon can't read" on Windows PowerShell 5.1, which
