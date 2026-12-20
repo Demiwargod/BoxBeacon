@@ -9,6 +9,12 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Changed
+
+- An area's **All** tab no longer leaves empty space at the end of each type:
+  the next type's cards carry on in the same rows, still in tab order. Each
+  card already names its type, and the tabs above give the count of each.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

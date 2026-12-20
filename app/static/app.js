@@ -316,15 +316,11 @@ function renderArea(area, type) {
   if (!total) return `${head}<div class="empty-state">${searchText ? "Nothing here matches the search." : `Nothing here yet. ${HELP[area.key] || ""}`}</div>`;
   if (!devices.length) return `${head}<div class="empty-state">${dot("ok")} No problems in ${esc(title)}.</div>`;
   if (type) return `${head}<div class="cards">${devices.map((d) => card(d)).join("")}</div>`;
-  // "All" in an area: one group per type, in tab order.
-  return head + area.types
-    .map((t) => {
-      const members = devices.filter((d) => d.type === t.key);
-      return members.length
-        ? `<h3 class="group">${picture(t.icon, 18)} ${esc(t.label)} <span class="muted">${members.length}</span></h3>
-           <div class="cards">${members.map((d) => card(d)).join("")}</div>` : "";
-    })
-    .join("");
+  // "All" in an area: every card in one grid, type by type in tab order, so the next type's
+  // cards fill any space the one before leaves instead of starting a new row. Each card
+  // names its own type, and the tabs above give the count of each.
+  const inOrder = area.types.flatMap((t) => devices.filter((d) => d.type === t.key));
+  return `${head}<div class="cards">${inOrder.map((d) => card(d)).join("")}</div>`;
 }
 
 /** Search results from every area. */
