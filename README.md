@@ -233,7 +233,7 @@ The dashboard fits on a laptop screen (1366 × 768) without scrolling.
 | Software | Automation, Apps, Backups |
 | Other | Anything Box Beacon couldn't place |
 
-Open an area and a second, smaller row appears below it with the types in that area, in the same colour. **All** shows the whole area grouped by type. Only types you have devices of are shown. On a phone the top tabs show just their pictures, and the second row scrolls sideways.
+Open an area and a second, smaller row appears below it with the types in that area, in the same colour. **All** shows the whole area, type by type in the same order as the tabs, with no gaps: the next type carries on where the last one ends. Each card names its type. Only types you have devices of are shown. On a phone the top tabs show just their pictures, and the second row scrolls sideways.
 
 **The Overview** has three parts:
 
