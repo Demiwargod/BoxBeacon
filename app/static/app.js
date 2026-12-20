@@ -1115,7 +1115,31 @@ function wallAddress() {
   const local = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /\.(local|lan|internal)$/.test(host)
     || (!host.includes(".") && host !== "localhost");
   const shownHost = local ? host : "BOX-BEACON-ADDRESS";
-  return { local, link: `http://${shownHost}:${wall.port}${wall.path}` };
+  // The HTTPS address must use a name or IP address in Box Beacon's certificate.
+  const secureHost = wall.https_addresses.includes(host) ? host : (wall.https_addresses[0] || shownHost);
+  const bracket = (h) => (h.includes(":") ? `[${h}]` : h);
+  return { local, link: `http://${shownHost}:${wall.port}${wall.path}`,
+           secure: `https://${bracket(secureHost)}:${wall.https_port}${wall.path}` };
+}
+
+/** The part of the wall screen's Settings that lets pages such as Home Assistant show it. */
+function wallFramesPart() {
+  const list = wall.frame_from;
+  const suggest = wall.home_assistant && !list.includes(wall.home_assistant)
+    ? `<button type="button" class="btn" data-wall-frame-add="${esc(wall.home_assistant)}">Add Home Assistant (${esc(wall.home_assistant)})</button>` : "";
+  const https = !wall.https_on
+    ? `<p class="note">${pill("warn", "HTTPS off")} If that page is opened at an <code>https://</code> address, it can only show the wall screen over HTTPS too:
+        switch on the local HTTPS address in <a href="#" data-go-signin>Sign-in on site</a> first.</p>`
+    : wall.https_problem ? `<p class="note">${pill("crit", "Problem")} ${esc(wall.https_problem)}</p>` : "";
+  return `<b class="wall-sub">Show it inside another page</b>
+    <p class="note">Other pages can't show the wall screen inside themselves unless you name them here, for example a
+      Home Assistant dashboard with a <b>Webpage</b> card. One per line: an address with its port, such as
+      <code>192.168.10.101:8123</code>. ${list.length ? "" : "None yet."}</p>
+    <div class="form"><label>Pages allowed to show the wall screen
+      <textarea id="wall-frames" rows="3" spellcheck="false" placeholder="192.168.10.101:8123">${esc(list.join("\n"))}</textarea></label></div>
+    ${https}
+    <p class="note result" role="status" data-result="wall-frames"></p>
+    <div class="buttons">${suggest}<button type="button" class="btn primary" data-wall-frames>Save pages</button></div>`;
 }
 
 /** Fetch the wall screen's state and draw that part of Settings. */
@@ -1152,13 +1176,19 @@ function drawWall(message) {
       ? `<table class="type-table"><thead><tr><th>Screen</th><th>Address</th><th>Last seen</th></tr></thead><tbody>
           ${wall.screens.map((s) => `<tr><td>${esc(s.browser)}</td><td>${esc(s.address)}</td><td>${ago(s.seen)}</td></tr>`).join("")}</tbody></table>`
       : `<p class="note">No screen has opened it in the last day.</p>`;
+    const { secure } = wallAddress();
+    const secureBox = wall.https_running
+      ? `<div class="form"><label>Or over HTTPS, for pages at an https:// address (the screen must trust Box Beacon's certificate)
+          <input type="text" id="wall-link-https" readonly value="${esc(secure)}" spellcheck="false"></label></div>` : "";
     section.innerHTML = `<h3 id="wall-title">Wall screen ${state}</h3>
       ${wall.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(wall.problem)}</p>` : ""}
       <div class="form"><label>Open this address on the TV or screen
         <input type="text" id="wall-link" readonly value="${esc(link)}" spellcheck="false"></label></div>
+      ${secureBox}
       <p class="note">${local ? "Tap the box to select it." : `You opened this dashboard from outside your network, so use your Box Beacon's address on your local network in place of <code>BOX-BEACON-ADDRESS</code> (for example 192.168.1.10).`}
         Keep the address to yourself: anyone on your network who has it can look.</p>
       <b class="wall-sub">Screens seen in the last day</b>${screens}
+      ${wallFramesPart()}
       ${safety}
       <p class="note result" role="status" data-result="wall">${message || ""}</p>
       <div class="buttons">
@@ -1183,6 +1213,25 @@ async function wallButton(button) {
   } catch (err) {
     const result = document.querySelector('[data-result="wall"]');
     if (result) result.innerHTML = `${pill("crit", "Not changed")} ${esc(err.message)}. Try again, or restart Box Beacon.`;
+  }
+}
+
+/** Save the pages allowed to show the wall screen. `add` puts one more on the list first. */
+async function saveWallFrames(add) {
+  const box = document.getElementById("wall-frames");
+  // One per line (commas also work). Spaces are kept, so a mistyped entry is refused rather than split up.
+  const allowed = box.value.split(/[\n,]+/).map((line) => line.trim()).filter(Boolean);
+  if (add && !allowed.includes(add)) allowed.push(add);
+  const result = document.querySelector('[data-result="wall-frames"]');
+  try {
+    wall = await agentRequest("PUT", "/api/wall/frames", { allowed });
+    drawWall();
+    const shown = document.querySelector('[data-result="wall-frames"]');
+    shown.innerHTML = wall.frame_from.length
+      ? `${pill("ok", "Saved")} ${esc(wall.frame_from.join(", "))} can show the wall screen. Reload that page to see it.`
+      : `${pill("ok", "Saved")} No other page can show the wall screen.`;
+  } catch (err) {
+    if (result) result.innerHTML = `${pill("crit", "Not saved")} ${esc(err.message)}`;
   }
 }
 
@@ -1412,6 +1461,15 @@ document.getElementById("settings").addEventListener("click", (ev) => {
   if (ev.target.classList?.contains("copy")) ev.target.select();
   const wallPressed = ev.target.closest("[data-wall]");
   if (wallPressed) wallButton(wallPressed);
+  const framesSave = ev.target.closest("[data-wall-frames]");
+  if (framesSave) saveWallFrames();
+  const frameAdd = ev.target.closest("[data-wall-frame-add]");
+  if (frameAdd) saveWallFrames(frameAdd.dataset.wallFrameAdd);
+  const goSignin = ev.target.closest("[data-go-signin]");
+  if (goSignin) {
+    ev.preventDefault();
+    document.getElementById("settings-signin")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   if (ev.target.id === "wall-link") ev.target.select();
   const pcButtonPressed = ev.target.closest("[data-pc-rename], [data-pc-remove], [data-pc-code]");
   if (pcButtonPressed) pcButton(pcButtonPressed);

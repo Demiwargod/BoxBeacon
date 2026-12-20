@@ -42,6 +42,7 @@ Endpoints:
   Wall screen (Settings → Wall screen; the screen itself uses its own port, see app/wall.py):
     GET    /api/wall                  what Settings → Wall screen shows
     PUT    /api/wall                  switch it on or off: {"enabled": true}
+    PUT    /api/wall/frames           pages allowed to show it inside themselves: {"allowed": ["192.168.10.101:8123"]}
     POST   /api/wall/new-address      replace its secret address, cutting off every screen
 
   Secure Windows agents (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
@@ -84,7 +85,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .agent_listener import AgentListener, build_app
-from .wall import Screens, WallListener, build_wall_app, wall_view
+from .wall import Screens, WallListener, build_wall_app, check_frame_host, wall_view
 from .agents import ID_PATTERN, build_device
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector
@@ -137,8 +138,14 @@ listener = AgentListener(secure, build_app(secure, store_pc_report),
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
 # port screens use on your network, which docker-compose.yml maps to it.
 screens = Screens()
-wall_listener = WallListener(build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload()), screens),
-                             port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
+wall_app = build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload()), screens,
+                          lambda: settings.values["wall"]["frame_from"])
+wall_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
+# The same wall screen over HTTPS (8445 inside Docker), for pages opened at an https://
+# address, such as Home Assistant, which browsers won't let show a plain http:// page.
+# It uses the local HTTPS certificate, so it only opens while that is switched on.
+wall_https_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_WALL_HTTPS_LISTEN_PORT") or 8445),
+                                   name="wall-https", env_hint="BOXBEACON_WALL_HTTPS_PORT")
 
 
 # ------------------------------------------------------------------ background loops
@@ -283,9 +290,7 @@ async def lifespan(_app: FastAPI):
 
     await apply_settings()
     await listener.start()
-    if settings.values["wall"]["enabled"]:
-        await wall_listener.start()
-    await start_https()
+    await start_https()  # also opens the wall screen's ports, when it's switched on
     watchdog = asyncio.create_task(agent_watchdog())
     renewer = asyncio.create_task(https_watch())
     yield
@@ -293,6 +298,7 @@ async def lifespan(_app: FastAPI):
     renewer.cancel()
     await listener.stop()
     await wall_listener.stop()
+    await wall_https_listener.stop()
     await https_listener.stop()
     for task in collector_tasks.values():
         task.cancel()
@@ -322,20 +328,41 @@ def apply_entra() -> None:
 
 
 async def start_https() -> None:
-    """Open (or close) the local HTTPS port to match Settings, with a current certificate."""
+    """Open (or close) the local HTTPS port to match Settings, with a current certificate.
+
+    The wall screen's ports are opened or closed here too, because its HTTPS port
+    uses the same certificate.
+    """
     https = settings.values["https"]
+    tls = None
     if https["enabled"] and https["addresses"]:
         try:
             tls = await asyncio.to_thread(certificates.context, https["addresses"])
         except (OSError, ValueError) as problem:
             await https_listener.stop()
             https_listener.problem = f"The certificate couldn't be made ({problem}). Check the data folder can be written."
-            return
-        await https_listener.start(tls)
+        else:
+            await https_listener.start(tls)
     else:
         await https_listener.stop()
         https_listener.problem = ""
     apply_entra()
+    await start_wall(tls)
+
+
+async def start_wall(tls=None) -> None:
+    """Open the wall screen's ports to match Settings: plain always, HTTPS when there's a certificate."""
+    if not settings.values["wall"]["enabled"]:
+        await wall_listener.stop()
+        await wall_https_listener.stop()
+        return
+    if not wall_listener.running:
+        await wall_listener.start()
+    if tls is not None:
+        await wall_https_listener.start(tls)  # restarted, so a renewed certificate is used
+    else:
+        await wall_https_listener.stop()
+        wall_https_listener.problem = ""
 
 
 async def https_watch() -> None:
@@ -1029,12 +1056,26 @@ async def bad_json(_request: Request, exc: ValueError):
 
 
 # ------------------------------------------------------------------ wall screen (Settings)
+def home_assistant_host() -> str:
+    """Home Assistant's address and port from Settings, offered as a page allowed to show the wall screen."""
+    try:
+        return check_frame_host(settings.values["homeassistant"]["url"])
+    except ValueError:
+        return ""
+
+
 def wall_settings_view() -> dict:
-    """What Settings → Wall screen shows: on or off, its address, and the screens using it."""
-    on = settings.values["wall"]["enabled"]
+    """What Settings → Wall screen shows: on or off, its addresses, who may show it, and the screens using it."""
+    on, https = settings.values["wall"]["enabled"], settings.values["https"]
     return {"enabled": on, "running": wall_listener.running, "problem": wall_listener.problem if on else "",
             "port": int(os.environ.get("BOXBEACON_WALL_PORT") or 8082),
+            "https_port": int(os.environ.get("BOXBEACON_WALL_HTTPS_PORT") or 8445),
+            "https_on": https["enabled"], "https_running": wall_https_listener.running,
+            "https_problem": wall_https_listener.problem if on and https["enabled"] else "",
+            "https_addresses": https["addresses"],
             "path": f"/wall/{settings.wall_secret()}/" if on else "",
+            "frame_from": settings.values["wall"]["frame_from"],
+            "home_assistant": home_assistant_host(),
             "screens": screens.recent() if on else []}
 
 
@@ -1050,11 +1091,20 @@ async def switch_wall(request: Request):
     if not isinstance(body.get("enabled"), bool):
         raise HTTPException(400, 'Send {"enabled": true} or {"enabled": false}.')
     settings.set_wall(body["enabled"])
-    if body["enabled"]:
-        await wall_listener.start()
-    else:
-        await wall_listener.stop()
+    await start_https()  # opens or closes both wall screen ports
+    if not body["enabled"]:
         screens.clear()
+    return wall_settings_view()
+
+
+@app.put("/api/wall/frames")
+async def wall_frames(request: Request):
+    """Choose the pages allowed to show the wall screen inside themselves, such as Home Assistant."""
+    body = await json_object(request)
+    try:
+        settings.set_wall_frames(body.get("allowed"))
+    except ValueError as problem:
+        raise HTTPException(400, str(problem))
     return wall_settings_view()
 
 

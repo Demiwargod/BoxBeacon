@@ -41,6 +41,8 @@ WALL_PORT = _free_port()
 os.environ["BOXBEACON_WALL_PORT"] = os.environ["BOXBEACON_WALL_LISTEN_PORT"] = str(WALL_PORT)
 HTTPS_PORT = _free_port()
 os.environ["BOXBEACON_HTTPS_PORT"] = os.environ["BOXBEACON_HTTPS_LISTEN_PORT"] = str(HTTPS_PORT)
+WALL_HTTPS_PORT = _free_port()
+os.environ["BOXBEACON_WALL_HTTPS_PORT"] = os.environ["BOXBEACON_WALL_HTTPS_LISTEN_PORT"] = str(WALL_HTTPS_PORT)
 
 TOKEN_HEADER = {"Authorization": "Bearer test-agent-token"}
 

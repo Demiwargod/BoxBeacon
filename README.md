@@ -309,7 +309,26 @@ No login is needed to look at it, because a TV can't sign in. To keep it safe, i
 
 Settings lists the screens that opened it in the last day, so you can see if one you don't recognise has. **Switch off** closes its port; screens showing it then say it has been switched off.
 
-The wall screen is part of the free edition.
+### Showing it inside Home Assistant or another page
+
+Other pages can't show the wall screen inside themselves (in an *iframe*) unless you name them: until then the browser shows a broken-page picture where the wall screen should be. To show it on a Home Assistant dashboard:
+
+1. In **Settings → Wall screen**, under **Show it inside another page**, type Home Assistant's address with its port, for example `192.168.10.101:8123`, one per line, and press **Save pages**. If Home Assistant is already connected in Settings, press **Add Home Assistant** instead. Add each name you open Home Assistant by, such as `homeassistant.local:8123`.
+2. In Home Assistant, add a **Webpage** card with the wall screen's address:
+
+   ```yaml
+   type: iframe
+   url: http://192.168.10.50:8082/wall/Xy7…/
+   aspect_ratio: 100%
+   ```
+
+3. Reload the Home Assistant page.
+
+**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. Switch on the local HTTPS address in **Settings → Sign-in on site** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`; it is only open while the wall screen and the local HTTPS address are both switched on. **Never point a Cloudflare tunnel or a router port-forward at it.**
+
+Either way the wall screen still only answers screens on your local network, so a Home Assistant dashboard opened from outside (for example through Home Assistant Cloud) shows the "only works on site" message in its place.
+
+The wall screen, showing it in other pages and its HTTPS address are part of the free edition.
 
 ## Remote access
 

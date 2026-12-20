@@ -17,7 +17,8 @@ What it does:
         days, the most Apple devices accept, and is replaced by itself 30 days
         before it runs out, or straight away when the addresses change.
 
-What uses it: app/main.py, to open the local HTTPS port (8444).
+What uses it: app/main.py, to open the local HTTPS port (8444) and the wall
+screen's HTTPS port (8445).
 What it needs: the cryptography library (installed with PyJWT[crypto]).
 """
 
