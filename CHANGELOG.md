@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-20
+
 ### Changed
 
 - An area's **All** tab no longer leaves empty space at the end of each type:
