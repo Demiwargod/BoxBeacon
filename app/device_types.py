@@ -188,3 +188,56 @@ def sort_device(device: Device, choices: dict) -> Sorted:
 
 def area_of(type_key: str) -> str:
     return TYPES.get(type_key, TYPES["other"])[1]
+
+
+# ------------------------------------------------------------------ short names for the bubbles
+SHORT_MAX = 5
+# Words kept whole in a short name, because people know them better than an initial.
+KEEP_WHOLE = {"PC", "NAS", "AP", "UPS", "DNS", "TV", "NVR", "DVR", "HA", "PI", "VM", "CCTV", "WAN", "LAN",
+              "DC", "SQL", "WIFI", "IOT", "POE", "VPN"}
+SHORT_ALLOWED = re.compile(r"^[A-Z0-9 .-]{1,5}$")
+
+
+def short_name(name: str) -> str:
+    """Up to 5 characters for a device's bubble, made from its name.
+
+    Short names are kept as they are ("NAS1"). Longer ones become the first
+    letter of each word, keeping well-known words (PC, NAS, UPS...) and numbers
+    whole: "Main office PC" -> "MO PC", "BarNAS 1" -> "BNAS1", "File server" -> "FS".
+    """
+    text = re.sub(r"[^A-Za-z0-9 ._-]", " ", str(name or "")).strip()
+    if not text:
+        return "?"
+    if len(text) <= SHORT_MAX:
+        return text.upper()
+    # Split into words, and also where small letters meet capitals or digits: "BarNAS1" -> Bar NAS 1.
+    parts: list[str] = []
+    for word in re.split(r"[\s._-]+", text):
+        parts += re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", word)
+    groups: list[str] = []
+    for part in parts:
+        upper = part.upper()
+        if upper in KEEP_WHOLE or part.isdigit():
+            groups.append(upper)
+        elif groups and not (groups[-1] in KEEP_WHOLE or groups[-1].isdigit()):
+            groups[-1] += upper[0]  # initials run together: "Main office" -> "MO"
+        else:
+            groups.append(upper[0])
+    spaced = " ".join(groups)
+    if len(spaced) <= SHORT_MAX:
+        return spaced
+    joined = "".join(groups)
+    if len(joined) <= SHORT_MAX:
+        return joined
+    # Too long: keep a number at the end if there is one, it's usually what tells devices apart.
+    digits = re.search(r"\d+$", joined)
+    tail = digits.group(0)[:SHORT_MAX - 1] if digits else ""
+    return joined[:SHORT_MAX - len(tail)] + tail
+
+
+def check_short(text: str) -> str:
+    """Check a short name typed in Settings: 1 to 5 letters, digits, spaces, dots or dashes."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip().upper()
+    if not SHORT_ALLOWED.match(text):
+        raise ValueError("A short name is 1 to 5 letters or digits (spaces, dots and dashes are fine), e.g. MO PC.")
+    return text

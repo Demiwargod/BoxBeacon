@@ -150,7 +150,7 @@ def wall_view(state: dict) -> dict:
     later stays off the wall unless it is added here on purpose.
     """
     devices = [
-        {"key": short_key(d["id"]), "name": d["name"], "type": d["type"], "type_label": d["type_label"],
+        {"key": short_key(d["id"]), "name": d["name"], "short": d["short"], "type": d["type"], "type_label": d["type_label"],
          "area": d["area"], "stage": d["stage"], "since": d["since"], "scale": d["scale"]}
         for d in state["devices"]
     ]

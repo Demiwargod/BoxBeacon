@@ -93,7 +93,7 @@ function layout(devices, R, idOf) {
 }
 
 /** Text that fits inside a circle of radius r: the font size for this many characters. */
-const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.7 * r) / (0.6 * Math.max(chars, 1))));
+const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.75 * r) / (0.62 * Math.max(chars, 1))));
 
 /**
  * The circle itself, as SVG. Used by the dashboard and the wall screen.
@@ -112,14 +112,24 @@ function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", 
       ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${colour}" stroke-width="3"/>
          <circle cx="${x}" cy="${y}" r="${r + 8}" fill="none" stroke="${colour}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 4"/>`
       : RANK[d.stage] >= RANK.warn ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="${colour}" fill-opacity=".16"/>` : "";
+    // Every bubble big enough to read shows its short name (up to 5 characters, see Settings → Device types).
+    // Dark text on amber, white on the other colours, so it can always be read.
+    const short = d.short || "";
+    const ink = d.stage === "warn" ? "#0b0b0b" : "#fff";
     let label = "";
     if (d.stage === "down") {
       label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>
-               <text x="${x}" y="${y + r / 2.6}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 4.2).toFixed(1)}" font-weight="600" fill="#fff">${esc(d.name)}</text>`;
+               <text x="${x}" y="${y + r / 2.6}" text-anchor="middle" font-size="${fit(r, short.length, r / 3.4).toFixed(1)}" font-weight="700" fill="#fff">${esc(short)}</text>`;
     } else if ((d.stage === "crit" || d.stage === "purple") && r >= 16) {
       const how = d.since ? lasted(d.since) : "";
-      label = `<text x="${x}" y="${y - 1}" text-anchor="middle" font-size="${fit(r, d.name.length, r / 3).toFixed(1)}" font-weight="700" fill="#fff">${esc(d.name)}</text>
+      label = `<text x="${x}" y="${y - 1}" text-anchor="middle" font-size="${fit(r, short.length, r / 2.6).toFixed(1)}" font-weight="700" fill="#fff">${esc(short)}</text>
                <text x="${x}" y="${y + r / 3}" text-anchor="middle" font-size="${fit(r, how.length, r / 4.4).toFixed(1)}" fill="#fff" fill-opacity=".9">${esc(how)}</text>`;
+    } else if (short && r >= 9) {
+      const size = fit(r, short.length, r / 1.9);
+      // In the smallest bubbles even the smallest readable size can be too wide for 5 bold letters,
+      // so squeeze the letters to fit inside the bubble instead of spilling over its edge.
+      const squeeze = 0.7 * size * short.length > 1.55 * r ? ` textLength="${(1.55 * r).toFixed(1)}" lengthAdjust="spacingAndGlyphs"` : "";
+      label = `<text x="${x}" y="${y}" dy=".35em" text-anchor="middle" font-size="${size.toFixed(1)}" font-weight="700" fill="${ink}"${squeeze}>${esc(short)}</text>`;
     }
     const problem = RANK[d.stage] >= RANK.warn;
     const words = `${d.name}: ${WORD[d.stage]}${d.since && problem ? ` for ${lasted(d.since)}` : ""}. ${describe(d)}`.trim();
