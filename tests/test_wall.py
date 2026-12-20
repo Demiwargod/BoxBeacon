@@ -13,7 +13,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.wall import Screens, build_wall_app, describe_browser, from_local_network, secret_matches, wall_view
+import ssl
+
+from app.wall import (Screens, build_wall_app, check_frame_host, describe_browser, from_local_network, headers_for,
+                      secret_matches, wall_view)
 
 ON_SITE = ("192.168.1.40", 50000)  # a TV on the local network
 
@@ -193,3 +196,90 @@ def test_real_wall_port_answers_on_site_and_refuses_loopback(client, auth):
         client.put("/api/wall", json={"enabled": False}, headers=auth)
     with pytest.raises(httpx.ConnectError):  # switched off: the port is closed
         httpx.get(f"http://127.0.0.1:{WALL_PORT}{path}state")
+
+
+# ------------------------------------------------------------------ showing it inside another page
+@pytest.mark.parametrize("typed, kept", [
+    ("192.168.10.101:8123", "192.168.10.101:8123"),
+    ("http://192.168.10.101:8123/lovelace/home", "192.168.10.101:8123"),   # a pasted address is tidied
+    ("HomeAssistant.local", "homeassistant.local"),
+    ("https://ha.office.lan", "ha.office.lan"),
+])
+def test_allowed_pages_are_tidied(typed, kept):
+    assert check_frame_host(typed) == kept
+
+
+@pytest.mark.parametrize("bad", ["", "192.168.10.101:99999", "ha local", "x; script-src *", "'self'", "*"])
+def test_allowed_pages_refuse_anything_that_isnt_an_address(bad):
+    with pytest.raises(ValueError, match="isn't an address"):
+        check_frame_host(bad)
+
+
+def test_no_page_can_show_it_until_one_is_named():
+    closed = headers_for([])
+    assert closed["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in closed["Content-Security-Policy"]
+    opened = headers_for(["192.168.10.101:8123", "homeassistant.local"])
+    assert "X-Frame-Options" not in opened
+    assert opened["Content-Security-Policy"].endswith(
+        "frame-ancestors 'self' http://192.168.10.101:8123 https://192.168.10.101:8123 "
+        "http://homeassistant.local:* https://homeassistant.local:*")
+
+
+def test_wall_port_sends_the_allowed_pages():
+    app = build_wall_app(lambda: "s3cret-part", lambda: wall_view(SAMPLE_STATE), Screens(), lambda: ["192.168.10.101:8123"])
+    answer = TestClient(app, client=ON_SITE).get("/wall/s3cret-part/")
+    assert answer.status_code == 200 and "X-Frame-Options" not in answer.headers
+    assert "frame-ancestors 'self' http://192.168.10.101:8123" in answer.headers["content-security-policy"]
+    assert wall_client().get("/wall/s3cret-part/").headers["x-frame-options"] == "DENY"
+
+
+def test_choose_pages_allowed_to_show_it(client, auth):
+    from app.main import settings
+
+    assert client.put("/api/wall/frames", json={"allowed": ["192.168.10.101:8123"]}).status_code == 401
+    old_ha = settings.values["homeassistant"]["url"]
+    settings.values["homeassistant"]["url"] = "http://192.168.10.101:8123"
+    try:
+        view = client.get("/api/wall", headers=auth).json()
+        assert view["frame_from"] == [] and view["home_assistant"] == "192.168.10.101:8123"
+        view = client.put("/api/wall/frames", headers=auth,
+                          json={"allowed": ["http://192.168.10.101:8123/lovelace", "192.168.10.101:8123", ""]}).json()
+        assert view["frame_from"] == ["192.168.10.101:8123"]
+        assert "Pages allowed to show the wall screen: 192.168.10.101:8123" in client.get("/api/settings/backup", headers=auth).text
+        bad = client.put("/api/wall/frames", headers=auth, json={"allowed": ["not an address"]})
+        assert bad.status_code == 400 and "isn't an address" in bad.json()["detail"]
+        assert client.get("/api/wall", headers=auth).json()["frame_from"] == ["192.168.10.101:8123"]
+        too_many = [f"10.0.0.{n}" for n in range(11)]
+        assert client.put("/api/wall/frames", headers=auth, json={"allowed": too_many}).status_code == 400
+    finally:
+        client.put("/api/wall/frames", headers=auth, json={"allowed": []})
+        settings.values["homeassistant"]["url"] = old_ha
+
+
+def test_wall_opens_over_https_only_while_local_https_is_on(client, auth):
+    from tests.conftest import WALL_HTTPS_PORT, WALL_PORT
+
+    local = _local_address()
+    addresses = "127.0.0.1" + (f"\n{local}" if local else "")
+    path = client.put("/api/wall", json={"enabled": True}, headers=auth).json()["path"]
+    try:
+        view = client.get("/api/wall", headers=auth).json()
+        assert view["running"] and not view["https_on"] and not view["https_running"]
+        client.put("/api/signin/https", json={"enabled": True, "addresses": addresses}, headers=auth)
+        view = client.get("/api/wall", headers=auth).json()
+        assert view["https_running"] and view["https_port"] == WALL_HTTPS_PORT and view["https_addresses"][0] == "127.0.0.1"
+        trust = ssl.create_default_context(cadata=client.get("/api/signin/certificate", headers=auth).text)
+        # Same rules over HTTPS: this machine itself (loopback) is refused, a screen on the network is let in.
+        assert httpx.get(f"https://127.0.0.1:{WALL_HTTPS_PORT}{path}state", verify=trust).status_code == 403
+        if from_local_network(local, {}):
+            # trust_env=False: straight to the address, never through a proxy set on this machine.
+            answer = httpx.get(f"https://{local}:{WALL_HTTPS_PORT}{path}state", verify=trust, trust_env=False)
+            assert answer.status_code == 200 and "devices" in answer.json()
+        client.put("/api/signin/https", json={"enabled": False}, headers=auth)
+        with pytest.raises(httpx.ConnectError):  # HTTPS off: only its port closes
+            httpx.get(f"https://127.0.0.1:{WALL_HTTPS_PORT}{path}state", verify=False)
+        assert httpx.get(f"http://127.0.0.1:{WALL_PORT}{path}state").status_code == 403  # still open
+    finally:
+        client.put("/api/signin/https", json={"enabled": False}, headers=auth)
+        client.put("/api/wall", json={"enabled": False}, headers=auth)
+

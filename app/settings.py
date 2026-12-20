@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .wall import MAX_FRAME_HOSTS, check_frame_host
+
 # If the updater has not been in touch for this long, the Settings window
 # says it is not running. It normally checks in every 5 minutes.
 UPDATER_SILENT_AFTER_SECONDS = 20 * 60
@@ -54,7 +56,7 @@ DEFAULTS = {
     # Settings → Device types: a type chosen for a device (device id -> type), and your own rules.
     "device_types": {"assign": {}, "rules": []},
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
-    "wall": {"enabled": False, "secret": ""},
+    "wall": {"enabled": False, "secret": "", "frame_from": []},
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
     "https": {"enabled": False, "addresses": []},
     "entra": {"enabled": False, "tenant": "", "client_id": "", "secret": "", "allowed": []},
@@ -349,6 +351,25 @@ class Settings:
         self.values["wall"]["secret"] = secrets.token_urlsafe(24)
         self.save()
 
+    def set_wall_frames(self, hosts: list) -> list[str]:
+        """Save the pages allowed to show the wall screen inside themselves (e.g. Home Assistant).
+
+        Each entry is tidied by check_frame_host(); a bad one raises ValueError and nothing is saved.
+        """
+        if not isinstance(hosts, list):
+            raise ValueError("Send a list of addresses.")
+        tidy = []
+        for host in hosts:
+            if str(host or "").strip():
+                checked = check_frame_host(host)
+                if checked not in tidy:
+                    tidy.append(checked)
+        if len(tidy) > MAX_FRAME_HOSTS:
+            raise ValueError(f"Up to {MAX_FRAME_HOSTS} addresses can show the wall screen.")
+        self.values["wall"]["frame_from"] = tidy
+        self.save()
+        return tidy
+
     def wall_secret(self) -> str:
         """The secret part of the wall screen's address, or "" while the wall screen is off."""
         wall = self.values["wall"]
@@ -472,6 +493,7 @@ class Settings:
             lines.append("Everything is sorted automatically.")
         lines += ["", "## Wall screen", "",
                   f"- Wall screen: **{'on' if self.values['wall']['enabled'] else 'off'}**",
+                  f"- Pages allowed to show the wall screen: {cell(', '.join(self.values['wall']['frame_from']) or 'none')}",
                   "- Its secret address is not in this file: after a rebuild, switch it on and use the new address."]
         https, entra = self.values["https"], self.values["entra"]
         lines += ["", "## Sign-in on site", "",

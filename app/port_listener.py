@@ -3,7 +3,7 @@ Opening an extra port inside Box Beacon's own process.
 
 What it does:
     Box Beacon answers on more than one port: the dashboard (8080), the wall
-    screen (8082) and the local HTTPS address (8444). The extra ports are
+    screen (8082, and 8445 over HTTPS) and the local HTTPS address (8444). The extra ports are
     opened here, inside the same program, so they share everything the
     dashboard knows. A port can be opened and closed while Box Beacon runs,
     and a port that's already in use becomes a message in Settings instead of

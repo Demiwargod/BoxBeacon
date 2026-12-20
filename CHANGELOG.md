@@ -9,6 +9,15 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Show the wall screen inside Home Assistant or another page: name the pages
+  allowed to show it in Settings → Wall screen (Home Assistant can be added
+  with one press). Until a page is named, no other page can show it.
+- The wall screen over HTTPS on port 8445 (`BOXBEACON_WALL_HTTPS_PORT`), for
+  pages opened at an https:// address. It uses Box Beacon's local certificate,
+  so it opens while the local HTTPS address is switched on.
+
 ## [1.1.2] - 2026-12-20
 
 ### Fixed

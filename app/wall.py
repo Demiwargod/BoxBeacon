@@ -16,6 +16,13 @@ What it does:
          Settings to cut off every screen at once.
       5. It shows names, types and colours only: no addresses, no details,
          no settings and nothing to press.
+      6. Other pages can't show it inside themselves, except the ones named
+         in Settings → Wall screen (for example a Home Assistant dashboard).
+
+    It can also be opened over HTTPS (8445 inside the container;
+    BOXBEACON_WALL_HTTPS_PORT on your network) once the local HTTPS address is
+    switched on in Settings → Sign-in on site. A page opened over HTTPS, such
+    as Home Assistant at an https:// address, can only show the HTTPS one.
 
     Routes on this port (nothing else is served here):
         GET /wall/<secret>/         the page (without the last / it is sent there)
@@ -31,7 +38,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import re
 import time
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -43,18 +52,60 @@ STATIC = Path(__file__).parent / "static"
 FILES = {"circle.js": "text/javascript", "wall.js": "text/javascript", "wall.css": "text/css", "logo.svg": "image/svg+xml"}
 SCREENS_KEPT_SECONDS = 24 * 3600  # Settings lists the screens seen in the last day
 MAX_SCREENS = 50
+MAX_FRAME_HOSTS = 10
 
-# Sent with everything on the wall port: never cached, never framed by another
-# site, never passing the secret address on to another site, never indexed.
+# Sent with everything on the wall port: never cached, never passing the secret
+# address on to another site, never indexed. Who may show it inside their own
+# page is added by headers_for().
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
     "X-Robots-Tag": "noindex, nofollow",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; "
-                               "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 }
+POLICY = ("default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; "
+          "connect-src 'self'; base-uri 'none'; form-action 'none'; ")
+
+# A name or IPv4 address, then an optional :port. Kept this strict because it goes
+# straight into a header: no spaces, quotes or semicolons can get through.
+FRAME_HOST = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::(\d{1,5}))?$")
+
+
+def check_frame_host(text: str) -> str:
+    """Tidy one "allowed to show the wall screen" entry, or raise ValueError saying what to type.
+
+    Takes what people paste: a whole address such as
+    http://192.168.10.101:8123/lovelace/0 becomes 192.168.10.101:8123.
+    """
+    text = str(text or "").strip().lower()
+    if "://" in text:
+        text = urlsplit(text).netloc
+    text = text.split("/")[0].rsplit("@", 1)[-1]
+    found = FRAME_HOST.match(text)
+    if not found or (found.group(1) and not 0 < int(found.group(1)) < 65536):
+        raise ValueError(f"\"{text or '(empty)'}\" isn't an address: type a name or IP address, "
+                         "with its port if it has one, e.g. 192.168.10.101:8123 or homeassistant.local:8123.")
+    return text
+
+
+def headers_for(frame_hosts: list[str]) -> dict:
+    """The headers for every answer. With no hosts, no other page may show the wall screen.
+
+    A host without a port is allowed on any port, so Home Assistant's :8123 works.
+    Both http and https are listed so the page works whichever way it's opened.
+    """
+    headers = dict(HEADERS)
+    if not frame_hosts:
+        headers["X-Frame-Options"] = "DENY"  # for old browsers that ignore frame-ancestors
+        headers["Content-Security-Policy"] = POLICY + "frame-ancestors 'none'"
+        return headers
+    sources = []
+    for host in frame_hosts:
+        where = host if ":" in host else f"{host}:*"
+        sources += [f"http://{where}", f"https://{where}"]
+    # X-Frame-Options can't name more than one page, so only frame-ancestors is sent.
+    headers["Content-Security-Policy"] = POLICY + "frame-ancestors 'self' " + " ".join(sources)
+    return headers
 
 AWAY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon wall screen</title></head>
@@ -154,11 +205,12 @@ def describe_browser(user_agent: str) -> str:
     return "Unknown screen"
 
 
-def build_wall_app(get_secret, get_view, screens: Screens) -> FastAPI:
-    """The small web app behind the wall port.
+def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambda: []) -> FastAPI:
+    """The small web app behind the wall ports (plain and HTTPS serve the same app).
 
     `get_secret()` gives the current secret ("" when the wall screen is off);
-    `get_view()` gives what to show, already trimmed by wall_view().
+    `get_view()` gives what to show, already trimmed by wall_view();
+    `get_frame_hosts()` gives the pages allowed to show it inside themselves.
     """
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -170,7 +222,7 @@ def build_wall_app(get_secret, get_view, screens: Screens) -> FastAPI:
             response = HTMLResponse(AWAY_PAGE, status_code=403)
         else:
             response = await call_next(request)
-        response.headers.update(HEADERS)
+        response.headers.update(headers_for(get_frame_hosts()))
         return response
 
     def allowed(secret: str) -> bool:
@@ -213,6 +265,7 @@ def build_wall_app(get_secret, get_view, screens: Screens) -> FastAPI:
 class WallListener(PortListener):
     """Opens and closes the wall port. A busy port shows as a message in Settings."""
 
-    def __init__(self, app: FastAPI, host: str = "0.0.0.0", port: int = 8082):
+    def __init__(self, app: FastAPI, host: str = "0.0.0.0", port: int = 8082,
+                 name: str = "wall", env_hint: str = "BOXBEACON_WALL_PORT"):
         """`port` is the port inside the container; screens may use another one mapped to it."""
-        super().__init__(app, port, "wall", "BOXBEACON_WALL_PORT", host)
+        super().__init__(app, port, name, env_hint, host)

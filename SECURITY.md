@@ -25,6 +25,7 @@ Only the latest release receives security fixes until version 1.0.
 - The one exception is the view-only wall screen for TVs. It is off until
   switched on, has its own port, only answers the local network (never through
   Cloudflare), uses a secret address that can be replaced, and shows names and
-  colours only.
+  colours only. Other pages can only show it inside themselves if you name
+  them in Settings.
 - Box Beacon only reads from your devices. It never sends them commands.
 - Secrets stay in your `.env` file and are never sent anywhere else.
