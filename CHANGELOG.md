@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-20
+
 ### Fixed
 - Adding a Windows PC then stopped at "Windows could not store the certificate
   Box Beacon signed". Windows refuses to store a certificate from an authority
