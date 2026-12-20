@@ -9,6 +9,15 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Fixed
+- Adding a Windows PC then stopped at "Windows could not store the certificate
+  Box Beacon signed". Windows refuses to store a certificate from an authority
+  it doesn't trust, and Box Beacon's is deliberately not trusted by the PC (the
+  agent checks it by fingerprint instead). The agent now stores it the way
+  Windows allows for this, joined to the PC's own key, without changing what
+  the PC trusts. Leftovers from failed attempts are tidied away.
+- The agent's last install message now points to Hardware → Computers.
+
 ## [1.1.1] - 2026-12-20
 
 ### Fixed

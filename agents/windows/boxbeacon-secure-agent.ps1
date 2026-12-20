@@ -36,7 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.0.0'
+$Version = '1.1.2'
 $TaskName = 'Box Beacon Secure Agent'
 $InstallDir = Join-Path $env:ProgramData 'BoxBeacon\SecureAgent'
 $ConfigFile = Join-Path $InstallDir 'config.json'
@@ -140,26 +140,73 @@ FriendlyName = "Box Beacon agent"
             Remove-Item $inf
             # ReadAllText gives plain text. Get-Content would add hidden properties (the file's path
             # and more) that ConvertTo-Json sends too, turning the request into something unreadable.
-            return @{ Request = [IO.File]::ReadAllText($csr); Where = $provider }
+            $text = [IO.File]::ReadAllText($csr)
+            Remove-Item $csr
+            return @{ Request = $text; Where = $provider }
         }
     }
     throw 'Windows could not make a key for this PC (certreq failed). Make sure PowerShell was opened as administrator, then try again.'
 }
 
 function Install-SignedCertificate {
-    <# Put the certificate Box Beacon signed into the computer's store, next to its key. Returns its thumbprint. #>
-    param([string]$Pem, [string]$Folder)
-    $file = Join-Path $Folder 'signed.cer'
-    Set-Content -Path $file -Value $Pem -Encoding ASCII
-    & certreq.exe -accept -q -machine $file | Out-Null
-    $accepted = $LASTEXITCODE
-    Remove-Item $file, (Join-Path $Folder 'request.csr') -ErrorAction SilentlyContinue
-    $thumbprint = (ConvertTo-Certificate $Pem).Thumbprint
-    $installed = Get-Item "Cert:\LocalMachine\My\$thumbprint" -ErrorAction SilentlyContinue
-    if ($accepted -ne 0 -or -not $installed -or -not $installed.HasPrivateKey) {
-        throw 'Windows could not store the certificate Box Beacon signed. Remove this PC in Settings, add it again, and run the new line.'
+    <#
+      Put the certificate Box Beacon signed into the computer's store, joined to the key made
+      for it. Returns its thumbprint.
+
+      Windows normally refuses to store a certificate from an authority it doesn't trust, and
+      Box Beacon's authority is deliberately NOT added to the PC's trusted authorities (that
+      would let it vouch for any website). This agent checks Box Beacon by its fingerprint
+      instead. So:
+        1. First, Windows' certificate API with AllowUntrustedRoot (4), which is made for this.
+        2. If Windows still refuses (it can when it can't find the authority at all), add the
+           certificate with .NET and join it to the key directly. No trust check is involved,
+           and nothing about what this PC trusts changes.
+    #>
+    param([string]$Pem)
+    $signed = ConvertTo-Certificate $Pem
+    $publicKey = [Convert]::ToBase64String($signed.PublicKey.EncodedKeyValue.RawData)
+    $sameKey = { param($cert) [Convert]::ToBase64String($cert.PublicKey.EncodedKeyValue.RawData) -eq $publicKey }.GetNewClosure()
+
+    $why = ''
+    try {
+        $enrol = New-Object -ComObject X509Enrollment.CX509Enrollment
+        $enrol.Initialize(2)                        # 2 = for this computer, not one user
+        $enrol.InstallResponse(4, $Pem, 0, '')      # 4 = AllowUntrustedRoot; 0 = base64 with header
+    } catch {
+        $why = $_.Exception.Message
     }
-    return $thumbprint
+
+    $installed = Get-Item "Cert:\LocalMachine\My\$($signed.Thumbprint)" -ErrorAction SilentlyContinue
+    if (-not $installed -or -not $installed.HasPrivateKey) {
+        # certreq left a placeholder in the REQUEST store that knows where the key is kept.
+        $pending = Get-ChildItem Cert:\LocalMachine\REQUEST -ErrorAction SilentlyContinue |
+            Where-Object { & $sameKey $_ } | Select-Object -First 1
+        if (-not $pending) {
+            throw "Windows could not store the certificate Box Beacon signed ($why). The key made for it was not found. Remove this PC in Settings, add it again, and run the new line."
+        }
+        try {
+            $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($pending)
+            $withKey = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($signed, $key)
+            $store = New-Object Security.Cryptography.X509Certificates.X509Store('My', 'LocalMachine')
+            $store.Open('ReadWrite')
+            try { $store.Add($withKey) } finally { $store.Close() }
+        } catch {
+            throw "Windows could not store the certificate Box Beacon signed ($why; then: $($_.Exception.Message)). Remove this PC in Settings, add it again, and run the new line."
+        }
+        # The placeholder is no longer needed. Its key now belongs to the stored certificate, so keep the key.
+        Remove-Item $pending.PSPath -ErrorAction SilentlyContinue
+        $installed = Get-Item "Cert:\LocalMachine\My\$($signed.Thumbprint)" -ErrorAction SilentlyContinue
+    }
+    if (-not $installed -or -not $installed.HasPrivateKey) {
+        throw 'Windows stored the certificate but not with its key. Remove this PC in Settings, add it again, and run the new line.'
+    }
+
+    # Tidy up: placeholders left by earlier attempts that never finished, with their keys.
+    # Never the one for the key just used.
+    Get-ChildItem Cert:\LocalMachine\REQUEST -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -eq 'CN=Box Beacon agent' -and -not (& $sameKey $_) } |
+        ForEach-Object { Remove-Item $_.PSPath -DeleteKey -ErrorAction SilentlyContinue }
+    return $signed.Thumbprint
 }
 
 # ------------------------------------------------------------------ talking to Box Beacon
@@ -356,7 +403,7 @@ function Install-BoxBeacon {
     Write-Output '  They match: this is your Box Beacon.'
     Write-Output ''
 
-    $thumbprint = Install-SignedCertificate -Pem $joined.certificate -Folder $InstallDir
+    $thumbprint = Install-SignedCertificate -Pem $joined.certificate
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $InstallDir 'boxbeacon-secure-agent.ps1') -Force
     @{
         ReportUrl     = $joined.report_url
@@ -383,7 +430,7 @@ function Install-BoxBeacon {
         $hello = Invoke-BoxBeacon -Config $config -Path '/v1/hello'
         $sent = Invoke-BoxBeacon -Config $config -Path '/v1/report' -Body (Get-HardwareReport)
         Write-Output "Done. Box Beacon knows this PC as '$($hello.name)', and its first report shows: $($sent.status)."
-        Write-Output "It reports every minute from now on. Its card is on the Windows tab."
+        Write-Output "It reports every minute from now on. Its card is under Hardware -> Computers."
     } catch {
         Write-Output "Installed, but the encrypted connection didn't work yet: $(Get-ErrorDetail $_)"
         Write-Output "Check this PC can reach $($joined.report_url) (the agent port must be open on the Box Beacon machine)."
@@ -409,7 +456,7 @@ function Update-Certificate {
     param($Config)
     $made = New-KeyAndRequest -Folder $InstallDir
     $answer = Invoke-BoxBeacon -Config $Config -Path '/v1/renew' -Body @{ csr = $made.Request }
-    $thumbprint = Install-SignedCertificate -Pem $answer.certificate -Folder $InstallDir
+    $thumbprint = Install-SignedCertificate -Pem $answer.certificate
     $old = $Config.Thumbprint
     $Config.Thumbprint = $thumbprint
     $Config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
