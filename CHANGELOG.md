@@ -9,6 +9,13 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Fixed
+- Adding a Windows PC with the secure agent failed with "The PC sent a
+  certificate request Box Beacon can't read" on Windows PowerShell 5.1, which
+  every Windows 10 and 11 PC has. The agent now sends its request as plain
+  text, and Box Beacon also accepts the way older agents sent it, so their
+  yearly certificate renewals keep working.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

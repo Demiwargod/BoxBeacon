@@ -105,7 +105,7 @@ def build_app(secure: SecureAgents, on_report) -> FastAPI:
         pc = which_pc(request)
         payload = await json_body(request)
         try:
-            return {"certificate": secure.renew(pc, str(payload.get("csr", "")))}
+            return {"certificate": secure.renew(pc, payload.get("csr", ""))}
         except AgentError as problem:
             raise HTTPException(problem.status, str(problem))
 

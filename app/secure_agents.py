@@ -306,7 +306,7 @@ class SecureAgents:
         self.wrong_codes.append(now)
         raise AgentError("That code isn't right, or it was already used. Check it, or make a new one in Settings.", 403)
 
-    def enrol(self, code: str, csr_pem: str, hostname: str = "", now: float | None = None) -> dict:
+    def enrol(self, code: str, csr_pem: str | dict, hostname: str = "", now: float | None = None) -> dict:
         """A PC joins: check its one-time code, then sign a certificate for its own key.
 
         Returns everything the PC needs: its certificate, the agent key's
@@ -382,7 +382,7 @@ class SecureAgents:
         expires = pc.get("cert_expires") or 0
         return expires - (now or time.time()) < pki.RENEW_WITHIN_DAYS * 86400
 
-    def renew(self, pc: dict, csr_pem: str) -> str:
+    def renew(self, pc: dict, csr_pem: str | dict) -> str:
         """Sign a new certificate for a PC that is already trusted. The old one stops working once the new one is used."""
         try:
             csr = pki.read_request(csr_pem)

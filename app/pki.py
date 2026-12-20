@@ -176,12 +176,26 @@ def make_server_certificate(agent_key, ca_cert: x509.Certificate, addresses: lis
     return key, cert
 
 
-def read_request(csr_pem: str) -> x509.CertificateSigningRequest:
+def request_text(sent) -> str:
+    """The certificate request as text, however the PC sent it.
+
+    Windows PowerShell 5.1 agents from version 0.7.0 to 1.1.0 send it wrapped
+    in an object, {"value": "-----BEGIN ...", "PSPath": ...}, because of how
+    Get-Content and ConvertTo-Json work together there. Their renewals must
+    still work, so the text is taken out of the wrapper.
+    """
+    if isinstance(sent, dict):
+        sent = sent.get("value", "")
+    return sent if isinstance(sent, str) else ""
+
+
+def read_request(csr_pem) -> x509.CertificateSigningRequest:
     """Check a PC's certificate request, or raise ValueError saying what's wrong with it."""
     try:
-        csr = x509.load_pem_x509_csr(str(csr_pem).strip().encode())
-    except ValueError:
-        raise ValueError("The PC sent a certificate request Box Beacon can't read. Run the install line again.")
+        csr = x509.load_pem_x509_csr(request_text(csr_pem).strip().encode())
+    except ValueError as problem:
+        print(f"[agents] unreadable certificate request: {problem}")
+        raise ValueError("The PC sent a certificate request Box Beacon can't read. Run the install line again.") from None
     if not csr.is_signature_valid:
         raise ValueError("The PC's certificate request isn't signed properly. Run the install line again.")
     key = csr.public_key()
