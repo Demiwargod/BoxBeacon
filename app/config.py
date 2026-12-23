@@ -19,7 +19,6 @@ DEFAULTS: dict = {
     "general": {
         "title": "Box Beacon",
         "refresh_seconds": 15,
-        "event_retention_days": 30,
         "data_dir": "/data",
     },
     "agents": {

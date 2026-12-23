@@ -28,7 +28,7 @@ def metric(
     status = level(value, limits)
     if value is None:
         return None, Check(name, Status.UNKNOWN, "no reading")
-    gauge = Gauge(name, float(value), unit, max_value, status)
+    gauge = Gauge(name, float(value), unit, max_value, status, tuple(limits))
     detail = f"{value:.0f}{unit}"
     if status == Status.CRIT:
         detail += f" (red at {limits[1]}{unit})"

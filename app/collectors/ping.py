@@ -45,12 +45,12 @@ class PingCollector(Collector):
         category = target.get("category", "service")
         if category not in CATEGORIES:
             category = "service"
-        dev = Device(id=self.dev_id(name), name=name, category=category, source=self.source)
+        dev = Device(id=self.dev_id(target.get("id") or name), name=name, category=category, source=self.source)
 
         ok, latency, detail = False, None, ""
         try:
             if target.get("url"):
-                ok, latency, detail = await self._http(target["url"])
+                ok, latency, detail = await self._http(target["url"], target.get("any_answer", False))
                 dev.info["URL"] = target["url"]
             elif target.get("port"):
                 ok, latency, detail = await self._tcp(target["host"], int(target["port"]))
@@ -92,8 +92,9 @@ class PingCollector(Collector):
         ms = (time.perf_counter() - start) * 1000
         return True, ms, f"Port {port} open ({ms:.0f} ms)"
 
-    async def _http(self, url: str):
+    async def _http(self, url: str, any_answer: bool = False):
+        """Load a web page. `any_answer` accepts "sign in first" pages too, which still show the site is up."""
         start = time.perf_counter()
         resp = await self.http.get(url)
         ms = (time.perf_counter() - start) * 1000
-        return resp.status_code < 400, ms, f"HTTP {resp.status_code} ({ms:.0f} ms)"
+        return resp.status_code < (500 if any_answer else 400), ms, f"HTTP {resp.status_code} ({ms:.0f} ms)"

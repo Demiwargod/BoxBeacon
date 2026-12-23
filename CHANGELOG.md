@@ -11,6 +11,42 @@ features, and PATCH fixes bugs.
 
 ### Added
 
+- **A new look.** A menu down the side, one list for each area with the worst
+  first, and a page of its own for every device. The address of any page can be
+  bookmarked or sent to someone, and Back works.
+- **Graphs.** Every reading is kept, so a device's page can show any of them
+  over 24 hours, 7 days, 30 days or a year.
+- **History settings.** Every reading is kept for 30 days, using at most 30 GB,
+  then one average a day for a year. Errors, events and issues are kept in full
+  for a year. All of it can be changed in Settings, History.
+- **Issues.** Anything wrong for 2 minutes opens an issue with its own story.
+  Comment on it, choose who's looking after it, mute it or resolve it. If it's
+  still broken an hour after it was resolved, or happens again within a week,
+  it opens again marked Returned.
+- **Mutes and maintenance.** Hold back alerts for up to 8 hours, or plan
+  maintenance once, daily, weekly or monthly for a device, an area or
+  everything. Checks carry on, and if something is still wrong afterwards
+  you're told.
+- **Email alerts** from a Microsoft 365 mailbox or any SMTP relay: one when
+  something fails and one when it's back. Things that fail together come in one
+  email, with whatever sits behind a failed switch listed under it.
+- **Cloud storage and costs.** How much is in each Azure storage account and
+  Amazon S3 bucket and how it's growing, checked every hour; and what Azure and
+  AWS cost each day, on what, and where the month is heading, updated at 02:00.
+  Set a monthly budget to be warned before it's passed. Connect accounts in
+  Settings, Cloud, with keys that can only look.
+- **Users and roles.** Give each person their own sign-in as an admin, a power
+  user (issues, mutes and maintenance) or a reader. Until the first person is
+  added, nothing changes.
+- **Certificates.** When each website's certificate runs out, soonest first,
+  turning amber with 14 days left and red with 3.
+- **New devices.** Looks at your network, lists what isn't watched yet with its
+  maker and a best guess at what it is, and takes you through adding it.
+- **An agent for Mac**, encrypted and with a certificate for each Mac, like the
+  Windows one.
+- Raspberry Pis and Linux machines can be added with one line, from New devices.
+- **Connected through.** UniFi says which switch or access point each device is
+  on; for anything else, choose it on the device's page.
 - Offline, in grey: a PC, laptop, phone or tablet that is switched off or away
   now goes light grey instead of flashing red. It isn't counted as a problem,
   keeps its last readings, and says how long it has been off. Servers, Pis,
@@ -21,6 +57,13 @@ features, and PATCH fixes bugs.
 
 ### Changed
 
+- Signing in is now a page of its own instead of the browser's box. The username
+  and password in `.env` still work and are always an admin.
+- Settings is a page with a list down the side, and only admins can open it.
+- Calmer status colours, the same on the dashboard and the wall screen. Each
+  still comes with an icon and a word.
+- How long events are kept is now chosen in Settings, History.
+  `event_retention_days` in `config.yaml` is no longer used.
 - Raspberry Pis are now sorted into **Servers** instead of **Computers**, so one
   that stops answering flashes red. A type you chose yourself is kept.
 
@@ -28,6 +71,15 @@ features, and PATCH fixes bugs.
 
 - A NAS or Home Assistant that stopped answering wasn't listed under Recent
   changes. It is now.
+- The settings backup said everything was sorted automatically even when you had
+  chosen types yourself.
+
+### Security
+
+- What each person may do is checked on the server for every request.
+- Changes are refused if they come from another website, even in a browser that
+  is signed in to Box Beacon.
+- Each wrong password makes the next try wait longer.
 
 ## [1.3.1] - 2026-12-20
 

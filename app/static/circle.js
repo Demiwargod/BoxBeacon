@@ -17,7 +17,7 @@ const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", 
 // Offline is last and below OK: a PC or phone that's off isn't a problem. Keep it last, because
 // the 24-hour bars look the others up by their place in this list.
 const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5, offline: -1 };
-const COLOUR = { ok: "#0aac23", warn: "#fbb315", crit: "#dc3c3d", unknown: "#6b6b6b", purple: "#8b3dff", down: "#dc3c3d", offline: "#c3cad5" };
+const COLOUR = { ok: "#28824c", warn: "#f2b01e", crit: "#cf3a34", unknown: "#6b7686", purple: "#5f3dc4", down: "#cf3a34", offline: "#d3dae3" };
 
 /** Make text safe to put on the page: everything that came from a device goes through this. */
 const esc = (v) =>
@@ -103,8 +103,9 @@ const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.75 * r) / (0.62 * 
  *   dimmed(d)    true to fade a bubble (filtered out)
  *   describe(d)  extra words for the bubble's tooltip
  *   buttons      true when bubbles can be pressed to open the device
+ *   chosen       the id of a device to put a ring round (the one being looked at)
  */
-function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", buttons = false }) {
+function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", buttons = false, chosen = "" }) {
   const R = 250;
   const { placed } = layout(devices, R, idOf);
   const parts = [];
@@ -117,7 +118,7 @@ function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", 
     // Every bubble big enough to read shows its short name (up to 5 characters, see Settings → Device types).
     // Dark text on amber and on offline's light grey, white on the other colours, so it can always be read.
     const short = d.short || "";
-    const ink = d.stage === "warn" ? "#0b0b0b" : d.stage === "offline" ? "#3a4556" : "#fff";
+    const ink = d.stage === "warn" ? "#14202f" : d.stage === "offline" ? "#445064" : "#fff";
     let label = "";
     if (d.stage === "down") {
       label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>
@@ -133,18 +134,19 @@ function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", 
       const squeeze = 0.7 * size * short.length > 1.55 * r ? ` textLength="${(1.55 * r).toFixed(1)}" lengthAdjust="spacingAndGlyphs"` : "";
       label = `<text x="${x}" y="${y}" dy=".35em" text-anchor="middle" font-size="${size.toFixed(1)}" font-weight="700" fill="${ink}"${squeeze}>${esc(short)}</text>`;
     }
+    const ring = chosen && idOf(d) === chosen ? `<circle cx="${x}" cy="${y}" r="${r + 7}" fill="none" stroke="#14202f" stroke-width="4"/>` : "";
     const problem = RANK[d.stage] >= RANK.warn || d.stage === "offline";
     const words = `${d.name}: ${WORD[d.stage]}${d.since && problem ? ` for ${lasted(d.since)}` : ""}. ${describe(d)}`.trim();
     const pressable = buttons ? `data-device="${esc(idOf(d))}" role="button" tabindex="0" aria-label="${esc(words)}"` : "";
     parts.push(`<g class="b${dimmed(d) ? " dim" : ""}" ${pressable}>
-      <title>${esc(words)}</title>${halo}
+      <title>${esc(words)}</title>${halo}${ring}
       <circle class="fill${d.stage === "down" ? " flash" : ""}" cx="${x}" cy="${y}" r="${r}" fill="${colour}" stroke="#fff" stroke-width="1.5"/>${label}</g>`);
   }
   // Problems last, so they're drawn on top of their neighbours.
   return `<svg class="bubbles" viewBox="${-R - 14} ${-R - 14} ${2 * R + 28} ${2 * R + 28}" role="${buttons ? "group" : "img"}" aria-label="Every device as a bubble">
-    <defs><radialGradient id="disc" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef2f7"/></radialGradient></defs>
-    <circle r="${R}" fill="url(#disc)" stroke="#d5dde8" stroke-width="1.5"/>
-    <circle r="${(R * 0.66).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
-    <circle r="${(R * 0.33).toFixed(0)}" fill="none" stroke="#d5dde8" stroke-dasharray="2 6"/>
+    <defs><radialGradient id="disc" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f6f8fb"/></radialGradient></defs>
+    <circle r="${R}" fill="url(#disc)" stroke="#dde3ea" stroke-width="1.5"/>
+    <circle r="${(R * 0.66).toFixed(0)}" fill="none" stroke="#dde3ea" stroke-dasharray="2 6"/>
+    <circle r="${(R * 0.33).toFixed(0)}" fill="none" stroke="#dde3ea" stroke-dasharray="2 6"/>
     ${parts.reverse().join("")}</svg>`;
 }

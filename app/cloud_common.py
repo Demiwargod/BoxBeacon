@@ -1,0 +1,75 @@
+"""
+What the two cloud readers share: the shape of their answers, and how a problem is told.
+
+What it does: Place is one storage account or bucket with its sizes, Costs is
+what was spent, and CloudProblem is anything that went wrong, in words that say
+what to do next. day_of() names a day by the clock the clouds use (UTC).
+
+What uses it: app/cloud_azure.py, app/cloud_aws.py and app/cloud.py.
+What it needs: nothing beyond Python and httpx.
+"""
+
+from __future__ import annotations
+
+import time
+from calendar import timegm
+from dataclasses import dataclass, field
+
+import httpx
+
+
+class CloudProblem(Exception):
+    """Something a cloud wouldn't or couldn't do. `refused` means it needs a permission; `code` is the cloud's own word for it."""
+
+    def __init__(self, message: str, refused: bool = False, code: str = ""):
+        super().__init__(message)
+        self.refused, self.code = refused, code
+
+
+@dataclass
+class Place:
+    """One storage account or bucket. `days` maps a day, e.g. 20261223, to {"tiers": {name: bytes}, "files": n}."""
+
+    key: str
+    name: str
+    where: str = ""
+    note: str = ""
+    days: dict[int, dict] = field(default_factory=dict)
+    measured: float = 0  # when the cloud last worked the size out
+
+
+@dataclass
+class Costs:
+    """What was spent. `days` maps (day, service) to an amount; `places` maps a storage account to this month's cost."""
+
+    currency: str = ""
+    days: dict[tuple[int, str], float] = field(default_factory=dict)
+    places: dict[str, float] = field(default_factory=dict)
+    note: str = ""
+
+    def add(self, day: int, service: str, amount: float, currency: str) -> None:
+        """Add one figure. Amounts in different currencies can't be added up, so the first currency seen wins."""
+        self.currency = self.currency or currency
+        if currency and currency != self.currency:
+            self.note = f"Some costs are in {currency} and are left out: only {self.currency} can be added up here."
+        elif day:
+            self.days[(day, service)] = self.days.get((day, service), 0) + amount
+
+
+def day_of(ts: float) -> int:
+    """A time as a whole number for its day by UTC, which both clouds use, e.g. 20261223."""
+    return int(time.strftime("%Y%m%d", time.gmtime(ts)))
+
+
+def day_starts(day: int) -> int:
+    """The moment a day number begins, by UTC."""
+    return timegm(time.strptime(str(day), "%Y%m%d"))
+
+
+def json_of(answer: httpx.Response) -> dict:
+    """An answer's JSON, or nothing if it isn't JSON."""
+    try:
+        body = answer.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}

@@ -17,12 +17,12 @@
   --line: #e3e8ef;
   --navy: #0e1a2b;
   --gold: #f5b400;
-  --ok: #0aac23;
-  --warn: #fbb315;
-  --crit: #dc3c3d;
-  --purple: #8b3dff;
-  --unknown: #6b6b6b;
-  --offline: #c3cad5;
+  --ok: #28824c;
+  --warn: #f2b01e;
+  --crit: #cf3a34;
+  --purple: #5f3dc4;
+  --unknown: #6b7686;
+  --offline: #d3dae3;
   /* One unit for everything, from the screen's height: 1080 high gives 10.8px. */
   --u: clamp(7px, 1vh, 16px);
   color-scheme: light;
@@ -60,7 +60,7 @@ body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; 
 .w-problems .kind { font-size: calc(var(--u) * 1.6); color: var(--muted); }
 .w-problems .when { font-size: calc(var(--u) * 2); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .w-problems .more { display: block; color: var(--soft); font-size: calc(var(--u) * 1.7); padding-top: calc(var(--u) * 0.9); border-top: 1px solid var(--line); }
-.all-good { display: flex; align-items: center; gap: calc(var(--u) * 1.4); font-size: calc(var(--u) * 3); font-weight: 700; color: #077a19; padding: calc(var(--u) * 2) 0; }
+.all-good { display: flex; align-items: center; gap: calc(var(--u) * 1.4); font-size: calc(var(--u) * 3); font-weight: 700; color: #1d6439; padding: calc(var(--u) * 2) 0; }
 
 .dot { width: calc(var(--u) * 3); height: calc(var(--u) * 3); border-radius: calc(var(--u) * 0.8); display: inline-flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 1.7); font-weight: 800; }
 .pill { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.25em 0.75em; border-radius: 999px; font-weight: 700; white-space: nowrap; }
@@ -77,7 +77,7 @@ body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; 
 .area-row small { color: var(--muted); font-size: calc(var(--u) * 1.4); }
 .slots { display: flex; gap: 2px; height: calc(var(--u) * 2); }
 .slots i { flex: 1; border-radius: 2px; background: #cbd5e1; }
-.slots i.ok { background: var(--ok); } .slots i.unknown { background: #9aa4b5; } .slots i.warn { background: var(--warn); }
+.slots i.ok { background: var(--ok); } .slots i.unknown { background: #6b7686; } .slots i.warn { background: var(--warn); }
 .slots i.crit, .slots i.down { background: var(--crit); } .slots i.purple { background: var(--purple); }
 
 .w-foot { display: flex; justify-content: space-between; gap: calc(var(--u) * 2); padding: calc(var(--u) * 1) calc(var(--u) * 3) calc(var(--u) * 1.4); color: var(--muted); font-size: calc(var(--u) * 1.5); }

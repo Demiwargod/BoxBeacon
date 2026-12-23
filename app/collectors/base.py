@@ -30,6 +30,9 @@ class Collector:
         self.name = conf.get("name") or self.kind
         self.interval = max(10, int(conf.get("interval", self.default_interval)))
         self.source = f"{self.kind}:{slug(self.name)}"
+        # Everything it knows is on the network, even things that aren't watched: [{"ip", "mac", "name", "behind"}],
+        # where "behind" is the id of the switch or access point it's connected to. Only UniFi knows this so far.
+        self.neighbours: list[dict] = []
 
     def dev_id(self, *parts: str) -> str:
         return ":".join([self.source, *[slug(p) for p in parts]])

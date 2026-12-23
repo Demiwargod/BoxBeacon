@@ -218,7 +218,7 @@ def test_signing_in_with_microsoft_end_to_end(secure_browser):
     assert first.status_code == 303 and first.headers["location"].startswith("/auth/signin")
     assert browser.get("/api/state").status_code == 401
     page = browser.get("/auth/signin")
-    assert "Sign in with Microsoft" in page.text and "Use the Box Beacon password instead" in page.text
+    assert "Sign in with Microsoft" in page.text and "or use a password" in page.text
     # Off to Microsoft, with the return address on this HTTPS address.
     off = browser.get("/auth/entra/start?then=/%23software", follow_redirects=False)
     sent = parse_qs(urlparse(off.headers["location"]).query)
@@ -229,7 +229,7 @@ def test_signing_in_with_microsoft_end_to_end(secure_browser):
     cookie = back.headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
     state = browser.get("/api/state").json()
-    assert state["user"] == {"name": "sam@example.com", "via": "Microsoft"}
+    assert state["user"]["name"] == "sam@example.com" and state["user"]["via"] == "Microsoft"
     # A change sent from another site is refused even with the cookie.
     assert browser.put("/api/wall", json={"enabled": False}, headers={"Origin": "https://evil.example"}).status_code == 403
     # Signing out ends the session.
@@ -255,5 +255,8 @@ def test_session_cookie_is_ignored_on_the_plain_address(secure_browser):
 def test_password_still_works_on_the_https_address(secure_browser, auth):
     browser, _ = secure_browser
     assert browser.get("/api/state", headers=auth).json()["user"]["via"] == "password"
-    assert browser.get("/password-signin", follow_redirects=False).status_code == 401
-    assert browser.get("/password-signin?then=/%23network", headers=auth, follow_redirects=False).headers["location"] == "/#network"
+    # The address earlier versions used still leads to the sign-in page, and on to where you were going.
+    assert browser.get("/password-signin?then=/%23network", follow_redirects=False).headers["location"] == "/auth/signin?then=%2F%23network"
+    done = browser.post("/auth/password", data={"name": "admin", "password": "correct-horse-battery", "then": "/#network"}, follow_redirects=False)
+    assert done.status_code == 303 and done.headers["location"] == "/#network"
+    assert "Secure" in done.headers["set-cookie"] and "HttpOnly" in done.headers["set-cookie"]
