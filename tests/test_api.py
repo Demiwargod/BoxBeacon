@@ -33,6 +33,10 @@ def test_health_check_needs_no_login(client):
 
 def test_only_the_logo_is_public(client):
     assert client.get("/static/logo.svg").status_code == 200
+    # The sign-in page carries its own copy of the typeface, so the files can stay behind the login.
+    assert client.get("/static/fonts/chakra-petch-400.woff2").status_code == 401
+    page = client.get("/auth/signin").text
+    assert page.count("data:font/woff2;base64,d09GM") == 2 and "/static/fonts" not in page
     assert client.get("/static/app.js").status_code == 401
 
 

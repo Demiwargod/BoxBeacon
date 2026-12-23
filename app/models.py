@@ -26,7 +26,7 @@ class Status(IntEnum):
         return {0: "ok", 1: "unknown", 2: "warn", 3: "crit"}[int(self)]
 
 
-# The tabs shown in the web UI, in order. key -> label.
+# The older way of sorting devices, still a hint in config.yaml and part of /api/state. The menu uses app/device_types.py.
 CATEGORIES: dict[str, str] = {
     "network": "Network",
     "pi": "Raspberry Pi",

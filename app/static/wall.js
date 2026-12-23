@@ -137,5 +137,7 @@ setInterval(tick, 5000);
 // A screen turned round or resized fits a different number of lines.
 let resizing = null;
 window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(draw, 200); });
+// So does the typeface: its lines are taller than those drawn while it was still on its way.
+document.fonts.addEventListener("loadingdone", draw);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();

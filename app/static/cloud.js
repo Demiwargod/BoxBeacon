@@ -31,8 +31,10 @@ const monthName = (month, year = false, short = false) => new Date(`${month}-15T
 const grown = (n) => (n === null ? "–" : `${n < 0 ? "−" : "+"}${bytes(Math.abs(n))}`);
 /** A number with its label above and a note under it. */
 const stat = (label, value, note) => `<div class="tile"><span class="k">${label}</span><strong>${value}</strong><span class="s">${note}</span></div>`;
+/** When a cloud that was only busy is asked again, in words. Nothing if it isn't waiting. */
+const askedAgain = (ts) => (!ts ? "" : ` Box Beacon asks again ${ts > Date.now() / 1000 ? `at about ${clock(ts)}` : "within a minute"}.`);
 /** Anything the clouds said that people should know, red if it's a problem. */
-const cloudNotes = (notes) => notes.map((n) => `<p class="${n.bad ? "wrong" : "note"}"><b>${esc(n.name)}:</b> ${esc(n.text)}</p>`).join("");
+const cloudNotes = (notes) => notes.map((n) => `<p class="${n.bad ? "wrong" : "note"}"><b>${esc(n.name)}:</b> ${esc(n.text)}${askedAgain(n.again)}</p>`).join("");
 /** A bar split by tier. */
 const tierBar = (place) => `<span class="tiers">${place.tiers.map(([, size, warmth]) => `<i style="flex:${size} 1 0;background:${TIER_COLOURS[warmth]}"></i>`).join("")}</span>`;
 
@@ -203,12 +205,13 @@ async function loadClouds(message = "") {
 function drawClouds(message = "") {
   const box = document.getElementById("settings-cloud");
   if (!box) return;
-  const part = (on, name, ok, problem, note, good) => (!on ? "" : problem ? `<p class="wrong"><b>${name}:</b> ${esc(problem)}</p>`
+  const part = (on, name, ok, problem, note, good, waiting) => (!on ? "" : waiting ? `<p class="note line">${pill("unknown", `${name}: waiting`)} <span>${esc(problem)}${askedAgain(waiting)}</span></p>`
+    : problem ? `<p class="wrong"><b>${name}:</b> ${esc(problem)}</p>`
     : `<p class="note line">${pill(ok ? "ok" : "unknown", ok ? name : `${name}: waiting`)} <span>${ok ? good : "Not read yet"}${note ? ` ${esc(note)}` : ""}</span></p>`);
   const card = (c) => { const s = c.status; return `<div class="cloud-card"><div class="line" style="justify-content:space-between"><h3>${esc(c.name)} <span class="muted" style="font-weight:400">${CLOUD_NAMES[c.kind]}</span></h3>
       <span class="buttons"><button type="button" class="btn small" data-cloud-edit="${esc(c.id)}">Change</button><button type="button" class="btn small danger" data-cloud-remove="${esc(c.id)}">Remove</button></span></div>
-      ${part(c.storage, "Storage", s.storage_ok, s.storage_problem, s.storage_note, `${plural(s.places, c.kind === "aws" ? "bucket" : "storage account")}, checked ${when(s.storage_ok).toLowerCase()}.`)}
-      ${part(c.costs, "Costs", s.costs_ok, s.costs_problem, s.costs_note, `Read ${when(s.costs_ok).toLowerCase()}${s.currency ? `, in ${esc(s.currency)}` : ""}.${c.budget ? ` Budget ${money(c.budget, s.currency, true)} a month.` : ""}`)}</div>`; };
+      ${part(c.storage, "Storage", s.storage_ok, s.storage_problem, s.storage_note, `${plural(s.places, c.kind === "aws" ? "bucket" : "storage account")}, checked ${when(s.storage_ok).toLowerCase()}.`, s.storage_waiting)}
+      ${part(c.costs, "Costs", s.costs_ok, s.costs_problem, s.costs_note, `Read ${when(s.costs_ok).toLowerCase()}${s.currency ? `, in ${esc(s.currency)}` : ""}.${c.budget ? ` Budget ${money(c.budget, s.currency, true)} a month.` : ""}`, s.costs_waiting)}</div>`; };
   const list = clouds.connections.map((c) => (cloudForm?.id === c.id ? cloudEditor(c) : card(c))).join("");
   const add = cloudForm && !cloudForm.id ? cloudEditor(cloudForm) : `<div><h3 style="padding-bottom:10px">${clouds.connections.length ? "Connect another" : "Connect a cloud"}</h3><div class="choices">
       <button type="button" class="choice-card" data-cloud-add="azure"><b>Azure</b><span class="note">Blob Storage sizes and what your subscriptions cost</span></button>
@@ -256,7 +259,7 @@ FORMS.cloud = async (form) => {
   cloudForm = null;
   // A big account can take minutes the first time. It carries on by itself.
   drawClouds(s.busy ? '<p class="good" role="status">Saved. There\'s a lot to read, so it\'s still at it. Look at <a href="#cloud/storage">Storage</a> in a few minutes.</p>'
-    : s.storage_problem || s.costs_problem ? '<p class="wrong" role="alert">Saved, but something still needs doing: see below.</p>'
+    : (s.storage_problem && !s.storage_waiting) || (s.costs_problem && !s.costs_waiting) ? '<p class="wrong" role="alert">Saved, but something still needs doing: see below.</p>'
     : '<p class="good" role="status">Connected. See <a href="#cloud/storage">Storage</a> and <a href="#cloud/costs">Costs</a>.</p>');
   refresh();
 };

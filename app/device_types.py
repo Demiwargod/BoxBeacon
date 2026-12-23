@@ -1,11 +1,11 @@
 """
-Device types and areas: which tab each device goes in.
+Device types and areas: which list each device goes in.
 
 What it does:
     Every device gets a *type* (Switch, Storage, Computer...) and each type
     belongs to one of five *areas* (Network, Hardware, Internet, Software,
-    Other). The dashboard shows the areas as the top row of tabs and the types
-    as the row below.
+    Other). The menu shows the areas, and the types in an area slide open
+    under it.
 
     A device is sorted in this order, first match wins:
       1. a type you chose for that device in Settings → Device types;
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 from .models import Device
 
-# The five areas, in tab order: key -> (name, picture).
+# The five areas, in the menu's order: key -> (name, picture).
 AREAS: dict[str, tuple[str, str]] = {
     "network": ("Network", "router"),
     "hardware": ("Hardware", "computer"),
@@ -35,7 +35,7 @@ AREAS: dict[str, tuple[str, str]] = {
     "other": ("Other", "other"),
 }
 
-# Every type, in tab order within its area: key -> (name of the tab, area, picture).
+# Every type, in the menu's order within its area: key -> (name, area, picture).
 TYPES: dict[str, tuple[str, str, str]] = {
     "router": ("Routers", "network", "router"),
     "firewall": ("Firewalls", "network", "firewall"),

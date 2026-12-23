@@ -36,6 +36,7 @@ class FakeClouds:
         """`now` is the time the pretend clouds think it is."""
         self.now, self.asked = now, []
         self.no_roles = self.no_costs = self.busy_once = self.pre_tax_only = self.offline = False
+        self.costs_busy = False                           # Azure has been asked for costs too often
         self.locked_account = self.locked_sub = False     # a second Azure account, or a second subscription, that says no
         self.locked_region = ""                           # an AWS region the company has closed off
         self.gb = 1180.0          # how much is in the Azure account now
@@ -64,6 +65,7 @@ class FakeClouds:
     def azure(self, request: httpx.Request) -> httpx.Response:
         """Azure's management address."""
         assert request.headers["authorization"] == "Bearer pass"
+        assert request.headers["clienttype"] == "BoxBeacon"  # without a name it would share everyone else's allowance
         path, query = request.url.path, dict(request.url.params)
         if self.busy_once:
             self.busy_once = False
@@ -99,6 +101,8 @@ class FakeClouds:
     def azure_costs(self, question: dict) -> httpx.Response:
         """Cost Management."""
         name = question["dataset"]["aggregation"]["totalCost"]["name"]
+        if self.costs_busy:
+            return httpx.Response(429, headers={"x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after": "0"}, json={})
         if self.no_costs:
             return httpx.Response(403, json={"error": {"code": "AuthorizationFailed"}})
         if self.pre_tax_only and name == "Cost":

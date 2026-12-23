@@ -49,7 +49,7 @@ def friendly_error(exc: Exception) -> str:
 
 class Collector:
     kind = "base"          # short name, e.g. "unifi"
-    category = "network"   # which tab a failure tile lands on
+    category = "network"   # which list a failure is shown in
     default_interval = 60
 
     def __init__(self, conf: dict, cfg: dict):

@@ -9,12 +9,27 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-23
+
 ### Changed
 
+- **A new typeface and a purple menu.** The dashboard, the sign-in page and the wall
+  screen now use Chakra Petch. Its numbers are all the same width, so columns line up
+  and addresses are easier to read.
+- Every area in the menu now slides open to show its types, the way Cloud does, with
+  how many need attention beside each. They replace the tabs above the lists.
+- When Azure or AWS says it has been asked too often, that's shown as waiting, with
+  the time it will be asked again, instead of as a problem for you to fix.
 - When Box Beacon can't see an Azure subscription, it now names both roles the app
   needs, and says to search for the app by name: Azure doesn't list it until you do.
 - The steps for sending email from one Microsoft 365 mailbox include a command
   smaller organisations usually need first.
+
+### Fixed
+
+- Azure could refuse to give costs because it had been asked too often. Box Beacon
+  now gives its name with each question, as Microsoft asks programs to, and tries
+  again after 5 minutes rather than an hour.
 
 ## [2.0.0] - 2026-12-23
 

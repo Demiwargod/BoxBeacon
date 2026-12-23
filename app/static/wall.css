@@ -6,8 +6,10 @@
   24 hours on the right. Text is sized from the screen's height, so it can be
   read from across a room. Same light theme and status colours as the dashboard.
   What uses it: app/static/wall.html.
-  What it needs: nothing else.
+  What it needs: the Chakra Petch files, which app/wall.py serves next to it.
 */
+@font-face { font-family: "Chakra Petch"; src: url("chakra-petch-400.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: "Chakra Petch"; src: url("chakra-petch-700.woff2") format("woff2"); font-weight: 700; font-display: swap; size-adjust: 104%; }
 :root {
   --page: #f4f6fa;
   --card: #ffffff;
@@ -26,19 +28,19 @@
   /* One unit for everything, from the screen's height: 1080 high gives 10.8px. */
   --u: clamp(7px, 1vh, 16px);
   color-scheme: light;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "Chakra Petch", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--page); color: var(--text); }
-body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; cursor: none; }
+body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; cursor: none; line-height: 1.2; font-variant-numeric: tabular-nums; }
 
 .w-head { display: flex; align-items: center; gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.6) calc(var(--u) * 3); background: var(--navy); color: #fff; }
 .w-logo { width: calc(var(--u) * 4.4); height: calc(var(--u) * 4.4); }
 .w-head h1 { margin: 0; font-size: calc(var(--u) * 3); font-weight: 750; }
 .w-tag { color: #dce6f2; font-size: calc(var(--u) * 1.6); }
 .w-head .pill { margin-left: auto; font-size: calc(var(--u) * 2.2); padding: calc(var(--u) * 0.6) calc(var(--u) * 1.8); }
-.w-clock { font-size: calc(var(--u) * 3.4); font-weight: 700; font-variant-numeric: tabular-nums; min-width: 4.6ch; text-align: right; }
+.w-clock { font-size: calc(var(--u) * 3.4); font-weight: 700; min-width: 4.6ch; text-align: right; }
 
 .w-banner { margin: 0; padding: calc(var(--u) * 1.2) calc(var(--u) * 3); background: #fff4d6; color: #5c3d00; font-size: calc(var(--u) * 1.9); font-weight: 600; border-bottom: 1px solid #f1d27c; }
 
@@ -58,11 +60,11 @@ body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; 
 .w-problems li:first-child { border-top: 0; }
 .w-problems .name { font-size: calc(var(--u) * 2.2); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-problems .kind { font-size: calc(var(--u) * 1.6); color: var(--muted); }
-.w-problems .when { font-size: calc(var(--u) * 2); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w-problems .when { font-size: calc(var(--u) * 2); font-weight: 700; white-space: nowrap; }
 .w-problems .more { display: block; color: var(--soft); font-size: calc(var(--u) * 1.7); padding-top: calc(var(--u) * 0.9); border-top: 1px solid var(--line); }
 .all-good { display: flex; align-items: center; gap: calc(var(--u) * 1.4); font-size: calc(var(--u) * 3); font-weight: 700; color: #1d6439; padding: calc(var(--u) * 2) 0; }
 
-.dot { width: calc(var(--u) * 3); height: calc(var(--u) * 3); border-radius: calc(var(--u) * 0.8); display: inline-flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 1.7); font-weight: 800; }
+.dot { width: calc(var(--u) * 3); height: calc(var(--u) * 3); border-radius: calc(var(--u) * 0.8); display: inline-flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 1.7); font-weight: 800; font-family: system-ui, sans-serif; } /* the typeface's own arrows are too small to see across a room */
 .pill { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.25em 0.75em; border-radius: 999px; font-weight: 700; white-space: nowrap; }
 .ok { background: var(--ok); color: #fff; }
 .warn { background: var(--warn); color: #0b0b0b; }

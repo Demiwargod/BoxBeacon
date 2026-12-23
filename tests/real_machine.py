@@ -7,8 +7,8 @@ It installs things on the machine it runs on, so don't run it on your own.
 What it does:
     Starts a Box Beacon on this machine and adds the machine to it, with the
     very line a person would paste. Then it checks that:
-      1. the agent from the last release can be brought up to date by hand,
-         the way Settings says (Windows and Linux: there was no Mac one yet);
+      1. the agent from the last release goes on, and moves to this one by
+         itself if this one is newer;
       2. the machine's page has real readings on it;
       3. when nothing changes nothing is sent, and what is sent gets smaller;
       4. a newer version is fetched, checked, tried and put in place by the
@@ -90,6 +90,12 @@ def until(what: str, ready, seconds: int):
 
 
 # ------------------------------------------------------------------ the pieces
+def pointed_here(name: str, text: bytes) -> bytes:
+    """A file of Box Beacon's, with the address of the official releases changed to the pretend GitHub's."""
+    check(f"{name} has the official address once", text.count(OFFICIAL) == 1)
+    return text.replace(OFFICIAL, f"http://127.0.0.1:{GITHUB}/refs/tags".encode()).replace(b'"=https"', b'"=http"')
+
+
 class Counter:
     """Sits between the agent and Box Beacon, passes everything on, and counts the bytes of each visit."""
 
@@ -140,11 +146,8 @@ class Site:
         shutil.copytree(ROOT, self.folder, ignore=shutil.ignore_patterns(".git", "__pycache__", "data"))
         (home / "config.yaml").write_text("agents: {stale_minutes: 2}\n")  # so an agent says hello every minute, not every two
         self.config = home / "config.yaml"
-        here = f"http://127.0.0.1:{GITHUB}/refs/tags".encode()
         for name in (AGENT, "app/agent_updates.py"):
-            text = (self.folder / name).read_bytes()
-            check(f"{name} has the official address once", text.count(OFFICIAL) == 1)
-            (self.folder / name).write_bytes(text.replace(OFFICIAL, here).replace(b'"=https"', b'"=http"'))
+            (self.folder / name).write_bytes(pointed_here(name, (self.folder / name).read_bytes()))
         self.this_one = (self.folder / AGENT).read_bytes()
         self.release = re.search(r'"([\d.]+)"', (self.folder / "app/__init__.py").read_text()).group(1)
 
@@ -280,43 +283,37 @@ def left_behind() -> str:
     return " ".join(filter(None, ["the job" if "Could not find" not in job else "", "its folder" if FOLDER.exists() else ""]))
 
 
-def last_release() -> tuple[str, str] | None:
-    """The newest published release before this one, and the version of its agent. None if it had none for this system."""
+def last_release() -> tuple[str, bytes, str]:
+    """The newest published release before this one, its agent for this system, and that agent's version."""
     tags = [t for t in run("git", "-C", str(ROOT), "tag", "--sort=-creatordate").split() if re.fullmatch(r"[vV][\d.]+", t) and t[1:] != SITE.release]
-    old = subprocess.run(["git", "-C", str(ROOT), "show", f"{tags[0]}:{AGENT}"], capture_output=True).stdout if tags else b""
-    version = re.search(rb"(?mi)^\$?version = ['\"]([\d.]+)", old)
-    return (tags[0], version.group(1).decode()) if version else None
+    old = subprocess.run(["git", "-C", str(ROOT), "show", f"{tags[0]}:{AGENT}"], capture_output=True, check=True).stdout
+    return tags[0], old, version_of(old)
 
 
 # ------------------------------------------------------------------ the test itself
-def bring_up_to_date_by_hand() -> None:
-    """Start from what people have today, and do what Settings says."""
-    tag, version = last_release()
-    say(f"The last release was {tag}, with agent {version}")
-    if SYSTEM == "windows":
-        SITE.comes_with(subprocess.run(["git", "-C", str(ROOT), "show", f"{tag}:{AGENT}"], capture_output=True).stdout)
-        say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
-        SITE.comes_with(SITE.this_one)
-    else:  # then, a Pi was set up with install.sh, from a copy of the code
-        old = SITE.folder.with_name("old")
-        run("git", "clone", "--quiet", "--branch", tag, str(ROOT), str(old))
-        run("sudo", "bash", str(old / "agents/python/install.sh"), f"http://127.0.0.1:{SEEN_WEB}", "a-token-only-for-this-test", "Real machine")
-    row, began = None, time.time()
-    while not row and time.time() - began < 90:
-        row = SITE.row()
-        time.sleep(2)
-    if row:
-        check("Settings says to update it by hand", row["agent"]["state"] == "by hand" and row["agent"]["version"] == version, row)
-    else:  # on some PCs that one couldn't say anything, because of their network adapters. It can be updated all the same.
-        say(f"      agent {version} can't report from this machine")
-    paste(SITE.ask("GET", "/api/agents")["updates"]["by_hand"] if SYSTEM == "windows" else add_this_machine(SITE))
-    after = until("it's up to date", lambda: SITE.is_on(ours()), 150)
-    check("it's still the same machine", not row or after["id"] == row["id"], after)
+def start_from_the_last_release() -> None:
+    """Install what people have today, and see it move to this version without anyone's help."""
+    tag, agent, version = last_release()
+    say(f"The last release was {tag}, with agent {version}. This one is {ours()}.")
+    SITE.comes_with(pointed_here(f"the agent in {tag}", agent))
+    say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
+    before = until(f"agent {version} has reported", lambda: SITE.is_on(version), 90)
+    if version == ours():  # nothing to move to. But an agent that changed without a new number would never reach anyone.
+        check("the agent hasn't changed since", agent.replace(b"\r\n", b"\n") == (ROOT / AGENT).read_bytes().replace(b"\r\n", b"\n"))
+        return
+    SITE.comes_with(SITE.this_one)
+    after = until(f"it moved to {ours()}, all by itself", lambda: SITE.is_on(ours()), 240)
+    check("it's still the same machine", after["id"] == before["id"], after)
+
+
+def version_of(agent: bytes) -> str:
+    """The version written in an agent's file."""
+    return re.search(rb"(?m)^\$?V(?:ERSION|ersion) = ['\"]([\d.]+)", agent).group(1).decode()
 
 
 def ours() -> str:
     """The version of the agent in this copy of the code."""
-    return re.search(rb"(?m)^\$?V(?:ERSION|ersion) = ['\"]([\d.]+)", SITE.this_one).group(1).decode()
+    return version_of(SITE.this_one)
 
 
 def main() -> None:
@@ -329,12 +326,7 @@ def main() -> None:
     SITE.ask("PUT", "/api/agents/address", {"address": f"127.0.0.1:{SEEN_WEB}"})
 
     say("---- 1. From the last release")
-    if last_release():
-        bring_up_to_date_by_hand()
-    else:
-        say(f"There was no agent for this system. Installing {ours()}.")
-        say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
-        until("it has reported", lambda: SITE.is_on(ours()), 90)
+    start_from_the_last_release()
 
     say("---- 2. Its page")
     page = SITE.page()

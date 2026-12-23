@@ -666,9 +666,26 @@ MIN_PASSWORD_LENGTH = 12
 SSO = CloudflareAccess.from_env()  # None unless CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set
 password_sessions = SavedSessions(cfg["general"]["data_dir"], hashlib.sha256(f"{UI_USER}\n{UI_PASS}".encode()).hexdigest())
 
+def typeface_inside(*weights: int) -> str:
+    """Style rules with the typeface itself written into them, for the pages shown before anyone has signed in.
+
+    The typeface's files need a sign-in like everything else in the dashboard. So
+    instead of opening them to everyone, these pages carry their own copy.
+    """
+    rules = []
+    for weight in weights:
+        letters = base64.b64encode((STATIC / "fonts" / f"chakra-petch-{weight}.woff2").read_bytes()).decode()
+        rules.append(f'@font-face{{font-family:"Chakra Petch";font-weight:{weight};size-adjust:104%;'
+                     f'src:url(data:font/woff2;base64,{letters}) format("woff2")}}')
+    return "".join(rules)
+
+
+TYPEFACE = typeface_inside(400, 600)
+
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - set a password</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
-<body style="font-family:system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - set a password</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<style>""" + TYPEFACE + """</style></head>
+<body style="font-family:'Chakra Petch',system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
 <main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Box Beacon needs a login</h1>
 <p>For your security, the dashboard will not open until a login is set up.</p>
 <ol><li>Open the <code>.env</code> file next to <code>docker-compose.yml</code>.</li>
@@ -677,8 +694,9 @@ SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <li>Run <code>docker compose up -d</code> and reload this page.</li></ol></main></body></html>"""
 
 SSO_ONLY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - sign in through Cloudflare</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
-<body style="font-family:system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - sign in through Cloudflare</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<style>""" + TYPEFACE + """</style></head>
+<body style="font-family:'Chakra Petch',system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
 <main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Sign in through Cloudflare</h1>
 <p>This Box Beacon uses single sign-on. Open it at its Cloudflare address (the one you set up in Cloudflare Access) and sign in there.</p>
 <p>To also allow signing in at this address, set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters in <code>.env</code>, then run <code>docker compose up -d</code>.</p></main></body></html>"""
@@ -837,10 +855,10 @@ def signin_page(title: str, message: str, button: str = "", status: int = 200) -
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - {escape(title)}</title>
 <meta name="description" content="Box Beacon watches an office's network, computers and websites. This is a private sign-in page, produced by Demi War Gods Software.">
 <meta name="robots" content="noindex"><link rel="icon" type="image/svg+xml" href="/static/logo.svg">
-<style>
-body{{font-family:system-ui,"Segoe UI",sans-serif;background:#0E1A2B;color:#14202f;display:grid;place-items:center;min-height:100vh;margin:0}}
+<style>{TYPEFACE}
+body{{font-family:"Chakra Petch",system-ui,"Segoe UI",sans-serif;background:#0E1A2B;color:#14202f;display:grid;place-items:center;min-height:100vh;margin:0}}
 main{{box-sizing:border-box;width:min(400px,calc(100vw - 32px));margin:24px 0;padding:30px 28px;background:#fff;border-radius:12px;border-top:4px solid #F5B400}}
-h1{{font-size:22px;margin:14px 0 6px;letter-spacing:-.3px}}p{{font-size:15px;line-height:1.55;margin:10px 0;color:#3b4758}}
+h1{{font-size:22px;font-weight:600;margin:14px 0 6px}}p{{font-size:15px;line-height:1.55;margin:10px 0;color:#3b4758}}
 form{{display:flex;flex-direction:column;gap:14px;margin:18px 0 6px}}label{{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}}
 input[type=text],input[type=password]{{font:inherit;font-weight:400;font-size:16px;padding:0 12px;min-height:46px;border:1px solid #c9d2de;border-radius:8px}}
 input:focus-visible,button:focus-visible,a:focus-visible{{outline:2px solid #F5B400;outline-offset:2px}}
@@ -980,9 +998,9 @@ async def healthz():
 
 
 def areas_view(rows: list[tuple], now: float) -> list[dict]:
-    """The top row of tabs (areas) and the row below (types), with how many devices and the worst colour.
+    """The areas in the menu and the types inside each, with how many devices and the worst colour.
 
-    Only areas and types that have something in them are listed, so nobody sees an empty tab.
+    Only areas and types that have something in them are listed, so nobody opens an empty one.
     """
     order = {stage_name: rank for stage_name, rank in STAGE_RANK.items()}
     history = store.area_history(list(AREAS), now)
