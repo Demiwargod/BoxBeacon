@@ -210,6 +210,28 @@ def apt_updates(output: str) -> list[dict]:
     return sorted(found, key=lambda u: (not u["security"], u["name"]))
 
 
+def ask_apt(lists: Path) -> list[dict] | None:
+    """What apt says could be updated, or None if it can't be asked."""
+    ways = [["apt"]]
+    if HOST_ROOT:
+        # In Docker, it's the machine underneath that matters. Its own apt knows best how to read its own lists.
+        # If that can't be started from in here, the container's apt can read them, unless they're of a kind
+        # it doesn't know, such as Ubuntu's for newer processors: it would leave those out without a word.
+        ways = [["chroot", HOST_ROOT, "apt"]]
+        if not any(re.search(r"_binary-[a-z0-9]+v\d+_", p.name) for p in lists.iterdir()):
+            ways.append(["apt", "-o", f"Dir={HOST_ROOT}"])
+    for way in ways:
+        try:
+            # Without the two notes apt would like to keep for next time: the disk is read-only from inside Docker.
+            done = subprocess.run([*way, "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=", "list", "--upgradable"],
+                                  capture_output=True, text=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            return apt_updates(done.stdout)
+    return None
+
+
 def updates_waiting() -> dict | None:
     """The updates this machine could install, and when it last looked for any. None if it doesn't use apt.
 
@@ -221,14 +243,7 @@ def updates_waiting() -> dict | None:
     # Asking takes a second or two, so it's done four times a day, and whenever somebody has updated something.
     changed = [p.stat().st_mtime for p in (lists, installed) if p.exists()]
     if last_updates["at"] is None or time.monotonic() - last_updates["at"] >= UPDATES_EVERY or changed != last_updates["changed"]:
-        last_updates.update(at=time.monotonic(), changed=changed)
-        # In Docker, ask about the machine underneath rather than the container. Its disk is read-only from here, so apt keeps no notes.
-        about = ["-o", f"Dir={HOST_ROOT}", "-o", "Dir::Cache=/tmp", "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="] if HOST_ROOT else []
-        try:
-            done = subprocess.run(["apt", *about, "list", "--upgradable"], capture_output=True, text=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
-            last_updates["found"] = apt_updates(done.stdout) if done.returncode == 0 else None
-        except (OSError, subprocess.SubprocessError):
-            last_updates["found"] = None
+        last_updates.update(at=time.monotonic(), changed=changed, found=ask_apt(lists))
     found = last_updates["found"]
     if found is None:
         return None

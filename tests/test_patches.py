@@ -193,7 +193,8 @@ def test_the_linux_agent_reads_apts_list(monkeypatch, tmp_path):
     monkeypatch.setitem(linux.last_updates, "at", None)
     found = linux.updates_waiting()
     assert (found["count"], found["security"], len(found["names"])) == (3, 2, 3) and abs(found["looked"] - time.time()) < 60
-    assert f"Dir={tmp_path}" in asked[0] and linux.updates_waiting() == found and len(asked) == 1  # asked again only after six hours
+    assert asked[0][:3] == ["chroot", str(tmp_path), "apt"], "in Docker, it's the machine's own apt that's asked"
+    assert linux.updates_waiting() == found and len(asked) == 1, "and it's asked again only after six hours"
     monkeypatch.setitem(linux.last_updates, "at", time.monotonic() - 7 * 3600)
     linux.updates_waiting()
     assert len(asked) == 2
@@ -203,6 +204,25 @@ def test_the_linux_agent_reads_apts_list(monkeypatch, tmp_path):
     (lists / "deb.debian.org_dists_trixie_InRelease").unlink()
     assert linux.updates_waiting()["looked"] is None, "with no lists there, it has never looked"
     assert not any(word in " ".join(command) for command in asked for word in ("install", "upgrade ", "update "))
+
+
+def test_the_agent_in_docker_has_another_way_but_never_leaves_any_out(monkeypatch, tmp_path):
+    """If the machine's own apt can't be started from inside, the container's reads its lists. But not lists it would skip."""
+    lists = tmp_path / "lists"
+    lists.mkdir()
+    (lists / "deb.debian.org_dists_trixie_main_binary-arm64_Packages").write_text("")
+
+    def run(command, **_):
+        """Stands in for a Docker that doesn't allow chroot."""
+        if command[0] == "chroot":
+            raise PermissionError("not allowed")
+        assert f"Dir={tmp_path}" in command
+        return type("Done", (), {"stdout": APT, "returncode": 0})()
+    monkeypatch.setattr(linux.subprocess, "run", run)
+    monkeypatch.setattr(linux, "HOST_ROOT", str(tmp_path))
+    assert len(linux.ask_apt(lists)) == 3
+    (lists / "archive.ubuntu.com_dists_resolute-security_main_binary-amd64v3_Packages").write_text("")
+    assert linux.ask_apt(lists) is None, "saying nothing is better than saying there's one update when there are ninety-seven"
 
 
 def test_a_machine_without_apt_says_nothing(monkeypatch):
