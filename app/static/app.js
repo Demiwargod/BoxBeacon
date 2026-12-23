@@ -38,6 +38,7 @@ const PICTURES = {
   camera: '<path d="M3 8h12v8H3z"/><path d="M15 11l6-3v8l-6-3"/><circle cx="7" cy="12" r="1.6"/>',
   recorder: '<rect x="2.5" y="10" width="19" height="9" rx="2"/><circle cx="7" cy="14.5" r="1.6"/><path d="M11.5 14.5h6"/><path d="M8 10l2-5h4l2 5"/>',
   ups: '<rect x="3" y="6" width="16" height="13" rx="2"/><path d="M19 10.5h2v4h-2"/><path d="M11.5 8.5L8.5 13h4l-3 4.5"/>',
+  mobile: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>',
   printer: '<path d="M7 9V3.5h10V9"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
   internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
@@ -244,7 +245,7 @@ function renderOverview() {
     : `<div class="all-good">${dot("ok")} ${stageFilter || searchText ? "Nothing matches." : "Nothing needs attention."}</div>`;
 
   const chips = [`<button type="button" class="chip" data-filter="all" aria-pressed="${!stageFilter}">All ${state.devices.length}</button>`,
-    ...["down", "purple", "crit", "warn", "ok", "unknown"].filter((s) => state.stages[s])
+    ...["down", "purple", "crit", "warn", "ok", "offline", "unknown"].filter((s) => state.stages[s])
       .map((s) => `<button type="button" class="chip ${s}" data-filter="${s}" aria-pressed="${stageFilter === s}">${ICON[s]} ${WORD[s]} ${state.stages[s]}</button>`)].join("");
 
   const changes = events.slice(0, 6).map((e) => `<div class="event"><span class="when">${clock(e.ts)}</span>
@@ -258,7 +259,7 @@ function renderOverview() {
     <section class="map" aria-label="Every device">
       <div class="chips" role="group" aria-label="Show only">${chips}</div>
       ${bubbles()}
-      <div class="map-note">Bigger means waiting longer: amber first, red after ${state.timing.amber_hours} h, purple after ${state.timing.purple_hours} h. Down flashes in the middle.</div>
+      <div class="map-note">Bigger means waiting longer: amber first, red after ${state.timing.amber_hours} h, purple after ${state.timing.purple_hours} h. Down flashes in the middle. Light grey is a PC or phone that's switched off.</div>
     </section>
     <div class="side">
       <section class="box" aria-labelledby="areas-title"><h2 id="areas-title">Last 24 hours <span class="muted">each block is 30 minutes</span></h2>
@@ -290,15 +291,18 @@ function card(d, { inDialog = false } = {}) {
     ? `<details class="notes" ${inDialog ? "open" : ""}><summary>Details (${d.notes.length})</summary>
        <ul>${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`
     : "";
-  const lastedFor = isProblem(d) && d.since ? `<div class="sub">${WORD[d.stage]} for ${lasted(d.since)}</div>` : "";
-  return `<article class="card">
+  const off = d.stage === "offline";
+  const lastedFor = (isProblem(d) || off) && d.since ? `<div class="sub">${WORD[d.stage]} for ${lasted(d.since)}</div>` : "";
+  // Offline: the whole card goes grey, and the readings are marked as the last ones it sent.
+  const lastKnown = off && d.gauges.length ? `<div class="last-known">Last readings before it went offline</div>` : "";
+  return `<article class="card${off ? " is-offline" : ""}">
     <div class="card-head"><span class="pic">${picture(typePicture(d.type), 20)}</span>
       <div class="who"><h3 ${inDialog ? 'id="detail-title"' : ""}>${esc(d.name)}</h3>
         <div class="sub">${esc(d.type_label)} · ${esc(d.source.split(":")[0])}</div>${lastedFor}</div>
       ${pill(d.stage)}
       ${inDialog ? `<button class="btn close" data-close>Close</button>` : ""}
     </div>
-    ${gauges}${checks}${info}${notes}
+    ${lastKnown}${gauges}${checks}${info}${notes}
     <div class="card-foot"><span>Seen ${ago(d.last_seen)}</span>
       ${d.removable ? `<button class="btn" data-forget="${esc(d.id)}">Forget</button>` : ""}</div>
   </article>`;
@@ -833,7 +837,10 @@ function recoveryPanel() {
 function pcStatus(pc, now) {
   if (pc.status === "waiting") return pc.code_expired ? pill("warn", "Code ran out") : pill("unknown", "Waiting for install");
   if (!pc.last_report) return pill("unknown", "No report yet");
-  return now - pc.last_report > agents.stale_seconds ? pill("crit", "Not reporting") : pill("ok", "Reporting");
+  if (now - pc.last_report <= agents.stale_seconds) return pill("ok", "Reporting");
+  // A PC or laptop that's off is grey; a Windows Server that goes quiet is a fault.
+  const device = state?.devices.find((d) => d.id === `pc:${pc.id}`);
+  return device?.stage === "offline" ? pill("offline") : pill("crit", "Not reporting");
 }
 
 /** A date such as 14 Dec 2027. */
@@ -1068,7 +1075,8 @@ function drawTypes(message) {
   section.innerHTML = `<h3 id="types-title">Device types ${unsure.length ? pill("warn", `${unsure.length} to check`) : ""}</h3>
     <div class="sorted-sum"><b>${types.devices.length - unsure.length} of ${types.devices.length}</b>
       <span>devices sorted into tabs by themselves. Anything Box Beacon wasn't sure about is below with its best guess: pick a type and it's remembered.
-        The small box beside each type is the short name in its bubble on the Overview (up to 5 characters); leave it empty for the one shown in grey.</span></div>
+        <b>Computers</b> and <b>Mobiles</b> go grey (Offline) when they're switched off; every other type flashes red (Down) when it stops answering,
+        so give a PC that must stay on the type <b>Servers</b>. The small box beside each type is the short name in its bubble on the Overview (up to 5 characters); leave it empty for the one shown in grey.</span></div>
     <p class="note result" role="status" data-result="types"></p>
     <div><b style="font-size:13.5px">Needs a type</b>${needs}</div>
     <div class="form"><label>Change any device <input type="text" id="type-find" value="${esc(keep)}" placeholder="Find a device by name or address" autocomplete="off"></label>

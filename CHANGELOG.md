@@ -9,6 +9,26 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Offline, in grey: a PC, laptop, phone or tablet that is switched off or away
+  now goes light grey instead of flashing red. It isn't counted as a problem,
+  keeps its last readings, and says how long it has been off. Servers, Pis,
+  storage and network kit still flash red.
+- A new device type, **Mobiles**, for iPhones, iPads, Android phones and
+  tablets. **Phones** is now called **Desk phones**, and still flashes red.
+- PCs, laptops and servers watched by a ping are now recognised by their name.
+
+### Changed
+
+- Raspberry Pis are now sorted into **Servers** instead of **Computers**, so one
+  that stops answering flashes red. A type you chose yourself is kept.
+
+### Fixed
+
+- A NAS or Home Assistant that stopped answering wasn't listed under Recent
+  changes. It is now.
+
 ## [1.3.1] - 2026-12-20
 
 ### Changed

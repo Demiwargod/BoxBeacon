@@ -59,7 +59,7 @@ def build_pc_device(pc: dict, payload: dict, received: float, cfg: dict, now: fl
     dev = Device(id=f"pc:{pc['id']}", name=_text(pc.get("name") or pc["id"], 80), category="windows",
                  source="secure agent", last_seen=received)
 
-    # Heartbeat: a PC that goes quiet turns red. Laptops away from the office will too, by design.
+    # Heartbeat: a server that goes quiet turns red; a PC or laptop goes grey (app/timing.py).
     age = now - received
     stale_after = float(cfg["agents"].get("stale_minutes", 5)) * 60
     if age > stale_after:

@@ -19,7 +19,7 @@ def device(name, category="service", source="checks", ident=None, **info):
 def test_where_a_device_came_from_decides_its_type():
     assert sort_device(device("NAS2", "qnap", "qnap:NAS2"), NONE).type == "storage"
     assert sort_device(device("Home Assistant", "homeassistant", "homeassistant:HA"), NONE).type == "automation"
-    assert sort_device(device("Pi Beacon", "pi", "agent"), NONE).type == "computer"
+    assert sort_device(device("Pi Beacon", "pi", "agent"), NONE).type == "server"
     assert sort_device(device("Docker host", "linux", "agent"), NONE).type == "server"
     assert sort_device(device("Office PC", "windows", "agent", OS="Windows 11 Pro"), NONE).type == "computer"
     assert sort_device(device("DC1", "windows", "agent", OS="Windows Server 2022"), NONE).type == "server"
@@ -37,6 +37,8 @@ def test_unifi_models_are_certain():
 def test_names_are_only_a_best_guess():
     for name, wanted in [("Office printer", "printer"), ("Doorbell", "camera"), ("Annke NVR", "recorder"),
                          ("APC UPS", "ups"), ("Yealink phone", "phone"), ("Pi-hole DNS", "app"),
+                         ("Mark's iPhone", "mobile"), ("Reception iPad", "mobile"), ("HP laptop", "computer"),
+                         ("Office PC", "computer"), ("File server", "server"), ("Pi 4 garage", "server"),
                          ("Internet (Cloudflare DNS)", "connection")]:
         sorted_as = sort_device(device(name), NONE)
         assert (sorted_as.type, sorted_as.sure) == (wanted, False), name

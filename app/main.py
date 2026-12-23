@@ -92,14 +92,14 @@ from .collectors.base import Collector
 from .collectors.qnap import QNAPCollector
 from .config import load_config
 from .entra import COOKIE, SESSION_SECONDS, EntraSignIn, Sessions, SignInRefused
-from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, short_name, sort_device
+from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, comes_and_goes, short_name, sort_device
 from .hardware import build_pc_device
 from .local_tls import LocalCertificates
 from .port_listener import PortListener
 from .models import CATEGORIES, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
-from .timing import STAGE_RANK, is_down, scale, stage
+from .timing import DOWN_CHECKS, STAGE_RANK, scale, stage
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
 
@@ -204,12 +204,31 @@ def classified(now: float | None = None) -> list[tuple]:
     for device in sorted(store.devices.values(), key=lambda d: natural_key(d.name)):
         kind = sort_device(device, settings.values["device_types"])
         since, crit_since = store.problem_times(device.id)
-        rows.append((device, kind, area_of(kind.type), stage(device, crit_since, now, cfg["timing"]), since, crit_since))
+        st = stage(device, crit_since, now, cfg["timing"], comes_and_goes(kind.type))
+        if st == "offline":
+            since = store.offline_since(device.id)
+        rows.append((device, kind, area_of(kind.type), st, since, crit_since))
     return rows
 
 
+def may_be_off(device) -> bool:
+    """True for a device people switch off (a PC, laptop, phone or tablet), going by its type in Settings."""
+    return comes_and_goes(sort_device(device, settings.values["device_types"]).type)
+
+
+store.may_be_off = may_be_off
+
+
+def offline_card(shown: dict) -> dict:
+    """How an offline PC or phone is shown: its last known readings, but "not answering" in grey, not red."""
+    checks = [{**c, "status": "offline"} if c["status"] == "crit" and c["name"].casefold() in DOWN_CHECKS else c
+              for c in shown["checks"]]
+    missing = next((c["detail"] for c in checks if c["status"] == "offline"), "")
+    return {**shown, "status": "offline", "checks": checks, "summary": missing or "Switched off or away"}
+
+
 def record_areas(now: float | None = None) -> None:
-    """Note the worst colour in each area for the 24-hour bars."""
+    """Note the worst colour in each area for the 24-hour bars. Offline PCs and phones don't count."""
     worst: dict[str, int] = {}
     for _, _, area, st, _, _ in classified(now):
         worst[area] = max(worst.get(area, 0), STAGE_RANK[st])
@@ -612,19 +631,22 @@ def state_payload() -> dict:
     now = time.time()
     rows = classified(now)
     devices = [r[0] for r in rows]
-    counts = {s.label: 0 for s in Status}
+    # A PC or phone that's off isn't a problem, so it's counted on its own and left out of the worst colours.
+    off = {r[0].id for r in rows if r[3] == "offline"}
+    counts = {**{s.label: 0 for s in Status}, "offline": len(off)}
     for d in devices:
-        counts[d.status.label] += 1
+        if d.id not in off:
+            counts[d.status.label] += 1
 
     categories = []
     for key, label in CATEGORIES.items():
         members = [d for d in devices if d.category == key]
-        worst = max((d.status for d in members), default=None)
+        worst = max((d.status for d in members if d.id not in off), default=None)
         categories.append(
             {"key": key, "label": label, "count": len(members), "status": worst.label if worst is not None else None}
         )
 
-    overall = max((d.status for d in devices), default=Status.UNKNOWN)
+    overall = max((d.status for d in devices if d.id not in off), default=Status.OK if off else Status.UNKNOWN)
     return {
         "title": cfg["general"]["title"],
         "version": __version__,
@@ -637,9 +659,9 @@ def state_payload() -> dict:
         "stages": {name: sum(r[3] == name for r in rows) for name in STAGE_RANK},
         "timing": cfg["timing"],
         "devices": [
-            {**device.to_dict(), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
+            {**(offline_card(device.to_dict()) if st == "offline" else device.to_dict()), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
              "area": area, "stage": st,
-             "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": is_down(device)}
+             "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": st == "down"}
             for device, kind, area, st, since, crit_since in rows
         ],
     }

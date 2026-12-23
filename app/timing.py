@@ -8,6 +8,9 @@ What it does:
     * A device that is down (not answering at all) skips all that: red at
       twice the size, flashing, pulled to the middle of the circle. It goes
       back to its own place when it answers again.
+    * A PC, laptop, phone or tablet that isn't answering is only offline: grey,
+      normal size, in its own place, and not counted as a problem. People switch
+      these off (app/device_types.py, COMES_AND_GOES, says which types).
 
     The hours (1 and 8) are in config.yaml under `timing`, ready for the
     problem timing settings planned for later.
@@ -23,8 +26,10 @@ from .models import Device, Status
 # The checks that mean "not answering at all", rather than "answering, with a problem".
 DOWN_CHECKS = {"connection", "reachable", "agent", "reports"}
 
-# Worst last, so max() of these finds the worst stage.
-STAGE_RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3, "purple": 4, "down": 5}
+# Higher is worse, so max() of these finds the worst stage. Offline is below OK
+# because it isn't a problem. The numbers from 0 up are kept in the database for the
+# 24-hour bars, so they must never change; offline is never kept there.
+STAGE_RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3, "purple": 4, "down": 5, "offline": -1}
 
 
 def is_down(device: Device) -> bool:
@@ -32,10 +37,14 @@ def is_down(device: Device) -> bool:
     return any(c.status == Status.CRIT and c.name.casefold() in DOWN_CHECKS for c in device.checks)
 
 
-def stage(device: Device, crit_since: float | None, now: float, timing: dict) -> str:
-    """The device's colour on the overview: ok, unknown, warn (amber), crit (red), purple or down."""
+def stage(device: Device, crit_since: float | None, now: float, timing: dict, may_be_off: bool = False) -> str:
+    """The device's colour on the overview: ok, unknown, warn (amber), crit (red), purple, down or offline.
+
+    `may_be_off` is True for things people switch off, such as laptops: they go
+    offline (grey) instead of down (flashing red).
+    """
     if is_down(device):
-        return "down"
+        return "offline" if may_be_off else "down"
     status = device.status
     if status == Status.CRIT:
         hours = (now - crit_since) / 3600 if crit_since else 0.0
