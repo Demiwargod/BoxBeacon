@@ -298,10 +298,12 @@ def start_from_the_last_release() -> None:
     SITE.comes_with(pointed_here(f"the agent in {tag}", agent))
     say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
     before = until(f"agent {version} has reported", lambda: SITE.is_on(version), 90)
+    if version == ours():  # nothing to move to. But an agent that changed without a new number would never reach anyone.
+        check("the agent hasn't changed since", agent.replace(b"\r\n", b"\n") == (ROOT / AGENT).read_bytes().replace(b"\r\n", b"\n"))
+        return
     SITE.comes_with(SITE.this_one)
-    if version != ours():
-        after = until(f"it moved to {ours()}, all by itself", lambda: SITE.is_on(ours()), 240)
-        check("it's still the same machine", after["id"] == before["id"], after)
+    after = until(f"it moved to {ours()}, all by itself", lambda: SITE.is_on(ours()), 240)
+    check("it's still the same machine", after["id"] == before["id"], after)
 
 
 def version_of(agent: bytes) -> str:
