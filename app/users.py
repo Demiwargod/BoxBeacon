@@ -1,0 +1,297 @@
+"""
+Users and roles: who can sign in, and what each of them may do.
+
+What it does:
+    Keeps the list of people in users.json in the data folder. Each has a
+    name, an email (for signing in with Microsoft or Cloudflare), a password
+    (for signing in with a name and password), or both, and one role:
+
+        admin    everything
+        power    sees everything but Settings; can comment on, resolve and mute
+                 issues, and use maintenance windows
+        reader   sees everything but Settings; can't change anything
+
+    The name and password in the .env file always work and are always an admin,
+    so nobody can be locked out by a mistake in this list.
+
+    Until the first person is added, everyone who can sign in is an admin, as
+    in earlier versions. Adding the first person switches roles on, and whoever
+    does it is added as an admin too, so they can't lock themselves out.
+
+    What each role may do is decided by may() below, for every request, on the
+    server. The dashboard also hides buttons people can't use, but that is only
+    to be tidy: it is not what keeps them out.
+
+    SavedSessions remembers which browsers are signed in with a password, and
+    SlowDown makes each wrong password take longer than the last.
+
+What uses it: app/main.py (the login check, and Settings → Users and roles).
+What it needs: app/passwords.py, and a data folder it can write to.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+from .passwords import check_password, make_hash, matches
+
+ROLES = {"admin": "Admin", "power": "Power user", "reader": "Reader"}
+MAX_PEOPLE = 200
+NAME = re.compile(r"^[^\x00-\x1f<>:]{1,40}$")  # no colon: a browser's login header uses it to separate name and password
+EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$")
+
+# The dashboard's data that anyone signed in may read. Anything not listed here is for
+# admins only, so a new page is private until it is added on purpose.
+READABLE = ("/api/state", "/api/events", "/api/history/", "/api/issues", "/api/maintenance",
+            "/api/certificates", "/api/scan", "/api/cloud/", "/api/me")
+# What a power user may also change.
+POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance")
+
+
+def may(role: str, method: str, path: str) -> bool:
+    """True if someone with this role may make this request."""
+    if role == "admin":
+        return True
+    looking = method in ("GET", "HEAD", "OPTIONS")
+    if not path.startswith("/api/"):
+        return looking  # the page itself and its own files
+    if path == "/api/me/password":
+        return True  # anyone may change their own password
+    if looking:
+        return path.startswith(READABLE)
+    return role == "power" and path.startswith(POWER_CHANGES)
+
+
+class Users:
+    """The people who may sign in, read from and written to users.json."""
+
+    def __init__(self, data_dir: str | Path):
+        """Load the list, or start with nobody in it."""
+        self.path = Path(data_dir) / "users.json"
+        self.people: dict[str, dict] = {}
+        self.new_people = "reader"  # what happens to someone new from Microsoft or Cloudflare: "reader" or "refuse"
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+            self.people = {p["id"]: p for p in saved.get("people", [])}
+            self.new_people = "refuse" if saved.get("new_people") == "refuse" else "reader"
+        except (OSError, ValueError, KeyError, AttributeError):
+            pass  # first run
+        self.checked: dict[str, str] = {}  # logins already checked, so scrypt isn't run for every picture on a page
+        self._pepper = secrets.token_bytes(32)
+
+    def save(self) -> None:
+        """Write the list, readable only by Box Beacon, via a temporary file so it's never half-written."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"new_people": self.new_people, "people": list(self.people.values())}, indent=2),
+                             encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        temporary.replace(self.path)
+        self.checked.clear()  # a changed password or a removed person takes effect at once
+
+    @property
+    def switched_on(self) -> bool:
+        """True once anyone has been added: before that, everyone who can sign in is an admin."""
+        return bool(self.people)
+
+    # ------------------------------------------------------------------ signing in
+    def by_password(self, name: str, password: str) -> dict | None:
+        """The person with this name and password, or None."""
+        login = hmac.new(self._pepper, f"{name.casefold()}\n{password}".encode(), hashlib.sha256).hexdigest()
+        known = self.people.get(self.checked.get(login, ""))
+        if known:
+            return known
+        person = next((p for p in self.people.values() if p["password"] and p["name"].casefold() == name.casefold()), None)
+        if person and matches(password, person["password"]):
+            self.checked[login] = person["id"]
+            return person
+        return None
+
+    def by_email(self, email: str) -> dict | None:
+        """The person with this email, or None."""
+        email = email.casefold()
+        return next((p for p in self.people.values() if p["email"] and p["email"] == email), None)
+
+    def role_for_email(self, email: str) -> str | None:
+        """The role of someone Microsoft or Cloudflare let in, or None if they may not use Box Beacon."""
+        if not self.switched_on:
+            return "admin"
+        person = self.by_email(email)
+        if person:
+            return person["role"]
+        return "reader" if self.new_people == "reader" else None
+
+    def seen(self, person_id: str, via: str, now: float | None = None) -> None:
+        """Note when someone was last here, writing to disk at most every 10 minutes for each person."""
+        person, now = self.people.get(person_id), now or time.time()
+        if person and (now - (person.get("last_seen") or 0) > 600 or person.get("via") != via):
+            person.update(last_seen=now, via=via)
+            checked = dict(self.checked)
+            self.save()
+            self.checked = checked  # nothing about their login changed
+
+    # ------------------------------------------------------------------ the list
+    def _check(self, name: str, email: str, role: str, except_id: str = "") -> tuple[str, str]:
+        """Check a person's details, or raise ValueError saying what to change."""
+        name, email = str(name or "").strip(), str(email or "").strip().casefold()
+        if not NAME.match(name):
+            raise ValueError("Give them a name of 1 to 40 characters, without a colon, e.g. Sam.")
+        if email and not EMAIL.match(email):
+            raise ValueError(f"'{email}' isn't an email address. Use one like sam@example.com, or leave it empty.")
+        if role not in ROLES:
+            raise ValueError("Choose a role: Admin, Power user or Reader.")
+        for other in self.people.values():
+            if other["id"] == except_id:
+                continue
+            if other["name"].casefold() == name.casefold():
+                raise ValueError(f"There is already someone called {other['name']}. Add a surname or an initial.")
+            if email and other["email"] == email:
+                raise ValueError(f"{other['name']} already has that email.")
+        return name, email
+
+    def add(self, name: str, email: str, role: str, password: str = "", main_admin: str = "") -> dict:
+        """Add someone. They need an email (for Microsoft or Cloudflare), a password, or both."""
+        name, email = self._check(name, email, role)
+        if main_admin and name.casefold() == main_admin.casefold():
+            raise ValueError(f"{main_admin} is the main admin, set in the .env file. Choose another name.")
+        if not email and not password:
+            raise ValueError("Give them an email to sign in with Microsoft or Cloudflare, a password, or both.")
+        if len(self.people) >= MAX_PEOPLE:
+            raise ValueError(f"You can add up to {MAX_PEOPLE} people. Remove someone who has left first.")
+        person = {"id": "u-" + secrets.token_hex(6), "name": name, "email": email, "role": role,
+                  "password": make_hash(check_password(password)) if password else "",
+                  "added": time.time(), "last_seen": None, "via": ""}
+        self.people[person["id"]] = person
+        self.save()
+        return person
+
+    def change(self, person_id: str, name: str, email: str, role: str, password: str = "") -> dict:
+        """Change someone's details. An empty password box keeps the one they have."""
+        person = self.people.get(person_id)
+        if not person:
+            raise KeyError(person_id)
+        name, email = self._check(name, email, role, except_id=person_id)
+        if password:
+            password = make_hash(check_password(password))
+        if not email and not (password or person["password"]):
+            raise ValueError("Without an email or a password they couldn't sign in. Fill in one of them.")
+        person.update(name=name, email=email, role=role, password=password or person["password"])
+        self.save()
+        return person
+
+    def remove(self, person_id: str) -> dict:
+        """Remove someone. They're signed out at once."""
+        person = self.people.pop(person_id, None)
+        if not person:
+            raise KeyError(person_id)
+        self.save()
+        return person
+
+    def set_new_people(self, what: str) -> None:
+        """Choose what happens when Microsoft or Cloudflare lets in someone who isn't on the list."""
+        if what not in ("reader", "refuse"):
+            raise ValueError("Choose whether someone new is a Reader or is refused.")
+        self.new_people = what
+        self.save()
+
+    def view(self) -> list[dict]:
+        """The list for Settings. Never a password or its hash, only whether there is one."""
+        return [{"id": p["id"], "name": p["name"], "email": p["email"], "role": p["role"],
+                 "has_password": bool(p["password"]), "last_seen": p.get("last_seen"), "via": p.get("via", "")}
+                for p in sorted(self.people.values(), key=lambda p: p["name"].casefold())]
+
+
+MAIN_ADMIN = "main"               # who a session belongs to when it's the name and password in the .env file
+SESSION_SECONDS = 12 * 3600       # a working day
+KEEP_SECONDS = 30 * 86400         # with "Keep me signed in" ticked
+MAX_SESSIONS = 1000
+
+
+class SavedSessions:
+    """Browsers signed in with a password.
+
+    Each browser holds a long random value in a cookie. Only its hash is saved,
+    so the file can't be used to sign in, and sessions survive an update.
+    """
+
+    def __init__(self, data_dir: str | Path):
+        """Load the sessions that haven't run out."""
+        self.path = Path(data_dir) / "sessions.json"
+        self.active: dict[str, list] = {}  # hash of the cookie -> [who, when it runs out]
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+            self.active = {k: v for k, v in saved.items() if v[1] > time.time()}
+        except (OSError, ValueError, AttributeError, TypeError, IndexError):
+            pass
+
+    @staticmethod
+    def _hash(cookie: str) -> str:
+        return hashlib.sha256(cookie.encode()).hexdigest()
+
+    def _save(self) -> None:
+        """Write the list, readable only by Box Beacon."""
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.active), encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        temporary.replace(self.path)
+
+    def open(self, who: str, keep: bool, now: float | None = None) -> tuple[str, int]:
+        """Sign a browser in. Returns the cookie's value and how many seconds it lasts."""
+        now, lasts = now or time.time(), KEEP_SECONDS if keep else SESSION_SECONDS
+        self.active = {k: v for k, v in self.active.items() if v[1] > now}
+        while len(self.active) >= MAX_SESSIONS:
+            self.active.pop(next(iter(self.active)))
+        cookie = secrets.token_urlsafe(32)
+        self.active[self._hash(cookie)] = [who, now + lasts]
+        self._save()
+        return cookie, lasts
+
+    def who(self, cookie: str, now: float | None = None) -> str | None:
+        """Who this cookie belongs to, or None if it's unknown or has run out."""
+        found = self.active.get(self._hash(cookie)) if cookie else None
+        return found[0] if found and found[1] > (now or time.time()) else None
+
+    def close(self, cookie: str) -> None:
+        """Sign this browser out."""
+        if self.active.pop(self._hash(cookie or ""), None):
+            self._save()
+
+    def close_for(self, who: str, except_cookie: str = "") -> None:
+        """Sign someone out everywhere (removed, or a new password), except perhaps the browser they're using."""
+        keep = self._hash(except_cookie)
+        kept = {k: v for k, v in self.active.items() if v[0] != who or k == keep}
+        if len(kept) != len(self.active):
+            self.active = kept
+            self._save()
+
+
+class SlowDown:
+    """Makes guessing passwords hopeless without ever locking anyone out.
+
+    Each wrong password from an address waits longer before it's answered, up
+    to 5 seconds. A lock-out would be worse: inside Docker everyone can look
+    like the same address, so one person's mistakes would shut out the office.
+    """
+
+    def __init__(self):
+        self.wrong: dict[str, tuple[int, float]] = {}  # address -> (how many wrong, when the last was)
+
+    async def after_wrong(self, address: str, now: float | None = None) -> None:
+        """Count a wrong password and wait."""
+        now = now or time.time()
+        self.wrong = {a: seen for a, seen in self.wrong.items() if now - seen[1] < 900}
+        count = self.wrong.get(address, (0, 0.0))[0] + 1
+        self.wrong[address] = (count, now)
+        await asyncio.sleep(min(5.0, 0.4 * count))
+
+    def right(self, address: str) -> None:
+        """A right password: start counting again."""
+        self.wrong.pop(address, None)

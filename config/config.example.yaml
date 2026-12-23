@@ -5,7 +5,7 @@
 general:
   title: Box Beacon         # the name shown at the top of the dashboard
   refresh_seconds: 15        # how often the dashboard refreshes
-  event_retention_days: 30
+  # How long history is kept is chosen in Settings, History.
 
 agents:
   token: ${AGENT_TOKEN}

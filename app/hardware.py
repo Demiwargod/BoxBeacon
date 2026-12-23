@@ -1,5 +1,5 @@
 """
-Turns a secure Windows agent's hardware readings into a Device (a card on the Windows tab).
+Turns a secure agent's hardware readings, from a Windows PC or a Mac, into a Device.
 
 What it does:
     The agent on the PC only sends raw readings: CPU load and temperature,
@@ -56,7 +56,8 @@ def build_pc_device(pc: dict, payload: dict, received: float, cfg: dict, now: fl
     """One PC's card: a check for each reading, bars for the ones that are numbers."""
     th = cfg["thresholds"]
     now = now or time.time()
-    dev = Device(id=f"pc:{pc['id']}", name=_text(pc.get("name") or pc["id"], 80), category="windows",
+    mac = str(payload.get("os") or "").startswith("macOS") or pc.get("system") == "mac"
+    dev = Device(id=f"pc:{pc['id']}", name=_text(pc.get("name") or pc["id"], 80), category="mac" if mac else "windows",
                  source="secure agent", last_seen=received)
 
     # Heartbeat: a server that goes quiet turns red; a PC or laptop goes grey (app/timing.py).
@@ -126,12 +127,12 @@ def build_pc_device(pc: dict, payload: dict, received: float, cfg: dict, now: fl
     reasons = [_text(r, 60) for r in (payload.get("restart_reasons") or [])[:5]]
     if payload.get("restart_pending"):
         dev.checks.append(Check("Restart", Status.WARN, "Restart waiting" + (f": {', '.join(reasons)}" if reasons else "")))
-    else:
+    elif not mac:  # a Mac doesn't say whether it's waiting to restart
         dev.checks.append(Check("Restart", Status.OK, "No restart waiting"))
 
     info = {
         "Computer name": payload.get("hostname"),
-        "Windows": payload.get("os"),
+        "System" if mac else "Windows": payload.get("os"),
         "Model": payload.get("model"),
         "Processor": payload.get("cpu_name"),
         "IP": payload.get("ip"),
@@ -181,7 +182,7 @@ def battery_check(battery: dict, th: dict) -> Check:
 
 
 def network_check(adapters: list[dict], th: dict) -> Check:
-    """The network adapters in use: their speeds, and errors since Windows started."""
+    """The network adapters in use: their speeds, and errors since the computer started."""
     worst, parts = Status.OK, []
     for adapter in adapters:
         speed = _num(adapter.get("speed_mbps"))

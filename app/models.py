@@ -33,6 +33,7 @@ CATEGORIES: dict[str, str] = {
     "qnap": "QNAP",
     "homeassistant": "Home Assistant",
     "windows": "Windows",
+    "mac": "Mac",
     "linux": "Linux",
     "service": "Services",
 }
@@ -88,9 +89,11 @@ class Gauge:
     unit: str = "%"
     max: float = 100.0
     status: Status = Status.OK
+    limits: tuple | None = None  # (amber from, red from), drawn as a line on its graph
 
     def to_dict(self) -> dict:
         return {
+            "limits": self.limits,
             "label": self.label,
             "value": round(self.value, 1),
             "unit": self.unit,
@@ -111,6 +114,7 @@ class Device:
     notes: list[str] = field(default_factory=list)       # free text, e.g. recent errors
     last_seen: float = field(default_factory=time.time)
     removable: bool = False       # agents can be "forgotten" from the UI
+    behind: str = ""              # the id of the device it's connected through, when a collector knows
 
     @property
     def status(self) -> Status:

@@ -9,6 +9,9 @@ small SQLite database so they survive a restart:
   * offline      - when each PC, laptop, phone or tablet that is off went off
   * area_history - the worst colour in each area for every half hour, for the
                    24-hour bars on the Overview page
+  * device_history - the same for each device, for the bars in the lists
+
+Every reading for the graphs is kept separately, by app/history.py.
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS area_history (
                 area TEXT, slot INTEGER, worst INTEGER, PRIMARY KEY (area, slot)
             );
+            CREATE TABLE IF NOT EXISTS device_history (
+                device TEXT, slot INTEGER, worst INTEGER, PRIMARY KEY (device, slot)
+            ) WITHOUT ROWID;
             """
         )
         self.retention_days = retention_days
@@ -60,6 +66,8 @@ class Store:
         # Says whether a device is one people switch off. app/main.py sets this, because
         # it depends on the types chosen in Settings.
         self.may_be_off = lambda device: False
+        # Called with every device as its readings arrive. app/main.py points this at the history.
+        self.on_reading = lambda device: None
 
     # ---------------------------------------------------------------- devices
     def state_of(self, device: Device) -> str:
@@ -80,6 +88,7 @@ class Store:
         self._track_offline(device, new_state == "offline")
         if new_state != "offline":  # its last known problems wait, unchanged, until it's back
             self._track_problem(device.id, device.status)
+        self.on_reading(device)
 
     def _track_offline(self, device: Device, is_off: bool, now: float | None = None) -> None:
         """Remember when a device went offline; forget it once it's back.
@@ -173,6 +182,7 @@ class Store:
             self.db.execute("DELETE FROM reports WHERE id = ?", (dev_id,))
             self.problems.pop(dev_id, None)
             self.db.execute("DELETE FROM problems WHERE device_id = ?", (dev_id,))
+            self.db.execute("DELETE FROM device_history WHERE device = ?", (dev_id,))
             self.db.commit()
         return dev is not None
 
@@ -195,6 +205,24 @@ class Store:
         rows = self.db.execute("SELECT area, slot, worst FROM area_history WHERE slot > ?", (last - slots,)).fetchall()
         seen = {(area, slot): worst for area, slot, worst in rows}
         return {area: [seen.get((area, slot)) for slot in range(last - slots + 1, last + 1)] for area in areas}
+
+    def record_devices(self, stages: dict[str, int], now: float | None = None) -> None:
+        """Note how each device is now, for its own 24-hour bar. Offline (-1) only counts if nothing else was seen."""
+        slot = int((now or time.time()) // self.SLOT)
+        self.db.executemany(
+            "INSERT INTO device_history VALUES (?,?,?) ON CONFLICT(device, slot) "
+            "DO UPDATE SET worst = MAX(worst, excluded.worst)", [(device, slot, rank) for device, rank in stages.items()])
+        self.db.execute("DELETE FROM device_history WHERE slot < ?", (slot - 96,))
+        self.db.commit()
+
+    def device_history(self, now: float | None = None, slots: int = 48) -> dict[str, list]:
+        """Each device's worst rank in each of the last `slots` half hours, oldest first (None = no data)."""
+        last = int((now or time.time()) // self.SLOT)
+        out: dict[str, list] = {}
+        for device, slot, worst in self.db.execute("SELECT device, slot, worst FROM device_history WHERE slot > ?", (last - slots,)):
+            if slot <= last:
+                out.setdefault(device, [None] * slots)[slot - last + slots - 1] = worst
+        return out
 
     # ---------------------------------------------------------------- events
     def _log_event(self, device: Device, old: str | None, new: str) -> None:
@@ -221,11 +249,12 @@ class Store:
         )
         self.db.commit()
 
-    def events(self, limit: int = 50) -> list[dict]:
+    def events(self, limit: int = 50, device_id: str = "") -> list[dict]:
+        """The latest changes, newest first: for everything, or for one device."""
         rows = self.db.execute(
             "SELECT ts, device_id, device_name, category, old_status, new_status, summary "
-            "FROM events ORDER BY ts DESC LIMIT ?",
-            (limit,),
+            "FROM events WHERE ? = '' OR device_id = ? ORDER BY ts DESC LIMIT ?",
+            (device_id, device_id, limit),
         ).fetchall()
         keys = ["ts", "device_id", "device_name", "category", "old_status", "new_status", "summary"]
         return [dict(zip(keys, r)) for r in rows]

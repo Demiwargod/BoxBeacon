@@ -1,69 +1,46 @@
 <!DOCTYPE html>
 <!--
-  Box Beacon dashboard - the page you see after logging in.
+  Box Beacon dashboard - the page you see after signing in.
 
-  What it does: holds the header, the two rows of tabs (areas on top, the
-  types in the open area below) and the panel under them. app.js fills in
-  the tabs and the panel; style.css gives them their look.
+  What it does: holds the menu down the side, the space for the open page, and
+  one window for forms. app.js fills in the menu and the everyday pages,
+  pages.js the pages for dealing with problems, settings.js the Settings pages,
+  and cloud.js the Cloud pages.
   What uses it: the web server sends it for "/" (app/main.py).
-  What it needs: /static/style.css, /static/app.js and /static/logo.svg.
+  What it needs: /static/style.css, /static/logo.svg, and the five scripts at
+  the end, in this order.
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#F4F6FA">
+  <meta name="theme-color" content="#0E1A2B">
   <title>Box Beacon</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <link rel="preload" href="/static/fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <div class="wrap">
-    <header class="top">
-      <div class="brand">
-        <img class="logo" src="/static/logo.svg" width="38" height="38" alt="">
-        <h1 id="title">Box Beacon</h1>
-      </div>
-      <label class="search"><span aria-hidden="true">⌕</span><span class="sr">Search devices</span>
-        <input id="search" type="search" placeholder="Search devices, checks, IPs" autocomplete="off" spellcheck="false"></label>
-      <div class="top-right">
-        <button id="overall" class="pill pill-button unknown" type="button">? Loading</button>
-        <span id="updated"></span>
-        <span id="signed-in" class="signed-in"></span>
-        <button class="cog" id="open-settings" type="button" aria-label="Settings" title="Settings">
-          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-        </button>
-      </div>
-    </header>
-
-    <div class="cabinet">
-      <nav class="tabs" id="tabs" role="tablist" aria-label="Areas"></nav>
-      <nav class="subtabs" id="subtabs" role="tablist" aria-label="Types" hidden></nav>
-      <main class="panel" id="main" role="tabpanel" data-panel="overview" tabindex="-1">
-        <p class="muted pad">Loading…</p>
-      </main>
-    </div>
-
-    <p class="help muted" style="font-size:12px;margin:10px 2px 0">The top tabs are areas; the row below them shows the types in that area. Bigger bubbles have waited longer; each shows a short name you can change in Settings → Device types. Tap anything for its details.</p>
+  <a class="skip" href="#main">Skip to the page</a>
+  <nav class="rail" aria-label="Main">
+    <a class="brand" href="#overview"><img src="/static/logo.svg" width="32" height="32" alt=""><span id="title">Box Beacon</span></a>
+    <div id="menu"></div>
+    <div class="who" id="who"></div>
+  </nav>
+  <div class="page">
+    <p class="lost" id="lost" role="alert" hidden></p>
+    <main id="main" tabindex="-1"><p class="muted">Loading…</p></main>
+    <footer>Box Beacon <span id="version"></span> · Produced by Demi War Gods Software</footer>
   </div>
 
-  <dialog id="detail" aria-labelledby="detail-title">
-    <div id="detail-body"></div>
-  </dialog>
-
-  <dialog id="settings" class="settings" aria-labelledby="settings-title">
-    <div id="settings-body"></div>
-  </dialog>
-
-  <footer class="muted">
-    Box Beacon <span id="version"></span> · Produced by Demi War Gods Software
-  </footer>
+  <dialog id="window" aria-labelledby="window-title"><div id="window-body"></div></dialog>
+  <p class="said" id="said" role="status" hidden></p>
 
   <script src="/static/circle.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/pages.js"></script>
+  <script src="/static/settings.js"></script>
+  <script src="/static/cloud.js"></script>
 </body>
 </html>

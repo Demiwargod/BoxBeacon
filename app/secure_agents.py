@@ -1,5 +1,6 @@
 """
-Secure agents: the list of PCs allowed to report, and how a PC joins it.
+Secure agents: the list of PCs and Macs allowed to report, and how one joins it.
+In this file "PC" means a Windows PC or a Mac: both join and report the same way.
 
 What it does:
     * sets up the agent key from a new recovery code (shown once), or restores
@@ -38,6 +39,7 @@ CODE_LIFETIME = 60 * 60          # a one-time code works for an hour
 MAX_WRONG_CODES = 10             # after this many wrong codes in WRONG_CODE_WINDOW, enrolment pauses
 WRONG_CODE_WINDOW = 10 * 60
 MAX_PCS = 500
+SYSTEMS = {"windows": "Windows PC", "mac": "Mac"}
 NAME = re.compile(r"^[^\x00-\x1f<>]{1,60}$")
 # Something PCs can reach Box Beacon at: an IP address or a name, optionally with the dashboard's port.
 ADDRESS = re.compile(r"^([A-Za-z0-9][A-Za-z0-9.-]{0,252})(?::(\d{1,5}))?$")
@@ -218,12 +220,12 @@ class SecureAgents:
 
     def _need_set_up(self) -> None:
         if not self.is_set_up:
-            raise AgentError("Turn on secure agents first: press Set up in Settings → Windows agents.", 409)
+            raise AgentError("Turn on secure agents first: press Set up in Settings → Agents.", 409)
 
     def _check_name(self, name: str, except_id: str = "") -> str:
         name = str(name or "").strip()
         if not NAME.match(name):
-            raise AgentError("Give the PC a name of 1 to 60 characters, e.g. Office PC.")
+            raise AgentError("Give it a name of 1 to 60 characters, e.g. Office PC.")
         for pc in self.pcs().values():
             if pc["name"].casefold() == name.casefold() and pc["id"] != except_id:
                 raise AgentError(f"There is already a PC called {pc['name']}. Choose another name.")
@@ -237,14 +239,16 @@ class SecureAgents:
         pc["code_expires"] = time.time() + CODE_LIFETIME
         return code
 
-    def add_pc(self, name: str) -> tuple[dict, str]:
-        """Add a PC waiting to be installed. Returns the PC and its one-time code (shown once)."""
+    def add_pc(self, name: str, system: str = "windows") -> tuple[dict, str]:
+        """Add a PC or Mac waiting to be installed. Returns it and its one-time code (shown once)."""
         self._need_set_up()
+        if system not in SYSTEMS:
+            raise AgentError("Choose a Windows PC or a Mac.")
         if not self.state.get("address"):
             raise AgentError("First save the address PCs use to reach Box Beacon, e.g. 192.168.10.117:8090.")
         if len(self.pcs()) >= MAX_PCS:
             raise AgentError(f"Box Beacon can watch up to {MAX_PCS} PCs. Remove one you no longer use first.")
-        pc = {"id": "pc-" + secrets.token_hex(6), "name": self._check_name(name), "status": "waiting",
+        pc = {"id": "pc-" + secrets.token_hex(6), "name": self._check_name(name), "system": system, "status": "waiting",
               "added_at": time.time(), "serial": "", "new_serial": "", "cert_expires": None,
               "last_report": None, "hostname": "", "os": "", "ip": ""}
         code = self._new_code(pc)
@@ -301,7 +305,7 @@ class SecureAgents:
             if pc["status"] == "waiting" and hmac.compare_digest(pc.get("code_hash", ""), wanted):
                 if now > pc.get("code_expires", 0):
                     raise AgentError(f"The code for {pc['name']} ran out after an hour. "
-                                     "Make a new one in Settings → Windows agents.", 403)
+                                     "Make a new one in Settings → Agents.", 403)
                 return pc
         self.wrong_codes.append(now)
         raise AgentError("That code isn't right, or it was already used. Check it, or make a new one in Settings.", 403)
@@ -353,7 +357,7 @@ class SecureAgents:
             if len(self.pcs()) >= MAX_PCS or not pc_id.startswith("pc-"):
                 raise AgentError("This PC isn't in Box Beacon's list. Add it again in Settings.", 403)
             pc = {"id": pc_id, "name": pc_id, "status": "active", "added_at": now, "serial": serial,
-                  "new_serial": "", "cert_expires": pki.expires(cert), "last_report": None,
+                  "new_serial": "", "cert_expires": pki.expires(cert), "last_report": None, "system": "",
                   "hostname": "", "os": "", "ip": "", "came_back": True}
             self.pcs()[pc_id] = pc
             self.save()
@@ -372,6 +376,8 @@ class SecureAgents:
         pc["last_report"] = received
         pc["hostname"] = str(payload.get("hostname") or pc.get("hostname") or "")[:64]
         pc["os"] = str(payload.get("os") or "")[:80]
+        if not pc.get("system"):  # added before Macs could join, or back after a restore: go by what it says it runs
+            pc["system"] = "mac" if pc["os"].startswith("macOS") else "windows"
         pc["ip"] = str(payload.get("ip") or "")[:45]
         if pc.get("came_back") and pc["name"] == pc["id"] and pc["hostname"]:
             pc["name"] = pc["hostname"]  # a PC back after a restore takes its computer name until renamed
@@ -403,7 +409,7 @@ class SecureAgents:
         for pc in self.pcs().values():
             waiting = pc["status"] == "waiting"
             pcs.append({
-                "id": pc["id"], "name": pc["name"], "status": pc["status"],
+                "id": pc["id"], "name": pc["name"], "status": pc["status"], "system": pc.get("system") or "windows",
                 "code_expired": waiting and now > (pc.get("code_expires") or 0),
                 "cert_expires": pc.get("cert_expires"), "renew_due": not waiting and self.renew_due(pc, now),
                 "last_report": pc.get("last_report"), "hostname": pc.get("hostname", ""),
@@ -420,10 +426,14 @@ class SecureAgents:
             "listener": listener or {},
         }
 
-    def install_line(self, code: str) -> str:
-        """The one line to paste into PowerShell (as administrator) on the PC."""
+    def install_line(self, code: str, system: str = "windows") -> str:
+        """The one line to paste: into Terminal on a Mac, or PowerShell (as administrator) on a PC."""
         server = self.dashboard_url()
         fingerprint = self.state["fingerprint"]
+        if system == "mac":
+            # Run straight from the network, never from a file in /tmp that someone else could swap.
+            return (f"curl -fsS -H 'X-Enrol-Code: {code}' {server}/api/enrol/mac | "
+                    f"sudo python3 - install --server {server} --code {code} --fingerprint '{fingerprint}'")
         # The file name is in double quotes because the Windows temp folder can contain spaces.
         script = '"$env:TEMP\\boxbeacon-agent.ps1"'
         return (f"$c='{code}'; iwr {server}/api/enrol/windows -Headers @{{'X-Enrol-Code'=$c}} -UseBasicParsing "

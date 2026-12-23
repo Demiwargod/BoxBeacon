@@ -164,6 +164,8 @@ def known_type(device: Device) -> Sorted | None:
     if category == "windows":
         server = "server" in str(device.info.get("Windows", device.info.get("OS", ""))).casefold()
         return Sorted("server" if server else "computer", "Windows agent", True)
+    if category == "mac":
+        return Sorted("computer", "Mac agent", True)
     if category == "linux":
         return Sorted("server", "Linux agent", True)
     if device.info.get("URL"):

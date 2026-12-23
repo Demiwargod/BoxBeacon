@@ -5,11 +5,15 @@ What it does:
     Holds the choices made on the Settings window: whether updates install
     themselves, and what to watch: the UniFi network, Home Assistant, and QNAP
     storage (one login, any number of addresses), device types, the wall
-    screen (on or off, and the secret part of its address), and sign-in on
-    site (the local HTTPS address and Microsoft Entra). Anything set up here takes
-    the place of the same kind of entry in config.yaml. Also what the updater last reported, and the "check now" /
-    "update now" requests waiting for it. Everything is saved to
-    settings.json in the data folder, so it survives restarts and updates.
+    screen (on or off, and the secret part of its address), sign-in on site
+    (the local HTTPS address and Microsoft Entra), how much history to keep,
+    email alerts, maintenance windows, websites whose certificates are checked,
+    the network scan, things watched by a simple check, and the Azure and AWS
+    accounts whose storage and costs are read. Anything set up
+    here takes the place of the same kind of entry in config.yaml. Also what
+    the updater last reported, and the "check now" / "update now" requests
+    waiting for it. Everything is saved to settings.json in the data folder,
+    so it survives restarts and updates.
 
     Passwords, keys and tokens are kept in that file (readable only by Box
     Beacon) and are never sent back to the browser: the Settings window only
@@ -32,6 +36,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .mailer import EMAIL, GETS, HOST, MAX_RECIPIENTS
 from .wall import MAX_FRAME_HOSTS, check_frame_host
 
 # If the updater has not been in touch for this long, the Settings window
@@ -60,7 +65,21 @@ DEFAULTS = {
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
     "https": {"enabled": False, "addresses": []},
     "entra": {"enabled": False, "tenant": "", "client_id": "", "secret": "", "allowed": []},
+    # Settings → History (app/history.py): days of every reading, the most space, then one average a day.
+    "history": {"days": 30, "max_gb": 30, "daily": True, "daily_days": 365, "event_days": 365},
+    # Settings → Email alerts (app/mailer.py). "link" is the address emails point to.
+    "email": {"enabled": False, "how": "m365", "from": "", "tenant": "", "client_id": "", "secret": "",
+              "host": "", "port": 587, "username": "", "password": "", "recipients": [], "link": ""},
+    "maintenance": {"windows": []},  # the Maintenance screen (app/maintenance.py)
+    "certificates": {"sites": [], "amber": 14, "red": 3},  # the Certificates screen (app/certs.py)
+    "scan": {"auto": False, "networks": []},  # the New devices screen (app/scan.py)
+    "watch": {"checks": []},  # things added from New devices and watched by a simple check
+    "behind": {"set": {}},  # device id -> the device it's connected through, chosen on its page
+    "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
 }
+MAX_CHECKS = 200
+MAX_CLOUDS = 20
+AWS_KEY = re.compile(r"^AKIA[A-Z0-9]{12,124}$")  # a long-term access key; ones starting ASIA only last a few hours
 
 MAX_IGNORE_PATTERNS = 200
 # An entity pattern: lower-case letters, numbers, _ and . with * or ? as wildcards, e.g. sensor.*_battery
@@ -431,6 +450,312 @@ class Settings:
         return bool(entra["enabled"] and entra["tenant"] and entra["client_id"] and entra["secret"]
                     and self.values["https"]["enabled"])
 
+    # ------------------------------------------------------------ history
+    def set_history(self, given: dict) -> None:
+        """Check and save how much history to keep."""
+        def number(name: str, words: str, least: int, most: int, unit: str) -> int:
+            """One of the boxes, as a whole number within its limits."""
+            try:
+                value = int(str(given.get(name)).strip())
+            except ValueError:
+                value = -1
+            if not least <= value <= most:
+                raise ValueError(f"{words}: use a whole number from {least} to {most} {unit}.")
+            return value
+
+        self.values["history"] = {
+            "days": number("days", "Keep every reading for", 1, 90, "days"),
+            "max_gb": number("max_gb", "Use no more than", 1, 1000, "GB"),
+            "daily": bool(given.get("daily")),
+            "daily_days": number("daily_days", "Keep daily averages for", 30, 1825, "days"),
+            "event_days": number("event_days", "Keep errors and events for", 30, 1825, "days"),
+        }
+        self.save()
+
+    # ------------------------------------------------------------ email alerts
+    def set_email(self, given: dict) -> None:
+        """Check and save how alerts are emailed. Empty secret and password boxes keep what was saved."""
+        old = self.values["email"]
+        text = lambda name: str(given.get(name) or "").strip()  # noqa: E731
+        new = {"enabled": bool(given.get("enabled")), "how": text("how"), "from": text("from").lower(),
+               "tenant": text("tenant").lower(), "client_id": text("client_id").lower(), "secret": text("secret"),
+               "host": text("host").lower(), "port": 587 if given.get("port") in (None, "") else given["port"], "username": text("username"),
+               "password": str(given.get("password") or ""), "recipients": self._check_recipients(given.get("recipients")),
+               "link": check_web_address(text("link"), "https://192.168.10.50:8444") if text("link") else ""}
+        if new["how"] not in ("m365", "smtp"):
+            raise ValueError("Choose a Microsoft 365 mailbox or an SMTP relay.")
+        if not EMAIL.match(new["from"]):
+            raise ValueError("Send from needs an email address, e.g. alerts@example.com.")
+        try:
+            new["port"] = int(new["port"])
+        except (TypeError, ValueError):
+            new["port"] = 0
+        if new["how"] == "m365":
+            self._check_mail_app(new, old)
+            # Keep what's saved for the other way of sending, so switching back is easy.
+            new.update({name: old[name] for name in ("host", "port", "username", "password")})
+        else:
+            if not HOST.match(new["host"]) or not 1 <= new["port"] <= 65535:
+                raise ValueError("Type the mail server's name and port, e.g. mail.example.com and 587.")
+            if not new["password"] and new["username"] == old["username"] and new["host"] == old["host"]:
+                new["password"] = old["password"]
+            if new["username"] and not new["password"]:
+                raise ValueError("Type the password for that username.")
+            new.update({name: old[name] for name in ("tenant", "client_id", "secret")})
+        if new["enabled"] and not new["recipients"]:
+            raise ValueError("Add at least one person to email before switching alerts on.")
+        self.values["email"] = new
+        self.save()
+
+    def _check_mail_app(self, new: dict, old: dict) -> None:
+        """Check the Microsoft 365 app's details, using the saved secret when the box is empty."""
+        from .entra import TENANT_ID
+
+        if not TENANT_ID.match(new["tenant"]) or not TENANT_ID.match(new["client_id"]):
+            raise ValueError("The tenant ID and application ID each look like 1a2b3c4d-1234-... (36 characters). Copy them "
+                             "from the app registration's Overview page.")
+        if not new["secret"]:
+            entra = self.values["entra"]
+            # The same app may already be set up for signing in with Microsoft: use the secret saved there.
+            new["secret"] = (old["secret"] if old["client_id"] == new["client_id"] else "") or \
+                (entra["secret"] if entra["client_id"] == new["client_id"] else "")
+        if not new["secret"]:
+            raise ValueError("Paste the client secret's Value (not its Secret ID) from Certificates & secrets.")
+
+    @staticmethod
+    def _check_recipients(given) -> list[dict]:
+        """Check who gets the emails: [{"email": ..., "gets": "all" | "critical" | "down"}]."""
+        people = []
+        for row in given if isinstance(given, list) else []:
+            email = str((row or {}).get("email") or "").strip().lower()
+            if not email:
+                continue
+            if not EMAIL.match(email):
+                raise ValueError(f"'{email}' isn't an email address. Use one like ops@example.com.")
+            if row.get("gets") not in GETS:
+                raise ValueError(f"Choose what {email} gets: everything, critical and down, or down only.")
+            if email in [p["email"] for p in people]:
+                raise ValueError(f"{email} is on the list twice. Remove one.")
+            people.append({"email": email, "gets": row["gets"]})
+        if len(people) > MAX_RECIPIENTS:
+            raise ValueError(f"Email up to {MAX_RECIPIENTS} people. A shared mailbox or a group address reaches more.")
+        return people
+
+    def email_view(self) -> dict:
+        """The email settings for the browser: secrets replaced by whether one is saved."""
+        values = dict(self.values["email"])
+        for name in ("secret", "password"):
+            values[f"{name}_saved"] = bool(values.pop(name))
+        entra = self.values["entra"]
+        values["signin_app"] = {"tenant": entra["tenant"], "client_id": entra["client_id"]} if entra["secret"] else None
+        return values
+
+    # ------------------------------------------------------------ maintenance windows
+    def save_window(self, given: dict, areas: dict) -> dict:
+        """Add a maintenance window, or change the one with the same id."""
+        from .maintenance import MAX_WINDOWS, check_window
+
+        window, windows = check_window(given, areas), self.values["maintenance"]["windows"]
+        place = next((n for n, old in enumerate(windows) if old["id"] == window["id"]), None)
+        if place is not None:
+            windows[place] = window
+        elif given.get("id"):
+            raise ValueError("That window isn't there any more. Someone may have removed it.")
+        elif len(windows) >= MAX_WINDOWS:
+            raise ValueError(f"You can plan up to {MAX_WINDOWS} windows. Remove one that's finished first.")
+        else:
+            windows.append(window)
+        self.save()
+        return window
+
+    def remove_window(self, window_id: str) -> None:
+        """Remove a maintenance window."""
+        windows = self.values["maintenance"]["windows"]
+        if not any(w["id"] == window_id for w in windows):
+            raise ValueError("That window isn't there any more.")
+        windows[:] = [w for w in windows if w["id"] != window_id]
+        self.save()
+
+    # ------------------------------------------------------------ certificates
+    def add_site(self, name: str, address: str) -> dict:
+        """Add a website whose certificate should be checked."""
+        from .certs import new_site
+
+        site = new_site(name, address, self.values["certificates"]["sites"])
+        self.values["certificates"]["sites"].append(site)
+        self.save()
+        return site
+
+    def remove_site(self, site_id: str) -> None:
+        """Stop checking a website that was added."""
+        sites = self.values["certificates"]["sites"]
+        if not any(site["id"] == site_id for site in sites):
+            raise ValueError("That website isn't on the list any more.")
+        sites[:] = [site for site in sites if site["id"] != site_id]
+        self.save()
+
+    def set_certificate_limits(self, amber, red) -> None:
+        """Choose how many days before a certificate runs out it turns amber, then red."""
+        try:
+            amber, red = int(str(amber).strip()), int(str(red).strip())
+        except ValueError:
+            raise ValueError("Use whole numbers of days, e.g. amber 14 and red 3.") from None
+        if not 0 <= red < amber <= 90:
+            raise ValueError("Amber comes first, so it needs more days than red, up to 90. For example amber 14 and red 3.")
+        self.values["certificates"].update(amber=amber, red=red)
+        self.save()
+
+    # ------------------------------------------------------------ the network scan and simple checks
+    def set_scan(self, networks, auto: bool) -> None:
+        """Save which networks to scan and whether to do it every hour."""
+        from .scan import check_networks
+
+        self.values["scan"] = {"auto": bool(auto), "networks": check_networks(networks)}
+        self.save()
+
+    def add_check(self, name: str, how: str, host: str, port=None, url: str = "") -> dict:
+        """Watch something with nothing installed on it: does it answer, is a port open, or does its web page load."""
+        name, host, url = str(name or "").strip(), str(host or "").strip(), str(url or "").strip()
+        checks = self.values["watch"]["checks"]
+        if not 1 <= len(name) <= 60 or re.search(r"[\x00-\x1f<>]", name):
+            raise ValueError("Give it a name of 1 to 60 characters, e.g. Upstairs printer.")
+        if any(c["name"].casefold() == name.casefold() for c in checks):
+            raise ValueError(f"Something called {name} is already being watched. Choose another name.")
+        if len(checks) >= MAX_CHECKS:
+            raise ValueError(f"You can watch up to {MAX_CHECKS} things this way.")
+        check = {"id": "w-" + secrets.token_hex(4), "name": name}
+        if how == "web":
+            check["url"] = check_web_address(url or f"http://{host}", "http://192.168.10.30")
+        elif not HOST.match(host):  # also keeps anything starting with "-" away from the ping command
+            raise ValueError(f"'{host}' isn't an address. Use something like 192.168.10.30.")
+        else:
+            check["host"] = host
+        if how == "port":
+            if not str(port or "").strip().isdigit() or not 1 <= int(port) <= 65535:
+                raise ValueError("Type the port to check, from 1 to 65535, e.g. 9100 for a printer.")
+            check["port"] = int(port)
+        elif how not in ("ping", "web"):
+            raise ValueError("Choose how to check it: is it answering, its web page, or a port.")
+        checks.append(check)
+        self.save()
+        return check
+
+    def remove_check(self, name: str) -> bool:
+        """Stop watching something added this way. True if it was there."""
+        checks = self.values["watch"]["checks"]
+        kept = [c for c in checks if c["name"] != name]
+        gone = len(kept) != len(checks)
+        checks[:] = kept
+        if gone:
+            self.save()
+        return gone
+
+    def set_behind(self, device_id: str, parent: str, known: set[str]) -> None:
+        """Say which device this one is connected through, or "" for none."""
+        chosen = self.values["behind"]["set"]
+        if not parent:
+            chosen.pop(device_id, None)
+        elif parent == device_id or parent not in known:
+            raise ValueError("Choose a device from the list that it's connected through.")
+        else:
+            chosen[device_id] = parent
+        self.save()
+
+    # ------------------------------------------------------------ cloud connections
+    def save_cloud(self, given: dict) -> dict:
+        """Add an Azure or AWS connection, or change the one with the same id. Empty secret boxes keep what was saved."""
+        from .entra import TENANT_ID
+
+        connections = self.values["cloud"]["connections"]
+        old = next((c for c in connections if c["id"] == given.get("id")), None)
+        if given.get("id") and not old:
+            raise ValueError("That connection isn't there any more. Someone may have removed it.")
+        text = lambda name: str(given.get(name) or "").strip()  # noqa: E731
+        kind = old["kind"] if old else text("kind")
+        if kind not in ("azure", "aws"):
+            raise ValueError("Choose Azure or AWS.")
+        name = text("name") or {"azure": "Azure", "aws": "AWS"}[kind]
+        if len(name) > 60 or re.search(r"[\x00-\x1f<>]", name):
+            raise ValueError("Give it a name of up to 60 characters, e.g. Company Azure.")
+        if any(c["name"].casefold() == name.casefold() and c is not old for c in connections):
+            raise ValueError(f"There's already a connection called {name}. Choose another name.")
+        new = {"id": old["id"] if old else "c-" + secrets.token_hex(4), "kind": kind, "name": name,
+               "storage": bool(given.get("storage")), "costs": bool(given.get("costs")), "budget": self._check_budget(given.get("budget"))}
+        if not new["storage"] and not new["costs"]:
+            raise ValueError("Tick storage, costs or both.")
+        if kind == "azure":
+            new.update(tenant=text("tenant").lower(), client_id=text("client_id").lower(), secret=text("secret"))
+            if not TENANT_ID.match(new["tenant"]) or not TENANT_ID.match(new["client_id"]):
+                raise ValueError("The tenant ID and application ID each look like 1a2b3c4d-1234-... (36 characters). Copy them "
+                                 "from the app registration's Overview page.")
+            new["secret"] = new["secret"] or self._known_secret(new["client_id"], old)
+            if not new["secret"]:
+                raise ValueError("Paste the client secret's Value (not its Secret ID) from Certificates & secrets.")
+        else:
+            new.update(access_key=text("access_key"), secret_key=text("secret_key"))
+            if new["access_key"].startswith("ASIA"):
+                raise ValueError("That's a temporary key, which stops working within hours. Make an access key for an IAM user instead: it starts with AKIA.")
+            if not AWS_KEY.match(new["access_key"]):
+                raise ValueError("The access key ID starts with AKIA and has 20 characters. Copy it from the user's Security credentials in IAM.")
+            if not new["secret_key"] and old and old["access_key"] == new["access_key"]:
+                new["secret_key"] = old["secret_key"]
+            if not re.fullmatch(r"[A-Za-z0-9/+=]{30,200}", new["secret_key"]):
+                raise ValueError("Paste the whole secret access key. AWS only shows it once; if it's lost, make a new key.")
+        if old:
+            connections[connections.index(old)] = new
+        elif len(connections) >= MAX_CLOUDS:
+            raise ValueError(f"You can have up to {MAX_CLOUDS} cloud connections.")
+        else:
+            connections.append(new)
+        self.save()
+        return new
+
+    def _known_secret(self, client_id: str, old: dict | None) -> str:
+        """The secret already saved for an Azure app: on this connection, or for signing in or email, if they use the same app."""
+        for place in (old, self.values["entra"], self.values["email"]):
+            if place and place.get("client_id") == client_id and place.get("secret"):
+                return place["secret"]
+        return ""
+
+    @staticmethod
+    def _check_budget(given) -> float | None:
+        """A monthly budget typed into Settings, or None for no budget."""
+        if given in (None, ""):
+            return None
+        try:
+            amount = float(str(given).replace(",", "").strip())
+        except ValueError:
+            amount = -1
+        if not 1 <= amount <= 10_000_000:  # also refuses "nan", which is neither above nor below anything
+            raise ValueError("Type the budget as a number, e.g. 200, or leave it empty for no budget.")
+        return round(amount, 2)
+
+    def set_cloud_budget(self, connection_id: str, budget) -> None:
+        """Change only the budget, from the Costs page."""
+        self.cloud_connection(connection_id)["budget"] = self._check_budget(budget)
+        self.save()
+
+    def cloud_connection(self, connection_id: str) -> dict:
+        """One cloud connection by its id."""
+        found = next((c for c in self.values["cloud"]["connections"] if c["id"] == connection_id), None)
+        if not found:
+            raise ValueError("That connection isn't there any more.")
+        return found
+
+    def remove_cloud(self, connection_id: str) -> None:
+        """Forget a cloud connection, keys included."""
+        self.values["cloud"]["connections"].remove(self.cloud_connection(connection_id))
+        self.save()
+
+    def cloud_view(self) -> list[dict]:
+        """The cloud connections for the browser: secrets replaced by whether one is saved."""
+        views = []
+        for connection in self.values["cloud"]["connections"]:
+            view = dict(connection)
+            view["secret_saved"] = bool(view.pop("secret" if view["kind"] == "azure" else "secret_key"))
+            views.append(view)
+        return views
+
     def backup_markdown(self, version: str, made_at: float, from_config: dict, names: dict | None = None) -> str:
         """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
 
@@ -506,7 +831,7 @@ class Settings:
         if shorts:
             lines += ["", "Short names you chose for the bubbles:", "", "| Device | Short name |", "| --- | --- |"]
             lines += [f"| {cell((names or {}).get(dev_id, dev_id))} | {cell(t)} |" for dev_id, t in shorts.items()]
-        else:
+        if not (chosen or rules or shorts):
             lines.append("Everything is sorted automatically.")
         lines += ["", "## Wall screen", "",
                   f"- Wall screen: **{'on' if self.values['wall']['enabled'] else 'off'}**",
@@ -523,11 +848,59 @@ class Settings:
                   f"- Who may sign in: {cell(', '.join(entra['allowed']) or 'anyone in the organisation')}",
                   "- The local certificate is not in this file: a rebuilt Box Beacon makes a new one, "
                   "which devices need to trust again."]
+        lines += self._backup_newer(cell, saved, names or {})
         extra = [f"- {kind}: {cell(item)}" for kind, items in from_config.items() for item in items]
         if extra:
             lines += ["", "## Also in config.yaml", "",
                       "These are set in the `config.yaml` file on the Box Beacon machine, not in Settings:", "", *extra]
         return "\n".join(lines) + "\n"
+
+    def _backup_newer(self, cell, saved, names: dict) -> list[str]:
+        """The backup file's parts for history, email, maintenance, certificates, the scan, simple checks and cloud."""
+        from .maintenance import in_words
+
+        history, email, certs = self.values["history"], self.values["email"], self.values["certificates"]
+        lines = ["", "## History", "",
+                 f"- Every reading: {history['days']} days, using no more than {history['max_gb']} GB",
+                 f"- Then one average a day: {'for ' + str(history['daily_days']) + ' days' if history['daily'] else 'off'}",
+                 f"- Errors, events and issues: {history['event_days']} days",
+                 "", "## Email alerts", "", f"- Email alerts: **{'on' if email['enabled'] else 'off'}**"]
+        if email["from"]:
+            lines += [f"- Send from: {cell(email['from'])}"]
+            lines += ([f"- With: Microsoft 365, tenant {cell(email['tenant'])}, application {cell(email['client_id'])}",
+                       f"- Client secret: {saved(bool(email['secret']))}"] if email["how"] == "m365" else
+                      [f"- With: {cell(email['host'])}, port {email['port']}, username {cell(email['username'] or 'none')}",
+                       f"- Password: {saved(bool(email['password']))}"])
+            gets = {"all": "everything", "critical": "critical and down", "down": "down only"}
+            lines += [f"- Emails: {cell(p['email'])} ({gets[p['gets']]})" for p in email["recipients"]]
+        lines += ["", "## Maintenance windows", ""]
+        for window in self.values["maintenance"]["windows"]:
+            covers = ", ".join("everything" if t["kind"] == "all" else f"all of {t['id']}" if t["kind"] == "area"
+                               else names.get(t["id"], t["id"]) for t in window["targets"])
+            lines.append(f"- {cell(window['name'])}: {in_words(window)}. Covers {cell(covers)}")
+        if not self.values["maintenance"]["windows"]:
+            lines.append("None planned.")
+        lines += ["", "## Certificates", "", f"- Amber at {certs['amber']} days left, red at {certs['red']}"]
+        lines += [f"- {cell(site['name'])}: {cell(site['host'])}, port {site['port']}" for site in certs["sites"]]
+        scan, checks = self.values["scan"], self.values["watch"]["checks"]
+        lines += ["", "## Network scan and simple checks", "",
+                  f"- Hourly scan: **{'on' if scan['auto'] else 'off'}**", f"- Networks: {cell(', '.join(scan['networks']) or 'none')}"]
+        lines += [f"- {cell(c['name'])}: " + (cell(c["url"]) if c.get("url") else
+                                             f"{cell(c['host'])}, port {c['port']}" if c.get("port") else f"{cell(c['host'])}, ping")
+                  for c in checks]
+        lines += ["", "## Cloud", ""]
+        for c in self.values["cloud"]["connections"]:
+            reads = " and ".join(part for part in ("storage", "costs") if c[part])
+            login = (f"tenant {cell(c['tenant'])}, application {cell(c['client_id'])}, client secret {saved(bool(c['secret']))}" if c["kind"] == "azure"
+                     else f"access key {cell(c['access_key'])}, secret access key {saved(bool(c['secret_key']))}")
+            lines.append(f"- {cell(c['name'])} ({'Azure' if c['kind'] == 'azure' else 'AWS'}): reads {reads}, monthly budget {c['budget'] or 'none'}; {login}")
+        if not self.values["cloud"]["connections"]:
+            lines.append("Not set up.")
+        behind = self.values["behind"]["set"]
+        if behind:
+            lines += ["", "## Connected through", ""]
+            lines += [f"- {cell(names.get(d, d))}: {cell(names.get(p, p))}" for d, p in behind.items()]
+        return lines
 
     def connection_entries(self) -> list[tuple[str, dict]]:
         """UniFi and Home Assistant from Settings, in the same shape as config.yaml entries."""

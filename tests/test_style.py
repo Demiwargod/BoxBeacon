@@ -1,61 +1,108 @@
 """
-Tests for app/static/style.css and the dashboard page - the two rows of tabs.
+Tests for the dashboard's own files: app/static.
 
-Every area needs its own colours, or its tab, its row of types and its panel
-would show no colour at all. These tests read the stylesheet as plain text
-and check that each area listed in app/device_types.py has colours there, so
-a new area cannot be added without them.
-
-What it needs: nothing but the files themselves; no server is started.
+They're read as plain text, no server or browser needed. Each test guards
+against something easy to break and hard to notice: a picture that was never
+drawn, two files that disagree on a colour, words too pale to read, a form
+that does nothing when sent, or a page asking the server for something that
+isn't there.
 """
 
 import re
 from pathlib import Path
 
-from app.device_types import AREAS
+from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
+SCRIPTS = ("app.js", "pages.js", "settings.js", "cloud.js")
 
 
-def tab_colours() -> dict[str, tuple[str, str]]:
-    """Read style.css and return each tab's colour pair, e.g. {"network": ("#071a33", "#12386b")}."""
-    css = (STATIC / "style.css").read_text(encoding="utf-8")
-    pattern = r'\[data-tab="([a-z]+)"\][^{]*\{\s*--from:\s*(#[0-9a-fA-F]{6});\s*--to:\s*(#[0-9a-fA-F]{6});'
-    return {key: (start, end) for key, start, end in re.findall(pattern, css)}
+def read(name: str) -> str:
+    """One of the dashboard's files."""
+    return (STATIC / name).read_text(encoding="utf-8")
 
 
-def test_every_area_has_a_tab_colour():
-    colours = tab_colours()
-    for key in AREAS:
-        assert key in colours, f"style.css has no tab colour for '{key}'"
+def brightness(colour: str) -> float:
+    """How bright a colour like #a82722 looks, from 0 to 1, the way the accessibility rules measure it."""
+    parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
 
-def test_overview_has_a_tab_colour():
-    assert "overview" in tab_colours()
+def contrast(one: str, other: str) -> float:
+    """How well one colour shows on another: 1 is invisible, 21 is black on white. Text needs 4.5."""
+    light, dark = sorted((brightness(one), brightness(other)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
 
 
-def test_every_tab_colour_is_different():
-    # Two tabs the same colour would make it hard to tell which one is open.
-    starts = [start.lower() for start, _ in tab_colours().values()]
-    assert len(starts) == len(set(starts))
-
-
-def test_page_has_both_rows_of_tabs_and_panel_in_one_cabinet():
-    page = (STATIC / "index.html").read_text(encoding="utf-8")
-    cabinet = page.index('class="cabinet"')
-    assert cabinet < page.index('id="tabs"') < page.index('id="subtabs"') < page.index('id="main"')
-
-
-def test_every_type_picture_is_drawn():
-    # The dashboard draws each type's picture; a missing one would show as blank.
-    from app.device_types import TYPES
-
-    script = (STATIC / "app.js").read_text(encoding="utf-8")
-    for _, _, icon in list(TYPES.values()) + [(None, None, icon) for _, icon in AREAS.values()]:
+def test_every_picture_that_is_asked_for_is_drawn():
+    script = read("app.js")
+    wanted = {icon for _, _, icon in TYPES.values()} | {icon for _, icon in AREAS.values()}
+    for name in SCRIPTS:
+        wanted |= set(re.findall(r'picture\("([a-z]+)"', read(name)))
+    wanted |= set(re.findall(r'entry\("[a-z]+", "[^"]+", "([a-z]+)"', script))
+    assert len(wanted) > 20
+    for icon in wanted:
         assert f"  {icon}: '" in script, f"app.js has no picture called '{icon}'"
 
 
-def test_issues_badge_is_a_button():
-    # It opens the Overview filtered to the worst problems, so it must be pressable by keyboard too.
-    page = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert '<button id="overall"' in page
+def test_the_circle_the_pages_and_the_wall_agree_on_the_status_colours():
+    colours = dict(re.findall(r'(\w+): "(#[0-9a-f]{6})"', re.search(r"const COLOUR = \{.*?\};", read("circle.js"), re.S)[0]))
+    page = dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", read("style.css")))
+    for stage in ("ok", "warn", "crit", "purple", "unknown", "offline"):
+        assert colours[stage] == page[stage], stage
+    assert colours["down"] == page["crit"]
+
+
+def test_status_labels_are_easy_to_read():
+    css, checked = read("style.css"), 0
+    for names, back, ink in re.findall(r"((?:\.pill\.\w+(?:, )?)+) \{ background: (#[0-9a-f]{6}); color: (#[0-9a-f]{6});", css):
+        assert contrast(back, ink) >= 4.5, names
+        checked += 1
+    assert checked >= 5
+    ink = dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", css))
+    assert contrast(ink["muted"], ink["page"]) >= 4.5 and contrast(ink["link"], ink["card"]) >= 4.5
+
+
+def test_every_entry_in_the_menu_opens_a_page():
+    pages = set(re.findall(r"^PAGES\.(\w+) = ", "\n".join(read(name) for name in SCRIPTS), re.M)) | set(AREAS)
+    linked = {link.split("/")[0] for name in SCRIPTS for link in re.findall(r'href="#([a-z]+(?:/[a-z]+)?)"', read(name))}
+    linked |= set(re.findall(r'entry\("([a-z]+)"', read("app.js")))
+    assert {"overview", "issues", "maintenance", "new", "certificates", "cloud", "settings"} <= linked
+    assert linked <= pages, linked - pages
+
+
+def test_every_form_does_something_when_it_is_sent():
+    everything = "\n".join(read(name) for name in SCRIPTS)
+    used = set(re.findall(r'data-form="([a-z-]+)"', everything))
+    ready = set(re.findall(r"^FORMS\.(\w+) = ", everything, re.M)) | set(re.findall(r'^FORMS\["([a-z-]+)"\] = ', everything, re.M)) | {"password"}
+    assert len(used) > 8 and used <= ready, used - ready
+
+
+def test_the_pages_only_ask_for_things_the_server_has():
+    from tests.test_users import every_route
+
+    routes = [re.sub(r"\{[^}]+\}", "X", path) for _, path in every_route()] + ["/api/settings/backup"]
+    for name in SCRIPTS:
+        for path in re.findall(r"[\"'`](/api/[^\"'`?\s]*)", read(name)):
+            tidy = re.sub(r"\$\{.*?\}.*", "X", path).rstrip("/")
+            assert any(route.startswith(tidy) or tidy.startswith(route) for route in routes), f"{name} asks for {path}"
+
+
+def test_nothing_comes_from_the_internet():
+    # Box Beacon has to work on a network with no way out, and shouldn't tell anyone else who's looking at it.
+    page = read("index.html")
+    for name in re.findall(r'(?:src|href)="(/static/[^"]+)"', page):
+        assert (STATIC / name.removeprefix("/static/")).exists(), name
+    assert not re.search(r'(?:src|href)="https?://', page) and "@import" not in read("style.css")
+    assert not re.search(r"url\(\"?https?://", read("style.css") + read("wall.css"))
+
+
+def test_every_page_says_who_makes_it():
+    assert "Produced by Demi War Gods Software" in read("index.html")
+
+
+def test_the_menus_spacer_cannot_hide_the_bubbles():
+    # The coloured part of every bubble has the class "fill" too, so a rule for the menu's must say it means the menu's.
+    assert 'class="fill"' in read("circle.js") or "fill" in read("circle.js")
+    assert not re.search(r"(^|[},\s])\.fill\s*\{", read("style.css").replace("#menu .fill", ""))

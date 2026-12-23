@@ -38,7 +38,7 @@ import urllib.request
 
 import psutil
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 HOST_PROC = os.environ.get("HOST_PROC", "")
 HOST_SYS = os.environ.get("HOST_SYS", "/sys")
@@ -232,6 +232,18 @@ def docker_containers() -> tuple[list[dict], dict]:
     return issues, info
 
 
+def neighbours() -> list[dict]:
+    """The other devices this machine has talked to lately, and their hardware addresses.
+
+    Box Beacon runs in Docker, where it can't see hardware addresses itself.
+    It uses these on the New devices screen to say who made each one.
+    """
+    lines = (read_file("/proc/net/arp") or "").splitlines()[1:]
+    rows = [line.split() for line in lines]
+    # The third column is 0x0 for an address that was tried but never answered.
+    return [{"ip": r[0], "mac": r[3]} for r in rows if len(r) >= 6 and r[2] != "0x0"][:1024]
+
+
 # ----------------------------------------------------------------------------- report
 def detect_type(model: str | None) -> str:
     if os.environ.get("BOXBEACON_TYPE"):
@@ -274,6 +286,7 @@ def build_report(server_url: str) -> dict:
         "disks": disks(),
         "issues": issues,
         "info": info,
+        "neighbours": neighbours(),
     }
 
 

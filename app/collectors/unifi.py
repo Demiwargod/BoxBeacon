@@ -9,12 +9,15 @@ Two ways to log in (set one in config.yaml):
   username / password:  a *local* read-only admin account. Gives a bit more
             detail (WAN status, internet latency) via the older API.
 
-Every UniFi device (gateway, switch, access point) becomes its own tile.
+Every UniFi device (gateway, switch, access point) becomes its own tile. UniFi
+also knows which switch or access point everything on the network is connected
+to, so when a switch fails, one email can say what went with it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
 
@@ -49,6 +52,8 @@ LEGACY_STATE = {
     11: ("Isolated", Status.CRIT),
 }
 LEGACY_TYPE = {"ugw": "Gateway", "uxg": "Gateway", "udm": "Gateway", "usw": "Switch", "uap": "Access point"}
+LINKS_EVERY_SECONDS = 600  # how often to ask what's connected to what
+MAX_CLIENTS = 2000
 HEALTH = {"ok": Status.OK, "warning": Status.WARN, "error": Status.CRIT}
 
 
@@ -75,6 +80,8 @@ class UniFiCollector(Collector):
         self.client = httpx.AsyncClient(verify=bool(conf.get("verify_ssl", False)), timeout=15)
         self.prefix: str | None = None
         self.logged_in = False
+        self.links: dict[str, str] = {}  # UniFi's id of a device -> UniFi's id of the one it's plugged into
+        self.links_at = 0.0              # when they were last read
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -121,6 +128,38 @@ class UniFiCollector(Collector):
         resp.raise_for_status()
         return resp.json()
 
+    async def _read_links(self, sid: str, devices: list[dict]) -> None:
+        """Ask what's connected to what, and which devices are on the network. Every 10 minutes: cables rarely move.
+
+        If a version of UniFi doesn't answer this, everything else still works, just without the links.
+        """
+        if time.time() - self.links_at < LINKS_EVERY_SECONDS:
+            return
+        self.links_at = time.time()
+        ids = {d["id"]: self.dev_id(d.get("macAddress") or d["id"]) for d in devices}
+
+        async def uplink(d: dict) -> tuple[str, str]:
+            """What one device is plugged into."""
+            try:
+                detail = await self._int_get(f"/v1/sites/{sid}/devices/{d['id']}")
+                # A device that has gone offline may have no link any more: remember where it was.
+                return d["id"], str((detail.get("uplink") or {}).get("deviceId") or self.links.get(d["id"], ""))
+            except Exception:
+                return d["id"], self.links.get(d["id"], "")
+
+        self.links = dict(await asyncio.gather(*(uplink(d) for d in devices)))
+        found: list[dict] = []
+        try:
+            while len(found) < MAX_CLIENTS:
+                page = await self._int_get(f"/v1/sites/{sid}/clients", {"limit": 200, "offset": len(found)})
+                found += page.get("data") or []
+                if not page.get("data") or len(found) >= int(page.get("totalCount") or 0):
+                    break
+        except (httpx.HTTPError, ValueError):
+            pass
+        self.neighbours = [{"ip": c.get("ipAddress"), "mac": c.get("macAddress"), "name": c.get("name"),
+                            "behind": ids.get(c.get("uplinkDeviceId"), "")} for c in found]
+
     async def _collect_integration(self) -> list[Device]:
         sites = (await self._int_get("/v1/sites", {"limit": 50})).get("data", [])
         if not sites:
@@ -139,6 +178,8 @@ class UniFiCollector(Collector):
                 return {}
 
         all_stats = await asyncio.gather(*(stats(d) for d in devices))
+        await self._read_links(sid, devices)
+        ids = {d["id"]: self.dev_id(d.get("macAddress") or d["id"]) for d in devices}
 
         out: list[Device] = []
         online = 0
@@ -150,6 +191,7 @@ class UniFiCollector(Collector):
                 name=d.get("name") or d.get("model") or "UniFi device",
                 category="network",
                 source=self.source,
+                behind=ids.get(self.links.get(d["id"], ""), ""),
             )
             self._device_checks(
                 dev, state_text, state_status,
@@ -224,6 +266,16 @@ class UniFiCollector(Collector):
         devices = await self._legacy_get("stat/device")
         health = {h.get("subsystem"): h for h in await self._legacy_get("stat/health")}
 
+        by_mac = {str(d.get("mac")).lower(): self.dev_id(d["mac"]) for d in devices if d.get("mac")}
+        if time.time() - self.links_at >= LINKS_EVERY_SECONDS:
+            self.links_at = time.time()
+            try:
+                clients = (await self._legacy_get("stat/sta"))[:MAX_CLIENTS]
+            except (httpx.HTTPError, ValueError):
+                clients = []
+            self.neighbours = [{"ip": c.get("ip"), "mac": c.get("mac"), "name": c.get("name") or c.get("hostname"),
+                                "behind": by_mac.get(str(c.get("sw_mac") if c.get("is_wired") else c.get("ap_mac")).lower(), "")} for c in clients]
+
         out: list[Device] = []
         for d in devices:
             state_text, state_status = LEGACY_STATE.get(d.get("state"), ("Unknown", Status.UNKNOWN))
@@ -233,6 +285,7 @@ class UniFiCollector(Collector):
                 name=d.get("name") or d.get("model") or "UniFi device",
                 category="network",
                 source=self.source,
+                behind=by_mac.get(str((d.get("uplink") or {}).get("uplink_mac")).lower(), ""),
             )
             self._device_checks(
                 dev, state_text, state_status,

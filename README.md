@@ -10,11 +10,11 @@ Produced by Demi War Gods Software.</p>
 
 ![Box Beacon overview: what needs attention, a circle of every device, and the last 24 hours for each area](docs/overview.png)
 
-Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Home Assistant and Windows PCs, and sorts each one into an area (Network, Hardware, Internet, Software, Other) and a type (switches, storage, cameras…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Click anything for the detail. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
+Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Home Assistant, Windows PCs, Macs, and what you keep in Azure and AWS. Every device is sorted into an area (Network, Hardware, Internet, Software, Other) and a type (switches, storage, cameras…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
 
-| The Hardware area | On a phone |
+| One device, with its graph | On a phone |
 |---|---|
-| ![Hardware area with its row of types: computers, servers, cameras, recorders](docs/network.png) | <img src="docs/mobile.png" width="260" alt="Box Beacon on a phone"> |
+| ![A server's page: its readings, a graph of the fullest disk, its checks and recent errors](docs/device.png) | <img src="docs/mobile.png" width="260" alt="Box Beacon on a phone"> |
 
 ## Contents
 
@@ -23,6 +23,12 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 - [Install](#install)
 - [Connect your devices](#connect-your-devices)
 - [Using the dashboard](#using-the-dashboard)
+- [Issues, mutes and maintenance](#issues-mutes-and-maintenance)
+- [Email alerts](#email-alerts)
+- [Certificates](#certificates)
+- [Cloud storage and costs](#cloud-storage-and-costs)
+- [Users and roles](#users-and-roles)
+- [History](#history)
 - [Wall screen](#wall-screen)
 - [Remote access](#remote-access)
 - [Settings](#settings)
@@ -32,25 +38,27 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 
 ## What it watches
 
-| Tab | How it connects | What it checks |
+| What | How it connects | What it checks |
 |---|---|---|
 | **Network** | UniFi Network (API key or local account) | Every gateway, switch and access point: online or offline, CPU, memory, firmware updates, clients, and internet health and latency |
 | **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, failed services, unhealthy Docker containers |
 | **QNAP** | QNAP's own web interface (nothing to install) | System health, CPU, memory, temperature, free space on each volume, disk health and temperature, fan alerts, firmware updates |
 | **Home Assistant** | Home Assistant API | Errors in the log (with the messages), unavailable devices, waiting updates for Core, OS and add-ons |
 | **Windows** | Secure Windows agent, added in Settings (encrypted, a certificate for each PC) | CPU load and temperature, memory, graphics card load, disk space, drive health, wear and temperature, battery health, network adapters, restart waiting |
+| **Mac** | Mac agent, added in New devices (encrypted, a certificate for each Mac) | CPU, memory, disk space and health, battery health, network, time since start-up |
 | **Linux** | Box Beacon agent | The same as a Pi, without the Pi-only power checks |
-| **Services** | Built in | Ping, port or web-page checks for anything else: printers, cameras, recorders, DNS, web apps |
+| **Anything else** | Built in | Ping, port or web-page checks: printers, cameras, recorders, iPads, DNS, web apps |
+| **Websites** | Built in | When each website's certificate runs out |
+| **Azure and AWS** | Read-only keys, added in Settings | How much is in each storage account and S3 bucket, and what the account costs |
 
-Each device gets a list of checks, and its tile shows the worst one:
+Each device gets a list of checks, and shows the worst one:
 
-| Tile | Meaning |
+| Status | Meaning |
 |---|---|
 | ✓ Green | Everything is fine |
 | ! Amber | Worth a look soon |
 | ✕ Red | Needs attention now |
 | ? Grey | No data yet |
-
 | ○ Light grey | Offline: a PC, laptop, phone or tablet that's switched off or away |
 
 When something stops answering, or stops reporting for 5 minutes, what happens depends on what it is. Servers, Pis, storage, network kit and everything else that should always be on flash red. PCs, laptops, phones and tablets just go grey, because people switch them off. Every change is listed under **Recent changes**.
@@ -95,7 +103,7 @@ cp config/config.example.yaml config/config.yaml
 
 ### UniFi network
 
-**The easy way – in Settings:** open **Settings** (the cog, top right) and fill in **UniFi network**: the address you open UniFi with (for example `https://192.168.10.5:11443` for UniFi OS Server, or `https://192.168.10.5:8443` for an older self-hosted server), then an **API key** or a local **username and password**, and press **Save**. The key and password stay on your Box Beacon machine and are never shown again. If `config.yaml` already has a UniFi section, Settings offers **Manage it here instead**, which copies it across; from then on the Settings one is used.
+**The easy way – in Settings:** open **Settings → Connections** and fill in **UniFi network**: the address you open UniFi with (for example `https://192.168.10.5:11443` for UniFi OS Server, or `https://192.168.10.5:8443` for an older self-hosted server), then an **API key** or a local **username and password**, and press **Save**. The key and password stay on your Box Beacon machine and are never shown again. If `config.yaml` already has a UniFi section, Settings offers **Manage it here instead**, which copies it across; from then on the Settings one is used.
 
 **Or in `config.yaml`:** in the UniFi Network app, go to **Settings → Control Plane → Integrations → Create API key** (UniFi Network 9 or newer). Put the key in `.env` as `UNIFI_API_KEY`, then:
 
@@ -108,19 +116,21 @@ unifi:
     verify_ssl: false
 ```
 
-Prefer a username and password? Use a **local**, read-only UniFi account (not your Ubiquiti cloud login) with `username` and `password` instead of `api_key`. This also adds an **Internet** tile with your connection status and speed test results.
+Prefer a username and password? Use a **local**, read-only UniFi account (not your Ubiquiti cloud login) with `username` and `password` instead of `api_key`. This also adds **Internet**, with your connection status and speed test results.
+
+UniFi also tells Box Beacon which switch or access point everything is connected to. When a switch fails, you get one email that lists what went with it, not one for each. The link is shown as **Connected through** on each device's page, where you can choose another.
 
 ### Home Assistant
 
 Sign in to Home Assistant as an **administrator** and click your name at the bottom of the sidebar to open your profile. Scroll to the bottom to **Long-lived access tokens** (on some versions it is on the **Security** tab) and choose **Create token**. Copy the token straight away; it is only shown once. Administrator access is needed to read the error log.
 
-**The easy way – in Settings:** open **Settings**, fill in **Home Assistant** with its address (for example `http://192.168.10.101:8123`, or `http://192.168.10.101` if you open it without a port number) and the token, and press **Save**.
+**The easy way – in Settings:** open **Settings → Connections**, fill in **Home Assistant** with its address (for example `http://192.168.10.101:8123`, or `http://192.168.10.101` if you open it without a port number) and the token, and press **Save**.
 
 Under **What counts as a problem** you can set:
 
-- **Unavailable entities: amber at / red at** – how many entities Home Assistant can't reach before the tile turns amber or red. The tile also says which types they are, biggest first (for example *420 unavailable: 180 sensor, 120 switch, 60 light*), and the card's Details list the first 15 by name.
+- **Unavailable entities: amber at / red at** – how many entities Home Assistant can't reach before it turns amber or red. It also says which types they are, biggest first (for example *420 unavailable: 180 sensor, 120 switch, 60 light*), and its page lists the first 15 by name.
 - **Errors in its log (last hour): amber at / red at.**
-- **Show pending updates as a warning** – untick to list updates without turning the tile amber.
+- **Show pending updates as a warning** – untick to list updates without turning it amber.
 - **Ignore these entities** – one pattern per line, where `*` matches anything: `sensor.*_battery`, `media_player.*`, or a single entity such as `switch.garden_lights`. Good for things that are often off on purpose. To clear out entities left behind by removed devices, see **Settings → Devices & services → Entities** in Home Assistant, filtered by status.
 
 **Or in `config.yaml`:** put the token in `.env` as `HA_TOKEN`, then:
@@ -138,7 +148,7 @@ homeassistant:
 
 Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user. Use the same username and password on every NAS.
 
-**The easy way – in Settings:** open **Settings** (the cog, top right). Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.10.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
+**The easy way – in Settings:** open **Settings → Connections**. Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.10.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
 
 **Or in `config.yaml`**, which also lets each NAS have its own login: put the password in `.env` as `QNAP_PASSWORD`, then:
 
@@ -152,25 +162,34 @@ qnap:
 
 ### Raspberry Pis and Linux computers
 
-The Pi running Box Beacon is watched automatically. For each other Pi or Linux computer, pick one:
+The Pi running Box Beacon is watched automatically. For each other Pi, Debian or Ubuntu machine:
+
+1. Open **New devices**, press **Raspberry Pi or Linux machine** and give it a name.
+2. Copy the line it shows, paste it on that machine (over SSH, for example) and press Enter. The line works once, within an hour.
+
+It appears under **Hardware → Servers** within a minute.
+
+<details><summary>Other ways to install it</summary>
 
 - **With Docker:** copy the `agent:` section from `docker-compose.yml` to that machine and set `BOXBEACON_URL` to `http://<box-beacon-pi>:8080`.
-- **Without Docker:**
+- **By hand:**
 
   ```bash
   cd agents/python
   sudo ./install.sh http://<box-beacon-pi>:8080 YOUR_AGENT_TOKEN "Office Pi"
   ```
 
+</details>
+
 To see exactly what the agent reports, without sending anything, run `python3 boxbeacon_agent.py --print`.
 
 ### Windows PCs
 
-Windows PCs are added in **Settings → Windows agents**. Each PC gets its own certificate, and its reports travel encrypted, straight to your Box Beacon. Box Beacon only accepts reports from PCs you have added, and a PC only sends to your Box Beacon.
+Windows PCs are added in **Settings → Agents**, or from **New devices**. Each PC gets its own certificate, and its reports travel encrypted, straight to your Box Beacon. Box Beacon only accepts reports from PCs you have added, and a PC only sends to your Box Beacon.
 
 **Turn it on (once)**
 
-1. Open **Settings** (the cog, top right) and find **Windows agents**. Press **Set up**.
+1. Open **Settings → Agents** and press **Set up**.
 2. Box Beacon shows a **recovery code**, such as `BB7Q-K4MX-92TD-WF3N-H8PZ-6RCL`. This is the only time it's shown. **Copy**, **Download** or **Print** it and keep it somewhere safe and offline. If Box Beacon is ever rebuilt, this code brings every PC back without visiting them.
 3. Tick **I've saved the recovery code** and press **Continue**.
 4. Under **Address PCs use to reach Box Beacon**, type the IP address of the machine Box Beacon runs on, with the dashboard's port, for example `192.168.10.117:8090`. Use the address on your network, not the Cloudflare one.
@@ -198,18 +217,57 @@ The PC makes its own key, kept in its security chip (TPM) when it has one, and t
 powershell -ExecutionPolicy Bypass -File "$env:ProgramData\BoxBeacon\SecureAgent\boxbeacon-secure-agent.ps1" -Uninstall
 ```
 
-**Rebuilt Box Beacon?** In **Settings → Windows agents**, open **Restore from your recovery code** and type it in. PCs reconnect by themselves within a minute; rename them if you like. To check that a saved copy of the code is right, use **Recovery code and starting over → Check**. Lost the code? **Start over** makes a new one, but every PC must be added again.
+**Rebuilt Box Beacon?** In **Settings → Agents**, open **Restore from your recovery code** and type it in. PCs reconnect by themselves within a minute; rename them if you like. To check that a saved copy of the code is right, use **Recovery code and starting over → Check**. Lost the code? **Start over** makes a new one, but every PC must be added again.
 
 **Good to know**
 
 - PCs report to port **8443** on Box Beacon's address. If something else uses 8443, set `BOXBEACON_AGENT_PORT` in `.env` and run `docker compose up -d`.
 - PCs report on your local network. A laptop away from the office shows as Offline, in grey, until it's back.
-- Plain Windows doesn't report every temperature. If a PC's CPU temperature isn't available, its card says so instead of turning red. Graphics card temperatures and fan speeds aren't shown yet.
+- Plain Windows doesn't report every temperature. If a PC's CPU temperature isn't available, its page says so instead of turning red. Graphics card temperatures and fan speeds aren't shown yet.
 - To see what a PC would send, run the agent with `-Print` in PowerShell as administrator.
 
 **The older Windows agent** (`agents/windows/install-task.ps1`, using `AGENT_TOKEN`) still works, and also checks stopped services, the event log and Microsoft Defender. Its reports aren't encrypted unless you use an https address.
 
+### Macs
+
+Macs use the same secure setup as Windows PCs: turn it on once in **Settings → Agents** (see [Windows PCs](#windows-pcs)), then for each Mac:
+
+1. Open **New devices**, press **Mac** and give it a name.
+2. On that Mac, open **Terminal** (press Command and Space, type *Terminal*, press Return).
+3. Paste the line Box Beacon shows and press Return. It works once, within an hour.
+4. Type that Mac's password when it asks. Nothing shows while you type.
+
+If the Mac offers to install Apple's developer tools, choose **Install**, wait for it to finish, then paste the line again: they include Python, which the agent is written in. macOS 11 or later is needed.
+
+The agent reads how the Mac is doing and nothing else: no files, no passwords, no browsing. To see exactly what it sends:
+
+```bash
+python3 "/Library/Application Support/BoxBeacon/boxbeacon_mac_agent.py" show
+```
+
+To take it off a Mac, press **Remove** in **Settings → Agents**, then run this on the Mac:
+
+```bash
+sudo python3 "/Library/Application Support/BoxBeacon/boxbeacon_mac_agent.py" uninstall
+```
+
+**iPhones and iPads** can't have an agent: Apple doesn't let an app watch them in the background. Box Beacon can say whether one is on your network, and shows it in grey when it's asleep or away.
+
+### Finding what's on your network
+
+**New devices** looks at your network and lists everything that answers and isn't watched yet, with its maker and a best guess at what it is.
+
+1. Type the network to look at, for example `192.168.1.0/24`, and press **Save and scan**. It takes a minute or two. Tick **Look again every hour** to be shown anything new.
+2. Press **Add** beside something to be taken through it: a line to paste for a PC, Mac or Pi, or a simple check (does it answer, does its web page load, is a port open) for a printer, camera or anything else.
+3. Press **Ignore** for things you know about and don't want to watch.
+
+It knocks on each address and sees what answers. Nothing is sent to the devices and nothing on them is changed. Only scan a network you look after.
+
+Finding and adding devices is part of the free edition.
+
 ### Anything else
+
+Add it from **New devices → Something else**, or in `config.yaml`:
 
 ```yaml
 ping:
@@ -223,9 +281,7 @@ Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *
 
 ## Using the dashboard
 
-The dashboard fits on a laptop screen (1366 × 768) without scrolling.
-
-**Two rows of tabs.** The top row holds the **Overview** and five areas, each a wide folder tab with a picture, its name and a badge:
+The menu down the left has the **Overview**, a page for each area, **Cloud**, and the pages for dealing with problems. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
 
 | Area | Types inside it |
 |---|---|
@@ -235,13 +291,17 @@ The dashboard fits on a laptop screen (1366 × 768) without scrolling.
 | Software | Automation, Apps, Backups |
 | Other | Anything Box Beacon couldn't place |
 
-Open an area and a second, smaller row appears below it with the types in that area, in the same colour. **All** shows the whole area, type by type in the same order as the tabs, with no gaps: the next type carries on where the last one ends. Each card names its type. Only types you have devices of are shown. On a phone the top tabs show just their pictures, and the second row scrolls sideways.
+**The Overview** shows:
 
-**The Overview** has three parts:
+- **Five numbers**: down, critical, warnings, OK and offline. Press one to see only those.
+- **Needs attention**: down first, then the longest-waiting, with what's wrong and for how long.
+- **The circle**: a bubble for every device. Bubbles stay in the same place each time, so you learn where things are.
+- **Last 24 hours**: a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK.
+- **Recent changes**.
 
-- **Needs attention** lists every problem, down first, then the longest-waiting. Each line says what's wrong and for how long.
-- **The circle** has a bubble for every device. Bubbles stay in the same place each time, so you learn where things are. The chips above it (Down, Over 8 h, Critical, Warning, OK, Offline) show only that kind; press **All** to see everything again.
-- **Last 24 hours** has a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK. **Recent changes** is below.
+**An area** is one list, worst first, with a tab for each type you have. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem.
+
+**A device's page** opens when you press it anywhere. It has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone.
 
 **How long a problem has lasted** changes its bubble:
 
@@ -255,7 +315,7 @@ Open an area and a second, smaller row appears below it with the types in that a
 | ↓ Down | Flashing red, twice the size, moved to the middle of the circle. It goes back to its own place when it comes back. |
 | ○ Offline | Light grey, normal size, in its own place |
 
-A device is **down** when it can't be reached at all (not answering, or its agent has stopped reporting). If it's a PC, laptop, phone or tablet it is **offline** instead: it isn't listed under Needs attention, doesn't count against the 24-hour bars, and its card keeps the last readings it sent, in grey. A problem it had before it was switched off, such as a full disk, is still there when it comes back.
+A device is **down** when it can't be reached at all (not answering, or its agent has stopped reporting). If it's a PC, laptop, phone or tablet it is **offline** instead: it isn't listed under Needs attention, doesn't count against the 24-hour bars, and its page keeps the last readings it sent. A problem it had before it was switched off, such as a full disk, is still there when it comes back.
 
 **Which is which** goes by [device type](#device-types): **Computers** and **Mobiles** go grey, every other type flashes red. Windows Server, Raspberry Pis and Linux machines with the agent count as Servers. If a PC must stay on, such as one running a till or a door system, give it the type **Servers** in Settings; if a Pi or Linux machine is really someone's desktop, give it **Computers**.
 
@@ -267,19 +327,7 @@ timing:
   purple_hours: 8   # then turn purple
 ```
 
-**Other things to know:**
-
-- **The problems button** at the top right (for example **↓ 3 down · 11 in all**) opens the Overview showing only the worst kind.
-- **Search** (top left) finds devices by name, type, address or what's wrong, across every area.
-- **The badge on a tab** shows how many devices there have problems, in the colour and icon of the worst one. With no problems it shows how many devices there are.
-- **Tap a bubble, a line or a card** to open its details. Tap **Close** or outside the window to close it.
-- **Only show problems** on an area or type hides everything that is OK.
-- **Name order:** devices, and each device's volumes and disks, are listed by name with numbers counted properly (NAS1, NAS2 … NAS10), so nothing moves around when a status changes.
-- **Keyboard:** Tab moves to the row of tabs, then the left and right arrow keys move between them. Bubbles can be reached with Tab and opened with Enter.
-- **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage), add [Windows PCs](#windows-pcs), sort [device types](#device-types), switch on the [wall screen](#wall-screen) and set up [signing in with Microsoft](#signing-in-with-microsoft-on-site). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
-- **Settings backup** – at the bottom of Settings, **Download settings backup** gives you a Markdown file with every setting: addresses, ports, usernames, choices and device types. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
-
-Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ◆ Over 8 h, ↓ Down, ○ Offline, ? Unknown), so nothing depends on colour alone. Flashing stops if your device is set to reduce motion. The dashboard updates itself every few seconds; there is no need to refresh the page.
+Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ◆ Over 8 h, ↓ Down, ○ Offline, ? Unknown), so nothing depends on colour alone. Every page works with the keyboard: bubbles can be reached with Tab and opened with Enter. Flashing stops if your device is set to reduce motion. The dashboard updates itself every few seconds; there is no need to refresh the page.
 
 ### Device types
 
@@ -296,6 +344,127 @@ Open **Settings → Device types** to check:
 
 Device types and short names are part of the free edition.
 
+## Issues, mutes and maintenance
+
+**Issues** is a small help desk. Anything that's wrong for 2 minutes opens an issue by itself, and closes it once it's been right for 2 minutes. Each issue keeps its story: when it started, how it changed, and what people did.
+
+- **Add a comment**, or choose who's looking after it.
+- **Resolve** closes it. If it's still broken an hour later, or breaks again within 7 days, the same issue opens again marked **Returned**, with its story so far.
+- **Mute** holds back its alerts for 1, 2, 4 or 8 hours. Eight is the most, so nothing is muted and forgotten. If it's still wrong when the mute ends, the alert comes back.
+
+**Maintenance** shows the next 7 days, and is where you:
+
+- **Plan maintenance** for backups, updates or anything else that would set off alerts: once, every day, on chosen days or once a month, for one device, a whole area or everything.
+- **Mute something now**, for up to 8 hours.
+
+Checks carry on during maintenance and mutes; only the alerts stop. If something is still wrong when they end, you're told then.
+
+Issues, comments and mutes are part of the free edition. Planned maintenance is part of the paid edition.
+
+## Email alerts
+
+One email when something fails, and one when it's back. Nothing in between, however long it lasts. Things that fail together arrive in one email.
+
+Open **Settings → Email alerts**, choose how to send, add who gets them, and press **Send a test**. Each person can have everything, critical and down, or down only. If the internet is down, emails wait and are tried again for a day.
+
+### From a Microsoft 365 mailbox
+
+1. In the Exchange admin centre, make a **shared mailbox** such as `alerts@example.com`. It needs no licence.
+2. In Microsoft Entra, open **App registrations** and make one called **Box Beacon** (or use the one you made for signing in). Add a client secret under **Certificates & secrets**.
+3. Let the app send, one of two ways:
+   - **From that mailbox only (recommended).** In PowerShell, as an Exchange administrator, with the two IDs from **Enterprise applications → Box Beacon** (not from App registrations, where the Object ID is a different one):
+
+     ```powershell
+     Connect-ExchangeOnline
+     Set-Mailbox alerts@example.com -CustomAttribute1 "BoxBeacon"
+     New-ServicePrincipal -AppId <Application ID> -ObjectId <Object ID> -DisplayName "Box Beacon"
+     New-ManagementScope -Name "Box Beacon mailbox" -RecipientRestrictionFilter "CustomAttribute1 -eq 'BoxBeacon'"
+     New-ManagementRoleAssignment -App <Object ID> -Role "Application Mail.Send" -CustomResourceScope "Box Beacon mailbox"
+     Test-ServicePrincipalAuthorization -Identity "Box Beacon" -Resource alerts@example.com | Format-Table
+     ```
+
+     The last line should say **InScope: True**. Changes can take up to 2 hours to work. Don't also grant **Mail.Send** in Entra: that would let the app send from every mailbox again.
+   - **From any mailbox (quicker).** In the app's **API permissions**, add **Microsoft Graph → Application permissions → Mail.Send**, then press **Grant admin consent**.
+4. Copy the **Tenant ID**, **Application ID** and the secret's **Value** into Settings.
+
+### Through an SMTP relay
+
+Any mail service that gives you a server name, a username and a password. The connection is always encrypted; port 587 or 465.
+
+Email alerts are part of the paid edition.
+
+## Certificates
+
+**Certificates** lists every website's certificate, soonest to run out first. Press **Add a website** for your own site, webmail or booking page. Anything Box Beacon already reaches over https is listed by itself. They're read four times a day, turning amber with 14 days left and red with 3; both can be changed there.
+
+Certificates are part of the free edition.
+
+## Cloud storage and costs
+
+![Cloud costs: this month so far, where it's heading against the budget, each day, and what it's spent on](docs/cloud.png)
+
+**Cloud** has two pages:
+
+- **Storage**: how much is in each Azure storage account and S3 bucket, which tier it's in, and how it has changed over 30 days. Checked every hour.
+- **Costs**: what each day cost and what it was spent on, the last six months, and where this month is heading. Updated once a day at 02:00. Set a **monthly budget** and you get a warning when the month is heading over it, and a critical problem once it's spent.
+
+The clouds have their own timing: Azure works out sizes a few times a day, AWS once a day, and both take up to a day to add costs up. So a figure can stay the same for hours. The last days of a chart are paler while they're still being added up.
+
+Box Beacon can only look. It can't change anything, and it never opens or lists your files. Connect as many accounts as you like in **Settings → Cloud**.
+
+### Azure
+
+1. In Microsoft Entra, make an app registration called **Box Beacon** (or use one you already made), and add a client secret.
+2. In the Azure portal, open your subscription, then **Access control (IAM) → Add role assignment**, and give the app **Monitoring Reader** for storage sizes. Do it again with **Cost Management Reader** for costs. Repeat for each subscription you want to see.
+3. In **Settings → Cloud**, press **Azure**, paste the tenant ID, application ID and secret, and press **Save and check**. It says straight away if a role is missing. A new role can take 10 minutes to start working.
+
+Sizes are for blobs. File shares, queues and tables aren't counted.
+
+### AWS
+
+1. In IAM, create a user called `box-beacon` with no access to the console.
+2. Give it an inline policy: choose **JSON** and paste the one Settings shows. It is:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Resource": "*",
+       "Action": ["s3:ListAllMyBuckets", "cloudwatch:ListMetrics", "cloudwatch:GetMetricStatistics", "ce:GetCostAndUsage"]
+     }]
+   }
+   ```
+
+3. Under **Security credentials**, create an access key. In **Settings → Cloud**, press **AWS**, paste both parts and press **Save and check**.
+4. **For costs**, tick **Costs**. First, signed in as the root user, open **Account** and switch on **IAM user and role access to Billing information**, then open **Cost Explorer** once; the first figures take about a day. Amazon charges your account $0.01 each time costs are asked for, about 30 cents a month. That's why it's off until you tick it.
+
+## Users and roles
+
+Until you add someone, everyone who can sign in is an admin. Add the first person in **Settings → Users and roles** and each person then has only their own role:
+
+| | Admin | Power user | Reader |
+|---|---|---|---|
+| See every page, graph and issue | ✓ | ✓ | ✓ |
+| Comment on issues, take them and resolve them | ✓ | ✓ | ✕ |
+| Mute alerts and plan maintenance | ✓ | ✓ | ✕ |
+| Add or remove devices and websites | ✓ | ✕ | ✕ |
+| Settings | ✓ | ✕ | ✕ |
+
+Give someone a password, an email for signing in with Microsoft or Cloudflare, or both. Passwords are at least 12 characters, and are kept only as a scrambled fingerprint that can't be turned back. Someone let in by Microsoft or Cloudflare who isn't on the list is a Reader, or refused: your choice.
+
+The username and password in `.env` always work and are always an admin, so you can't be locked out.
+
+One admin is part of the free edition. Adding more people is part of the paid edition.
+
+## History
+
+Box Beacon keeps every reading for 30 days, then one average a day for a year, so a device's page can show roughly how it has run. Errors, events, issues and comments are kept in full for a year.
+
+Change any of that in **Settings → History**, which also shows the space used. The most it may use is 30 GB; if that ever fills first, the oldest days are averaged early. Most networks need far less.
+
+Seven days of graphs are part of the free edition. Longer history is part of the paid edition.
+
 ## Wall screen
 
 Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the bubble circle, what needs attention and the last 24 hours, with text big enough to read across a room. It refreshes itself, has a clock, and fits the screen without scrolling. Nothing on it can be pressed or changed.
@@ -304,7 +473,7 @@ Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the 
 
 **To set it up:**
 
-1. Open **Settings** (the cog) and, under **Wall screen**, press **Switch on the wall screen**.
+1. Open **Settings → Wall screen** and press **Switch on the wall screen**.
 2. Settings shows its address, for example `http://192.168.1.10:8082/wall/Xy7…/`. Open that address in the TV's web browser (or a Fire TV Stick, Chromecast with Google TV, a spare tablet or an old laptop) and leave it open.
 3. If you opened Settings from outside your network, the address shows `BOX-BEACON-ADDRESS`: put your Box Beacon's address on your local network there instead.
 
@@ -333,7 +502,7 @@ Other pages can't show the wall screen inside themselves (in an *iframe*) unless
 
 3. Reload the Home Assistant page.
 
-**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. Switch on the local HTTPS address in **Settings → Sign-in on site** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`; it is only open while the wall screen and the local HTTPS address are both switched on. **Never point a Cloudflare tunnel or a router port-forward at it.**
+**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. Switch on the local HTTPS address in **Settings → Sign-in** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`; it is only open while the wall screen and the local HTTPS address are both switched on. **Never point a Cloudflare tunnel or a router port-forward at it.**
 
 Either way the wall screen still only answers screens on your local network, so a Home Assistant dashboard opened from outside (for example through Home Assistant Cloud) shows the "only works on site" message in its place.
 
@@ -372,7 +541,7 @@ Once Box Beacon is behind a Cloudflare Access application, it can trust Cloudfla
 
 4. **Restart:** `docker compose up -d`. Box Beacon needs internet access to fetch Cloudflare's signing keys.
 
-Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens with no second login, and the top right shows the email you signed in with (☁ means through Cloudflare).
+Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens with no second login. The bottom of the menu shows who you're signed in as.
 
 **Signing in with your work or Microsoft account.** Cloudflare Access can use Microsoft Entra ID (or Google, GitHub and others) instead of email codes: in Zero Trust, go to **Settings → Authentication → Login methods → Add new** and follow the steps, then allow it in your Box Beacon Access application. Box Beacon needs no change: it trusts whoever Cloudflare lets in.
 
@@ -380,7 +549,7 @@ Open your Cloudflare address: after Cloudflare's sign-in, the dashboard opens wi
 
 ### Signing in with Microsoft on site
 
-Staff can sign in to Box Beacon on your network with their Microsoft work account (Microsoft Entra ID), without going through Cloudflare and without the Box Beacon password. Microsoft only sends people back from its sign-in page to `https://` addresses, so this has two parts, both in **Settings → Sign-in on site**.
+Staff can sign in to Box Beacon on your network with their Microsoft work account (Microsoft Entra ID), without going through Cloudflare and without the Box Beacon password. Microsoft only sends people back from its sign-in page to `https://` addresses, so this has two parts, both in **Settings → Sign-in**.
 
 **1. The local HTTPS address**
 
@@ -396,13 +565,15 @@ Staff can sign in to Box Beacon on your network with their Microsoft work accoun
 4. From the **Overview** page, copy the **Directory (tenant) ID** and **Application (client) ID** into Settings, paste the secret, tick **Switch on Microsoft sign-in** and press **Save**. Then press **Try signing in**.
 5. Optional: list who may sign in (an email, or everyone at a domain such as `@example.com`). Or, in Entra, set **Enterprise applications → Box Beacon → Properties → Assignment required** to Yes and choose people under **Users and groups**.
 
-On the HTTPS address, people then see a **Sign in with Microsoft** page. A sign-in lasts 12 hours, or until **Sign out** (next to your name at the top). Restarting Box Beacon signs everyone out; Microsoft signs them straight back in. The Box Beacon password still works: on the plain address (`http://<address>:8080`), or with **Use the Box Beacon password instead** on the sign-in page, so you can always get in if Microsoft or the internet is down. Through Cloudflare, nothing changes: Cloudflare Access signs people in as before.
+On the HTTPS address, people then see a **Sign in with Microsoft** page. A sign-in lasts 12 hours, or until **Sign out** (next to your name at the bottom of the menu). Restarting Box Beacon signs everyone out; Microsoft signs them straight back in. The Box Beacon password still works: on the plain address (`http://<address>:8080`), or with **Use the Box Beacon password instead** on the sign-in page, so you can always get in if Microsoft or the internet is down. Through Cloudflare, nothing changes: Cloudflare Access signs people in as before.
 
 **Sign-in didn't work?** The page says why and what to do. The usual causes: the redirect URI in Entra doesn't exactly match the address you opened (add it in Entra's **Authentication**), the client secret has expired (make a new one and save it in Settings), or you're not assigned to the app in Entra.
 
 Signing in with Microsoft on site is part of the free edition.
 
 ## Settings
+
+Only admins can open **Settings**. Changes there take effect straight away. **Updates and backup → Download settings backup** gives you a file with every setting: addresses, ports, usernames and choices. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
 
 Warning levels are set as `[amber, red]` in `config/config.yaml` and apply to every device:
 
@@ -423,7 +594,7 @@ thresholds:
   battery_health_percent: [60, 40]   # lower is worse: amber at 60% of the original charge
 ```
 
-After changing settings, restart with `docker compose restart boxbeacon`.
+After changing that file, restart with `docker compose restart boxbeacon`.
 
 ## Updating
 
@@ -437,7 +608,7 @@ sudo python3 updater/boxbeacon_update.py install
 
 From then on, the updater checks every hour for a newly published version of Box Beacon. When it finds one, it installs it and rebuilds Box Beacon, then checks the new version is answering. If it isn't, the updater goes back to the version you had and tries no more until you ask. Your `.env`, `config/config.yaml`, devices and history are never touched.
 
-Open **Settings** (the cog, top right) to see what it found and did:
+Open **Settings → Updates and backup** to see what it found and did:
 
 - **Install new versions automatically** – untick to only install when you press **Update now**.
 - **Check now** – look for a new version straight away instead of waiting for the hour.
@@ -462,12 +633,13 @@ Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) fo
 
 ## Security
 
-- **Every page needs a login.** Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
+- **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN`, and they cannot read anything back.
-- **Windows agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts PCs you added, and each PC only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
+- **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also check your Docker containers' health; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
-- **Your secrets stay in `.env`**, which is never uploaded anywhere.
+- **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.
+- **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to.
 
 Found a security problem? Please report it privately – see [SECURITY.md](SECURITY.md).
 
