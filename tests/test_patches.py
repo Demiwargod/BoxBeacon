@@ -82,6 +82,9 @@ def test_a_restart_that_is_waiting_comes_before_the_rest(patches):
 def test_a_machine_that_never_looks_is_not_called_up_to_date(patches):
     fresh, stale = ({"agent:pc": {"updates": waiting("apt", looked=NOW - days * 86400)}} for days in (2, 30))
     assert rows(patches, device(), reports=fresh)[0]["why"] == "ok" and rows(patches, device(), reports=stale)[0]["why"] == "unknown"
+    for unsaid in (None, 0):
+        never = rows(patches, device(), reports={"agent:pc": {"updates": waiting("windows", looked=unsaid)}})[0]
+        assert (never["why"], never["title"]) == ("unknown", "Hasn't looked for updates yet")
 
 
 @pytest.mark.parametrize("odd", [7, "x", [], {"by": "cron"}, {"by": "apt", "names": 3, "count": "many"}, {"by": "windows", "names": [1, None, {"name": None}], "count": -4}])

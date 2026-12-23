@@ -339,6 +339,10 @@ def main() -> None:
     check("it says which updates are waiting, or that it can't", waiting and "old" not in waiting[0]["title"], waiting)
     if SYSTEM == "linux":  # GitHub's Windows and Mac machines have their own update services switched off
         check("and Linux knows", waiting[0]["source"] == "Its agent asked the system", waiting)
+    if SYSTEM == "windows":  # what the agent kept, and what Windows says when it's asked directly
+        say((FOLDER / "updates.json").read_text(encoding="utf-8-sig", errors="replace")[:1500])
+        say(run("powershell", "-NoProfile", "-Command", "(New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastSearchSuccessDate; $s = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); "
+                "$s.QueryHistory(0, 3) | ForEach-Object { \"$($_.Date) $($_.Title)\" }", wrong_is_fine=True).strip()[:900])
 
     say("---- 3. Saying only what's new")
     if SYSTEM == "linux":

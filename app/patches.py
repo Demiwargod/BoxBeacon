@@ -142,8 +142,9 @@ class Patches:
             title = names[0] if count == 1 and waiting["by"] == "macos" else f"{count} {word}{'' if count == 1 else 's'}"
             out.append(self._line(device, "security" if security else "update", system, title, f"{security} of them for security" if security and count > 1 else "For security" if security else "",
                                   names, since, how=how, source="Its agent asked the system", count=count, note="" if not security else "At least one of these closes a known security hole."))
-        elif looked and now - looked > OLD_NEWS and not out:
-            out.append(self._line(device, "unknown", system, f"Hasn't looked for updates since {time.strftime('%-d %b', time.localtime(looked))}", "", [], how=how, source="Its agent asked the system"))
+        elif now - looked > OLD_NEWS and not out:          # nothing waiting means nothing if it hasn't looked
+            when = f"since {time.strftime('%-d %b', time.localtime(looked))}" if looked else "yet"
+            out.append(self._line(device, "unknown", system, f"Hasn't looked for updates {when}", "", [], how=how, source="Its agent asked the system"))
         elif not out:
             out.append(self._line(device, "ok", system, "Up to date", "", [], source="Its agent asked the system"))
         return out
