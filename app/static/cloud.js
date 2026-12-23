@@ -223,7 +223,7 @@ function cloudEditor(c) {
   const steps = azure ? [
     "<b>In Entra, open App registrations and press New registration</b><span class=\"s\">Name it Box Beacon. If you already made one for signing in or for email, use that.</span>",
     "<b>Open Certificates &amp; secrets and add a client secret</b><span class=\"s\">Copy its Value straight away: it's only shown once.</span>",
-    "<b>Open your subscription, then Access control (IAM), then Add role assignment</b><span class=\"s\">Give the app <b>Monitoring Reader</b> for storage sizes. Do it again with <b>Cost Management Reader</b> for costs. Repeat for each subscription you want here.</span>",
+    "<b>Open your subscription, then Access control (IAM), then Add role assignment</b><span class=\"s\">Give the app <b>Monitoring Reader</b> for storage sizes. Do it again with <b>Cost Management Reader</b> for costs. Under Select members, type the app's name: it isn't listed until you do. Repeat for each subscription you want here.</span>",
   ] : [
     "<b>In IAM, create a user called box-beacon</b><span class=\"s\">It doesn't need access to the AWS console.</span>",
     `<b>On that user, add an inline policy: choose JSON and paste this</b>${codeLine(JSON.stringify(clouds.aws_policy))}<span class="s">It only lets Box Beacon read names, sizes and costs.</span>`,

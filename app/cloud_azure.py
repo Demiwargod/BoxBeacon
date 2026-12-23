@@ -66,6 +66,10 @@ class Azure:
                                "A secret runs out after a while, and then a new one is needed.")
         self.token = str(body.get("access_token") or "")
 
+    # Azure's list of members starts without any apps in it, so people think theirs is missing.
+    GIVE_A_ROLE = ("In the Azure portal, open the subscription, then Access control (IAM), and give the app {roles}. "
+                   "Apps aren't listed there until you type their name. A new role can take 10 minutes to start working.")
+
     async def ask(self, method: str, url: str, role: str, body: dict | None = None) -> dict:
         """Ask Azure one thing. `role` is the role to suggest if it says no."""
         headers = {"Authorization": f"Bearer {self.token}"}
@@ -85,8 +89,7 @@ class Azure:
         error = json_of(answer).get("error")
         code = str((error or {}).get("code") if isinstance(error, dict) else error or answer.status_code)[:60]
         if answer.status_code in (401, 403):
-            raise CloudProblem(f"Azure said no ({code}). In the Azure portal, open the subscription, then Access control (IAM), "
-                               f"and give the app the {role} role. A new role can take 10 minutes to start working.", refused=True)
+            raise CloudProblem(f"Azure said no ({code}). {self.GIVE_A_ROLE.format(roles=f'the {role} role')}", refused=True)
         if answer.status_code == 429:
             raise CloudProblem("Azure is asking us to slow down. It will be tried again.")
         raise CloudProblem(f"Azure couldn't answer ({code}). It will be tried again.", code=code)
@@ -106,9 +109,8 @@ class Azure:
         names = {str(s.get("subscriptionId")): str(s.get("displayName") or s.get("subscriptionId"))
                  for s in found if s.get("subscriptionId") and s.get("state") != "Deleted"}
         if not names:
-            raise CloudProblem("Signed in, but the app can't see any subscription yet. In the Azure portal, open the subscription, then "
-                               "Access control (IAM), and give the app the Monitoring Reader role. A new role can take 10 minutes "
-                               "to start working.", refused=True)
+            roles = "two roles: Monitoring Reader for sizes, and Cost Management Reader for costs"
+            raise CloudProblem(f"Signed in, but the app can't see any subscription yet. {self.GIVE_A_ROLE.format(roles=roles)}", refused=True)
         return names
 
     # ------------------------------------------------------------------ storage
