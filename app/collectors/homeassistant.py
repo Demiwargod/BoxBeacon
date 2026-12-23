@@ -131,6 +131,9 @@ class HomeAssistantCollector(Collector):
             )
         else:
             dev.checks.append(Check("Updates", Status.OK, "Up to date"))
+        about = [{"entity": u["entity_id"], **(u.get("attributes") or {})} for u in updates]
+        dev.updates = [{"name": str(a.get("friendly_name") or a["entity"]).removesuffix(" Update").removesuffix(" update"),
+                        "new": str(a.get("latest_version") or ""), "now": str(a.get("installed_version") or "")} for a in about]
 
         # ---- error log
         notes: list[str] = []

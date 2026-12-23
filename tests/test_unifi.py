@@ -94,6 +94,17 @@ def test_the_classic_api_knows_too():
     assert ap.behind == switch.id and collector.neighbours[0]["behind"] == switch.id
 
 
+def test_the_ports_of_unifi_switches_are_shown():
+    """Both ways of signing in to UniFi say which ports are in use, each in its own words."""
+    from app.collectors.unifi import ports_from_api, ports_from_table
+    newer = {"interfaces": {"ports": [{"idx": 1, "state": "UP", "connector": "RJ45", "maxSpeedMbps": 2500, "speedMbps": 1000, "poe": {"enabled": True, "state": "UP"}},
+                                      {"idx": 2, "state": "DOWN", "connector": "SFPPLUS", "speedMbps": 10000}, "odd"]}}
+    older = [{"port_idx": 1, "name": "Port 1", "up": True, "speed": 1000, "poe_power": "4.2", "media": "GE"}, {"port_idx": 2, "name": "To the shed", "up": False, "speed": 0, "poe_power": "0.00", "media": "SFP+"}, {"name": "no number"}]
+    one, two = {"number": "1", "up": True, "speed": 1000, "power": True, "fibre": False, "note": ""}, {"number": "2", "up": False, "speed": 0, "power": False, "fibre": True, "note": ""}
+    assert ports_from_api(newer) == [one, two] and ports_from_table(older) == [one, {**two, "note": "To the shed"}]
+    assert ports_from_api({}) == ports_from_api({"interfaces": None}) == ports_from_table(None) == []
+
+
 def test_an_agent_is_placed_behind_its_switch(client, auth):
     from app import main
     from app.models import Check, Device, Status
@@ -104,13 +115,16 @@ def test_an_agent_is_placed_behind_its_switch(client, auth):
     try:
         main.learn_from([{"ip": "192.168.1.10", "mac": "", "name": "files", "behind": switch.id}])
         main.learn_from([{"ip": "192.168.1.10", "mac": "", "name": "files", "behind": ""}])  # gone from UniFi's list: still remembered
-        assert main.connected_through("agent:srv") == switch.id
+        main.network.changed()
+        assert main.network.connected_through("agent:srv") == switch.id
         shown = {d["id"]: d for d in client.get("/api/state", headers=auth).json()["devices"]}
         assert shown["agent:srv"]["behind"] == shown["agent:srv"]["link_found"] == switch.id
         main.settings.set_behind("agent:srv", "", set())
         main.store.devices.pop(switch.id)
-        assert main.connected_through("agent:srv") == ""  # the switch isn't watched any more
+        main.network.changed()
+        assert main.network.connected_through("agent:srv") == ""  # the switch isn't watched any more
     finally:
         main.store.devices.pop("agent:srv", None)
         main.store.devices.pop(switch.id, None)
         main.wired_to.clear()
+        main.network.changed()

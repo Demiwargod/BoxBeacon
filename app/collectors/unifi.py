@@ -57,6 +57,26 @@ MAX_CLIENTS = 2000
 HEALTH = {"ok": Status.OK, "warning": Status.WARN, "error": Status.CRIT}
 
 
+def a_port(number, up: bool, speed=None, power: bool = False, fibre: bool = False, note: str = "") -> dict:
+    """One port of a UniFi switch, in the form the Switches page uses."""
+    return {"number": str(number), "up": bool(up), "speed": int(speed or 0) if up else 0, "power": bool(power), "fibre": bool(fibre), "note": note}
+
+
+def ports_from_api(detail: dict) -> list[dict]:
+    """The ports in the newer API's answer about one device."""
+    ports = (detail.get("interfaces") or {}).get("ports") or []
+    return [a_port(p.get("idx"), p.get("state") == "UP", p.get("speedMbps"), (p.get("poe") or {}).get("state") == "UP", "SFP" in str(p.get("connector")).upper()) for p in ports if isinstance(p, dict)]
+
+
+def ports_from_table(table) -> list[dict]:
+    """The ports in the older API's answer."""
+    def named(p: dict) -> str:
+        """A name someone gave the port, rather than "Port 5"."""
+        name = str(p.get("name") or "")
+        return "" if name.lower().replace(" ", "") in ("", f"port{p.get('port_idx')}", f"sfp{p.get('port_idx')}") else name[:60]
+    return [a_port(p.get("port_idx"), p.get("up"), p.get("speed"), number(p.get("poe_power")), "SFP" in str(p.get("media")).upper(), named(p)) for p in table or [] if isinstance(p, dict) and p.get("port_idx")]
+
+
 class UniFiCollector(Collector):
     kind = "unifi"
     category = "network"
@@ -100,6 +120,8 @@ class UniFiCollector(Collector):
             dev.checks.append(Check("Firmware", status, f"Update available (running {version or '?'})"))
         elif version:
             dev.checks.append(Check("Firmware", Status.OK, version))
+        if version:  # UniFi says that there's a newer version, but not its number
+            dev.updates = [{"name": "Firmware", "new": "", "now": version}] if updatable else []
 
     # ------------------------------------------------- Integration API (api key)
     async def _int_get(self, path: str, params: dict | None = None) -> dict:
@@ -135,6 +157,8 @@ class UniFiCollector(Collector):
             """What one device is plugged into."""
             try:
                 detail = await self._int_get(f"/v1/sites/{sid}/devices/{d['id']}")
+                if ports := ports_from_api(detail):
+                    self.fronts[ids[d["id"]]] = ports
                 # A device that has gone offline may have no link any more: remember where it was.
                 return d["id"], str((detail.get("uplink") or {}).get("deviceId") or self.links.get(d["id"], ""))
             except Exception:
@@ -266,7 +290,7 @@ class UniFiCollector(Collector):
                 clients = (await self._legacy_get("stat/sta"))[:MAX_CLIENTS]
             except (httpx.HTTPError, ValueError):
                 clients = []
-            self.neighbours = [{"ip": c.get("ip"), "mac": c.get("mac"), "name": c.get("name") or c.get("hostname"),
+            self.neighbours = [{"ip": c.get("ip"), "mac": c.get("mac"), "name": c.get("name") or c.get("hostname"), "port": str(c.get("sw_port") or "") if c.get("is_wired") else "",
                                 "behind": by_mac.get(str(c.get("sw_mac") if c.get("is_wired") else c.get("ap_mac")).lower(), "")} for c in clients]
 
         out: list[Device] = []
@@ -279,7 +303,10 @@ class UniFiCollector(Collector):
                 category="network",
                 source=self.source,
                 behind=by_mac.get(str((d.get("uplink") or {}).get("uplink_mac")).lower(), ""),
+                behind_port=str((d.get("uplink") or {}).get("uplink_remote_port") or ""),
             )
+            if ports := ports_from_table(d.get("port_table")):
+                self.fronts[dev.id] = ports
             self._device_checks(
                 dev, state_text, state_status,
                 number(sysstats.get("cpu")), number(sysstats.get("mem")),

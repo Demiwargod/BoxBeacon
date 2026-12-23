@@ -200,12 +200,13 @@ def test_a_pi_is_added_with_a_line_that_works_once(client, auth):
 def test_connected_through(client, auth, pi):
     from app import main
     report(client, "switch-pi")
-    assert client.put(f"/api/behind/{pi}", headers=auth, json={"behind": "agent:switch-pi"}).status_code == 200
-    assert main.connected_through(pi) == "agent:switch-pi"
+    assert client.put(f"/api/joins/{pi}", headers=auth, json={"to": "agent:switch-pi"}).status_code == 200
+    assert main.network.connected_through(pi) == "agent:switch-pi" and main.network.found_link(pi) == ""  # a person said so
     for wrong in (pi, "nobody"):
-        assert client.put(f"/api/behind/{pi}", headers=auth, json={"behind": wrong}).status_code == 400
-    client.put(f"/api/behind/{pi}", headers=auth, json={"behind": ""})
-    assert main.connected_through(pi) == ""
+        assert client.put(f"/api/joins/{pi}", headers=auth, json={"to": wrong}).status_code == 400
+    assert client.put("/api/joins/nobody", headers=auth, json={"to": pi}).status_code == 404
+    client.put(f"/api/joins/{pi}", headers=auth, json={"to": ""})
+    assert main.network.connected_through(pi) == ""
     client.delete("/api/devices/agent:switch-pi", headers=auth)
 
 

@@ -13,7 +13,8 @@
                 then on only speaks when something has changed, or every couple of
                 minutes to say it's still there. Whatever it doesn't mention is
                 as it was. Renews this PC's certificate when Box Beacon says
-                it's due.
+                it's due. Four times a day it also asks Windows which updates
+                it has found and not installed yet.
     -Print      shows the report it would send, without sending it.
     -Uninstall  removes the task, this PC's certificate and key, and the files.
 
@@ -43,12 +44,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '2.0.0'
+$Version = '2.2.0'
 $TaskName = 'Box Beacon Secure Agent'
 $InstallDir = Join-Path $env:ProgramData 'BoxBeacon\SecureAgent'
 $Program = Join-Path $InstallDir 'boxbeacon-secure-agent.ps1'
 $ConfigFile = Join-Path $InstallDir 'config.json'
 $KnownFile = Join-Path $InstallDir 'known.json'              # what Box Beacon already knows
+$UpdatesFile = Join-Path $InstallDir 'updates.json'          # the updates that were waiting when Windows was last asked
 $ProblemFile = Join-Path $InstallDir 'update-problem.json'   # why the last new version didn't work
 $LogFile = Join-Path $InstallDir 'agent.log'
 # Box Beacon only accepts TLS 1.2 or newer; Windows PowerShell 5.1 needs telling to use it.
@@ -365,6 +367,7 @@ function Get-HardwareReport {
         (Get-NetIPAddress -InterfaceIndex $way.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress
     }
 
+    $upFor = Get-Safely { [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds }
     $reasons = @()
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reasons += 'Windows Update' }
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reasons += 'Windows features or updates' }
@@ -378,7 +381,7 @@ function Get-HardwareReport {
         model            = "$($cs.Manufacturer) $($cs.Model)".Trim()
         cpu_name         = ($processors | Select-Object -First 1).Name
         ip               = $ip
-        uptime_s         = Get-Safely { [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds }
+        uptime_s         = $upFor
         cpu              = @{ load_percent = $load; temp_c = $cpuTemp }
         memory           = $memory
         gpus             = $gpus
@@ -389,7 +392,61 @@ function Get-HardwareReport {
         network          = $network
         restart_pending  = ($reasons.Count -gt 0)
         restart_reasons  = $reasons
+        updates          = Get-WaitingUpdates $upFor
     }
+}
+
+# ------------------------------------------------------------------ updates waiting to be installed
+$AskEvery = 6 * 3600    # seconds
+
+function Get-WaitingUpdates {
+    <#
+      The updates Windows has found but not installed yet, and when it last looked for any.
+      It's Windows' own list from its own last check: nothing is looked for, downloaded or installed here.
+      Windows can take a while to answer, so it's asked four times a day and after a restart, and the
+      answer is kept in a file in between.
+    #>
+    param($UpFor)
+    $kept = Get-Safely { Get-Content $UpdatesFile -Raw | ConvertFrom-Json }
+    $age = if ($kept -and (Test-Number $kept.asked)) { (Get-Now) - $kept.asked } else { -1 }
+    $restarted = (Test-Number $UpFor) -and $age -gt $UpFor
+    if ($age -ge 0 -and $age -lt $AskEvery -and -not $restarted) { return $kept.updates }
+
+    # In a job of its own, so if Windows Update is stuck, the rest of the report still goes out.
+    $found = $null
+    $job = Get-Safely {
+        Start-Job -ScriptBlock {
+            $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+            $searcher.Online = $false
+            $names = @()
+            foreach ($update in $searcher.Search('IsInstalled=0 and IsHidden=0').Updates) {
+                $kinds = @($update.Categories | ForEach-Object { $_.CategoryID })
+                # Left out: optional ones, ones that only need a restart, and virus definitions, which come every day and look after themselves.
+                if ($update.BrowseOnly -or $update.RebootRequired -or $kinds -contains 'e0789628-ce08-4437-be74-2495b842f43b') { continue }
+                $names += @{ name = "$($update.Title)"; security = [bool]($update.MsrcSeverity -or $kinds -contains '0fa1201d-4330-4fa8-8ae9-b877473b6441') }
+            }
+            $looked = (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastSearchSuccessDate
+            $seconds = if ($looked) { [DateTimeOffset]::new([DateTime]::SpecifyKind($looked, 'Utc')).ToUnixTimeSeconds() } else { $null }
+            @{ names = $names; looked = $seconds } | ConvertTo-Json -Depth 4 -Compress
+        }
+    }
+    if ($job) {
+        if (Wait-Job $job -Timeout 45) { $found = Get-Safely { Receive-Job $job -ErrorAction Stop | ConvertFrom-Json } }
+        Remove-Job $job -Force -ErrorAction SilentlyContinue
+    }
+    $updates = $null
+    if ($found) {
+        $names = @($found.names | Where-Object { $_ } | Sort-Object { -not $_.security }, name)
+        $updates = @{
+            by       = 'windows'
+            looked   = $found.looked
+            count    = $names.Count
+            security = @($names | Where-Object { $_.security }).Count
+            names    = @($names | Select-Object -First 20 | ForEach-Object { @{ name = "$($_.name)".Substring(0, [math]::Min(120, "$($_.name)".Length)); security = [bool]$_.security } })
+        }
+    }
+    Get-Safely { @{ asked = Get-Now; updates = $updates } | ConvertTo-Json -Depth 5 | Set-Content $UpdatesFile -Encoding UTF8 } | Out-Null
+    return $updates
 }
 
 # ------------------------------------------------------------------ saying only what's new
@@ -397,7 +454,7 @@ $High = 70           # a number this high...
 $MovedALot = 10      # ...that has moved this much is worth saying at once
 $FullEvery = 3600    # everything is sent once an hour anyway, in case something was missed
 # These change all the time and never matter much, so they go along with the next message.
-$CanWait = 'uptime_s', 'charge_percent', 'speed_mbps', 'errors'
+$CanWait = 'uptime_s', 'charge_percent', 'speed_mbps', 'errors', 'looked'
 
 function Get-Now {
     <# The time as one number, in seconds, so times are easy to compare. #>

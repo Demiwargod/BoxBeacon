@@ -50,6 +50,8 @@ Endpoints:
     app/api_people.py       users and roles
     app/api_watch.py        graphs, certificates, New devices, email alerts and history settings
     app/api_cloud.py        cloud storage and costs, and Settings → Cloud
+    app/api_network.py      switches and what's on their ports, finding them, and the Map
+    app/api_patches.py      what's waiting to be updated, on everything
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -98,7 +100,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_cloud, api_help_desk, api_people, api_watch
+from . import __version__, api_cloud, api_help_desk, api_network, api_patches, api_people, api_watch
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import Screens, WallListener, build_wall_app, check_frame_host, wall_view
@@ -106,6 +108,8 @@ from .agents import ID_PATTERN, build_device
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
 from .collectors.qnap import QNAPCollector
+from .collectors.switch import SwitchCollector
+from .collectors.told import ToldCollector
 from .collectors.watched import WatchedCollector, device_id_of
 from .config import load_config
 from .certs import Certificates
@@ -118,6 +122,8 @@ from .history import History
 from .issues import Issues, Problem
 from .local_tls import LocalCertificates
 from .mailer import Outbox, emails_for
+from .network import Network, host_of
+from .patches import Patches
 from .pi_installer import PiCodes, program
 from .port_listener import PortListener
 from .reports import RECEIPT, fit_in, is_changes, may_be_quiet_for, with_receipt
@@ -129,6 +135,8 @@ from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
 from .users import MAIN_ADMIN, SavedSessions, SlowDown, Users, may
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
+from .switch_finder import SwitchFinder
+from .switches import SwitchBook, ports_id
 
 STATIC = Path(__file__).parent / "static"
 WINDOWS_AGENT = Path(__file__).parent.parent / "agents" / "windows" / "boxbeacon-secure-agent.ps1"
@@ -149,10 +157,17 @@ cloud = Cloud(store.db, lambda: settings.values["cloud"]["connections"], lambda:
 pi_codes = PiCodes()
 users = Users(cfg["general"]["data_dir"])
 slow_down = SlowDown()
-wired_to: dict[str, str] = {}  # an IP or hardware address -> the id of the switch or access point it's connected to, from UniFi
+wired_to: dict[str, tuple[str, str]] = {}  # an IP or hardware address -> the switch or access point it's connected to and the port, from UniFi
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
 changing_collectors = asyncio.Lock()  # so two people saving Settings together can't start the same collector twice
 collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
+book = SwitchBook(store.db, history.note)  # what every switch says about its ports
+network = Network(store, settings, book, scan, wired_to, classified=lambda now: classified(now),
+                  neighbours=lambda: [item for collector in running for item in collector.neighbours],
+                  fronts=lambda: {device_id: ports for collector in running for device_id, ports in collector.fronts.items()})
+issues.behind = network.connected_through
+finder = SwitchFinder(settings, scan)
+patches = Patches(store.db, settings, network)
 qnap_clashes: list[str] = []  # Settings QNAPs not used because config.yaml has one with the same name
 
 # Secure Windows agents. Inside Docker the agent port is always 8443; BOXBEACON_AGENT_PORT
@@ -255,7 +270,7 @@ def learn_from(neighbours: list[dict]) -> None:
     for item in neighbours:
         for address in (item.get("ip"), tidy_mac(item.get("mac"))):
             if address and item.get("behind"):
-                wired_to[address] = item["behind"]
+                wired_to[address] = (item["behind"], item.get("port") or "")
 
 
 def look_at_agents() -> None:
@@ -425,28 +440,13 @@ def problems_now(now: float) -> tuple[list[Problem], set, set[str]]:
     return problems, unsure, known
 
 
-def link_found(device) -> str:
-    """The id of what UniFi says this device is connected to, or ""."""
-    link = device.behind or wired_to.get(tidy_mac(device.info.get("MAC"))) or wired_to.get(address_of(device).split("/")[0].split(":")[0]) or ""
-    return link if link != device.id and link in store.devices else ""
-
-
-def connected_through(device_id: str) -> str:
-    """The id of the device this one is connected through: chosen on its page, or what UniFi says. "" if not known."""
-    chosen = settings.values["behind"]["set"].get(device_id)
-    if chosen in store.devices:
-        return chosen
-    device = store.devices.get(device_id)
-    return link_found(device) if device else ""
-
-
 def look_for_issues(now: float | None = None) -> None:
     """Open and close issues to match what's wrong now, and put any alerts that are due in the outbox."""
     now = now or time.time()
     alerts = issues.sync(*problems_now(now), now)
     email = settings.values["email"]
     if alerts and email["enabled"]:
-        outbox.add(emails_for(alerts, email["recipients"], connected_through, email["link"], now), now)
+        outbox.add(emails_for(alerts, email["recipients"], network.connected_through, email["link"], now), now)
 
 
 def start_collector(collector: Collector) -> None:
@@ -479,6 +479,10 @@ def wanted_collectors() -> list[Collector]:
     checks, sites = settings.values["watch"]["checks"], settings.values["certificates"]["sites"]
     if checks or sites:
         wanted.append(WatchedCollector(checks, sites, site_certificates.verdict, cfg))
+    switches = settings.values["switches"]
+    wanted += [SwitchCollector(entry, book, cfg) for entry in switches["watch"]]
+    if switches["told"]:
+        wanted.append(ToldCollector(switches["told"], network, cfg))
     return wanted
 
 
@@ -1068,7 +1072,7 @@ def state_payload() -> dict:
             {**(offline_card(device.to_dict()) if st == "offline" else device.to_dict()), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
              "area": area, "stage": st,
              "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": st == "down",
-             "history": bars.get(device.id, []), "address": address_of(device), "behind": connected_through(device.id), "link_found": link_found(device),
+             "history": bars.get(device.id, []), "address": address_of(device), "behind": network.connected_through(device.id), "link_found": network.found_link(device.id),
              "issues": issues.for_device(device.id), "quiet": issues.quiet(device.id, area, now)}
             for device, kind, area, st, since, crit_since in rows
         ],
@@ -1078,11 +1082,17 @@ def state_payload() -> dict:
 
 
 def menu_counts(now: float) -> dict:
-    """The numbers beside Cloud, Issues, New devices and Certificates in the menu."""
+    """The numbers beside Map, Cloud, Issues, New devices and Certificates in the menu."""
     bad = [row["level"] for row in site_certificates.rows(now) if row["level"] in ("warn", "crit")]
     return {"issues": issues.counts(now), "new_devices": len(scan_view()["new"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
-            "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"])}
+            "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
+            "security": patches.view(classified(now), every_report(), now)["counts"]["security"]}
+
+
+def every_report() -> dict[str, dict]:
+    """Every agent's last report, by device id."""
+    return {**{f"agent:{i}": report for i, (report, _) in agent_reports.items()}, **{f"pc:{i}": report for i, (report, _) in pc_reports.items()}}
 
 
 # ------------------------------------------------------------------ what New devices needs to know
@@ -1106,7 +1116,10 @@ def choose_check_type(check: dict, type_key: str) -> None:
 
 
 async def stop_watching(dev_id: str) -> bool:
-    """Stop a simple check from its device page. True if this device was one."""
+    """Stop a simple check, or a switch, from its device page. True if this device was one."""
+    if dev_id.startswith(("switch:", "told:")) and settings.remove_switch(dev_id.partition(":")[2]):
+        await apply_settings()
+        return True
     for check in settings.values["watch"]["checks"]:
         if dev_id == device_id_of(check["id"]):
             settings.remove_check(check["name"])
@@ -1173,9 +1186,12 @@ async def forget_device(dev_id: str):
 
 
 def forget_everything(dev_id: str) -> None:
-    """A device has been removed: its card, its graphs, its issues and what it's connected through."""
+    """A device has been removed: its card, its graphs, its issues, its ports and what it's connected through."""
     store.remove(dev_id)
     history.forget(dev_id)
+    history.forget(ports_id(dev_id))
+    patches.forget(dev_id)
+    book.forget(dev_id)
     issues.forget_device(dev_id)
     settings.forget_behind(dev_id)
 
@@ -1742,6 +1758,10 @@ app.include_router(api_help_desk.routes(
     device_names=lambda: {**{row["device_id"]: row["name"] for row in site_certificates.rows() if not row["added"]},
                           **{dev_id: device.name for dev_id, device in store.devices.items()}},
     read_json=json_object, people_names=people_names))
+app.include_router(api_network.routes(
+    settings, network, finder, watch_changed=apply_settings, forget_device=forget_everything, read_json=json_object,
+    unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""}))
+app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
     users, password_sessions, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object,
@@ -1749,5 +1769,5 @@ app.include_router(api_people.routes(
 app.include_router(api_watch.routes(
     settings, history, site_certificates, scan, outbox, pi_codes, scan_view=scan_view, watch_changed=apply_settings,
     choose_type=choose_check_type, dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "",
-    agent_token=lambda: cfg["agents"]["token"], known_devices=lambda: set(store.devices),
+    agent_token=lambda: cfg["agents"]["token"],
     issue_for=lambda device_id: issues.for_device(device_id).get("Certificate"), read_json=json_object))

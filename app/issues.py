@@ -77,6 +77,7 @@ class Issues:
         """`db` is the main database; `windows()` gives the maintenance windows planned in Settings."""
         self.db = db
         self.windows = windows
+        self.behind = lambda device_id: ""  # what a device is connected through. app/main.py points this at the map.
         db.executescript(
             """
             CREATE TABLE IF NOT EXISTS issues (
@@ -129,9 +130,18 @@ class Issues:
         return rows[0]
 
     # ------------------------------------------------------------------ is it quiet?
-    def quiet(self, device_id: str, area: str, now: float, issue_id: int | None = None) -> dict | None:
+    def on_the_way_out(self, device_id: str) -> list[str]:
+        """The devices this one is connected through, nearest first: its switch, the switch that's on, and so on."""
+        found = []
+        while (device_id := self.behind(device_id)) and device_id not in found:
+            found.append(device_id)
+        return found
+
+    def quiet(self, device_id: str, area: str, now: float, issue_id: int | None = None, level: str = "") -> dict | None:
         """Why alerts are being held back for this device or issue, or None if they aren't.
 
+        Planned downtime on a switch also covers what's behind it, but only for not answering:
+        a disk that fails on a server while its switch is being updated is still news.
         When several reasons apply, the one that lasts longest is given.
         """
         reasons = []
@@ -139,8 +149,9 @@ class Issues:
             if (mute["kind"] == "issue" and mute["target"] == str(issue_id)) or \
                     (mute["kind"] != "issue" and covers({"kind": mute["kind"], "id": mute["target"]}, device_id, area)):
                 reasons.append({"how": "mute", "id": mute["id"], "until": mute["until"], "who": mute["who"], "note": mute["note"]})
+        through = set(self.on_the_way_out(device_id)) if level == "down" else set()
         for window in self.windows():
-            if any(covers(target, device_id, area) for target in window["targets"]):
+            if any(covers(target, device_id, area) or (target["kind"] == "device" and target["id"] in through) for target in window["targets"]):
                 until = on_until(window, now)
                 if until:
                     reasons.append({"how": "maintenance", "id": window["id"], "until": until, "who": "", "note": window["name"]})
@@ -190,7 +201,7 @@ class Issues:
                 alerts += self._recovered(issue, self.good_since.pop(key))
 
         for issue in self.open.values():
-            if LEVELS[issue["level"]] > issue["alerted"] and not self.quiet(issue["device_id"], issue["area"], now, issue["id"]):
+            if LEVELS[issue["level"]] > issue["alerted"] and not self.quiet(issue["device_id"], issue["area"], now, issue["id"], issue["level"]):
                 alerts.append(Alert(issue["why"] if issue["alerted"] == 0 else "worse", dict(issue)))
                 self._change(issue, alerted=LEVELS[issue["level"]])
         self.db.commit()
@@ -364,7 +375,7 @@ class Issues:
         rows = list(self.open.values()) + self._read("status = 'resolved' AND closed > ?", (now - resolved_days * 86400,),
                                                      "ORDER BY closed DESC LIMIT 500")
         return [{**self._public(row), "comments": comments.get(row["id"], 0),
-                 "quiet": self.quiet(row["device_id"], row["area"], now, row["id"]) if row["status"] == "open" else None}
+                 "quiet": self.quiet(row["device_id"], row["area"], now, row["id"], row["level"]) if row["status"] == "open" else None}
                 for row in sorted(rows, key=lambda row: -row["opened"])]
 
     @staticmethod
@@ -381,12 +392,12 @@ class Issues:
                              "ORDER BY id DESC LIMIT 5")
         return {**self._public(issue), "story": [dict(zip(("ts", "who", "kind", "text"), row)) for row in story],
                 "earlier": [{"id": old["id"], "opened": old["opened"], "closed": old["closed"]} for old in earlier],
-                "quiet": self.quiet(issue["device_id"], issue["area"], now, issue_id) if issue["status"] == "open" else None}
+                "quiet": self.quiet(issue["device_id"], issue["area"], now, issue_id, issue["level"]) if issue["status"] == "open" else None}
 
     def counts(self, now: float | None = None) -> dict:
         """How many issues are open and how many of those are being kept quiet, for the menu."""
         now = now or time.time()
-        held = sum(bool(self.quiet(i["device_id"], i["area"], now, i["id"])) for i in self.open.values())
+        held = sum(bool(self.quiet(i["device_id"], i["area"], now, i["id"], i["level"])) for i in self.open.values())
         return {"open": len(self.open) - held, "muted": held}
 
     def for_device(self, device_id: str) -> dict:

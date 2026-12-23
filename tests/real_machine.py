@@ -334,6 +334,12 @@ def main() -> None:
     labels = [g["label"] for g in page["gauges"]]
     check("processor, memory and a disk are on it", "CPU" in labels and "Memory" in labels and any(name.startswith("Disk") for name in labels), labels)
 
+    waiting = [r for r in SITE.ask("GET", "/api/patches")["rows"] if r["device"] == page["id"]]
+    say(json.dumps([[r["why"], r["title"], r["now"], r["names"][:5], r["source"]] for r in waiting]))
+    check("it says which updates are waiting, or that it can't", waiting and "older" not in waiting[0]["title"], waiting)
+    if SYSTEM == "linux":  # GitHub's Windows and Mac machines have their own update services switched off
+        check("and Linux knows", waiting[0]["source"] == "Its agent asked the system", waiting)
+
     say("---- 3. Saying only what's new")
     if SYSTEM == "linux":
         run("sudo", "bash", "-c", "echo BOXBEACON_INTERVAL=10 >> /etc/boxbeacon-agent.env && systemctl restart boxbeacon-agent")

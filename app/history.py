@@ -131,6 +131,15 @@ class History:
         except sqlite3.Error as problem:
             self._complain(problem)
 
+    def note(self, device_id: str, label: str, unit: str, value: float, when: float) -> None:
+        """Remember one number that isn't on a device's card, such as the traffic on a switch's port."""
+        try:
+            number = self._series_for(device_id, label, unit, 0)
+            with self.lock:
+                self.waiting[(number, int(when))] = round(float(value), 2)
+        except sqlite3.Error as problem:
+            self._complain(problem)
+
     def _complain(self, problem: Exception) -> None:
         """Say in the log that the history can't be written, at most once an hour."""
         if time.time() - self.complained > 3600:

@@ -23,7 +23,9 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 - [Install](#install)
 - [Connect your devices](#connect-your-devices)
 - [Using the dashboard](#using-the-dashboard)
-- [Issues, mutes and maintenance](#issues-mutes-and-maintenance)
+- [The Map and your switches](#the-map-and-your-switches)
+- [Issues and mutes](#issues-and-mutes)
+- [Updates and downtime](#updates-and-downtime)
 - [Email alerts](#email-alerts)
 - [Certificates](#certificates)
 - [Cloud storage and costs](#cloud-storage-and-costs)
@@ -41,11 +43,12 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 | What | How it connects | What it checks |
 |---|---|---|
 | **Network** | UniFi Network (API key or local account) | Every gateway, switch and access point: online or offline, CPU, memory, firmware updates, clients, and internet health and latency |
-| **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, failed services, unhealthy Docker containers |
+| **Switches** of nearly any make | SNMP, for looking only. Box Beacon finds them | Every port: what's plugged in, speed, traffic, errors and power (PoE). CPU, memory, and whether there's newer firmware for the models it knows |
+| **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, updates waiting, failed services, unhealthy Docker containers |
 | **QNAP** | QNAP's own web interface (nothing to install) | System health, CPU, memory, temperature, free space on each volume, disk health and temperature, fan alerts, firmware updates |
 | **Home Assistant** | Home Assistant API | Errors in the log (with the messages), unavailable devices, waiting updates for Core, OS and add-ons |
-| **Windows** | Secure Windows agent, added in Settings (encrypted, a certificate for each PC) | CPU load and temperature, memory, graphics card load, disk space, drive health, wear and temperature, battery health, network adapters, restart waiting |
-| **Mac** | Mac agent, added in New devices (encrypted, a certificate for each Mac) | CPU, memory, disk space and health, battery health, network, time since start-up |
+| **Windows** | Secure Windows agent, added in Settings (encrypted, a certificate for each PC) | CPU load and temperature, memory, graphics card load, disk space, drive health, wear and temperature, battery health, network adapters, updates and restarts waiting |
+| **Mac** | Mac agent, added in New devices (encrypted, a certificate for each Mac) | CPU, memory, disk space and health, battery health, network, updates waiting, time since start-up |
 | **Linux** | Box Beacon agent | The same as a Pi, without the Pi-only power checks |
 | **Anything else** | Built in | Ping, port or web-page checks: printers, cameras, recorders, iPads, DNS, web apps |
 | **Websites** | Built in | When each website's certificate runs out |
@@ -118,7 +121,29 @@ unifi:
 
 Prefer a username and password? Use a **local**, read-only UniFi account (not your Ubiquiti cloud login) with `username` and `password` instead of `api_key`. This also adds **Internet**, with your connection status and speed test results.
 
-UniFi also tells Box Beacon which switch or access point everything is connected to. When a switch fails, you get one email that lists what went with it, not one for each. The link is shown as **Connected through** on each device's page, where you can choose another.
+UniFi also tells Box Beacon which switch or access point everything is connected to. Together with your [switches](#switches), that makes the [Map](#the-map-and-your-switches). The link is shown as **Connected through** on each device's page, where you can choose another.
+
+### Switches
+
+Box Beacon can show every port on your switches: what's plugged in, how fast it's running, how much is going through it, and whether it's getting errors. It works with nearly every managed switch, whatever the make, because they all answer the same questions, over something called SNMP.
+
+1. Open **Network → Switches** and press **Find switches**. At the top is a **read-only name** Box Beacon has made up for you. It works like a password, for looking only.
+2. Press **Look for switches**. Box Beacon asks every address it knows about. Any switch that answers sets itself up.
+3. Under **Need one thing from you** are switches that are there but say nothing. Press one for the steps: usually you switch SNMP on, paste your read-only name and choose *read-only*. Then press **I've done it, look again**.
+
+**Already have a read-only name on your switches?** Press **Change** and add it under *Others to try*.
+
+**Does a switch answer to "public"?** Many do when they're new. Box Beacon will use it, and tells you, because anyone on your network can guess it. Paste your own name in, then remove `public`.
+
+**Not listed?** Type its address at the bottom of the list. Box Beacon learns addresses from UniFi, from your agents and from [New devices](#finding-whats-on-your-network), so it may not know about it yet.
+
+**Simple switches** have no way to answer, and some have only a web page. Press **Add one by hand** and say what it is and what it's plugged into. Everything seen on that port then goes under it by itself.
+
+**UniFi switches** come with your UniFi connection, so there's nothing to do. Signing in to UniFi with a username and password also shows what's on each port; an API key shows only which ports are in use.
+
+Box Beacon asks each switch about its ports once a minute, and what's plugged in every five. It can only look: there's nothing in it that can change a switch. The switch needs to be reachable from Box Beacon on UDP port 161.
+
+Switches are part of the free edition.
 
 ### Home Assistant
 
@@ -263,6 +288,8 @@ sudo python3 "/Library/Application Support/BoxBeacon/agent.py" uninstall
 
 Watching hundreds of computers? Raise `stale_minutes` in `config/config.yaml`, for example to 15. Box Beacon then waits that long before it says one has gone quiet, and agents with nothing new say hello every 6 minutes.
 
+**They say which updates are waiting.** Four times a day an agent asks its own system which updates it has found and not installed: Windows Update, macOS, or `apt` on a Pi or Linux machine. It reads the list that's already there. It never looks for, downloads or installs anything. The answer is on the [Updates](#updates-and-downtime) page.
+
 **They update themselves.** After Box Beacon updates, one agent of each kind fetches its new version, checks it and tries it out. Once it's working there, the others follow. If it doesn't work, that agent keeps the version it had, the others stay as they are, and **Settings → Agents** says why, with a **Try again** button. To stop agents updating, untick **Let agents update themselves** there.
 
 New versions come from Box Beacon's official releases on GitHub, at an address built into the agent. Your Box Beacon only says which version, and the fingerprint the file must have. So nobody who breaks into your network, or even into your Box Beacon, can use this to run a program of their own on your computers. It also means each computer needs to be able to reach `raw.githubusercontent.com`.
@@ -300,7 +327,7 @@ Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *
 
 ## Using the dashboard
 
-The menu down the left has the **Overview**, a page for each area, **Cloud**, and the pages for dealing with problems. Press an area and the types you have slide open under it, with **All** at the top. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
+The menu down the left has the **Overview**, the [**Map**](#the-map-and-your-switches), a page for each area, **Cloud**, and the pages for dealing with problems. Press an area and the types you have slide open under it, with **All** at the top. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
 
 | Area | Types inside it |
 |---|---|
@@ -363,7 +390,33 @@ Open **Settings → Device types** to check:
 
 Device types and short names are part of the free edition.
 
-## Issues, mutes and maintenance
+## The Map and your switches
+
+**The Map** is your whole network as a spider's web. The main switch is in the middle, with the way out to the internet straight up from it, and everything else joined to whatever it's plugged into.
+
+![The map: a switch in the middle, with the internet, access points, other switches and devices around it](docs/map.png)
+
+- **Dark circles** can be asked: switches, access points and the gateway. **White circles** can't, so Box Beacon goes by what's around them. **Dots** are everything else: phones, tablets, speakers and so on.
+- **Press anything** to see where it's plugged in, how that's known, what's behind it, and what goes with it if it fails. **Find anything** searches by name or address.
+- A **dashed line** is a best guess. Two simple switches on the same port look the same from outside, for example. When only a person can settle it, there's a question at the top: is this one plugged into that one, or what's the switch on port 30 that can't be seen?
+- **Move it** puts something where you say. Your answer always wins, and **Work it out for me** takes it back.
+
+**How does it know?** Each switch remembers which hardware addresses it has seen on each port. Put those lists together and there's only one way everything fits. UniFi adds which access point each phone is on.
+
+Alerts use the map too: when a switch fails you get one email that lists what went with it, not one for each.
+
+**Network → Switches** shows the front of each switch, with a cable in every port that's in use and a label saying what's on the end.
+
+![A switch's front with a labelled cable in each port, what's plugged in, and one port in detail](docs/switches.png)
+
+- **Press a port** for its device, address, speed, power, VLANs, errors, how long it's been connected, and its traffic over the last 24 hours.
+- **An amber cable** means the port is getting errors: more than 100 in a day, and still happening. It's nearly always the cable.
+- **Down** is what comes down to the device, and **up** is what it sends.
+- **Find what's plugged in** searches the ports of every switch.
+
+The Map and Switches are part of the free edition.
+
+## Issues and mutes
 
 **Issues** is a small help desk. Anything that's wrong for 2 minutes opens an issue by itself, and closes it once it's been right for 2 minutes. Each issue keeps its story: when it started, how it changed, and what people did.
 
@@ -371,14 +424,43 @@ Device types and short names are part of the free edition.
 - **Resolve** closes it. If it's still broken an hour later, or breaks again within 7 days, the same issue opens again marked **Returned**, with its story so far.
 - **Mute** holds back its alerts for 1, 2, 4 or 8 hours. Eight is the most, so nothing is muted and forgotten. If it's still wrong when the mute ends, the alert comes back.
 
-**Maintenance** shows the next 7 days, and is where you:
+Checks carry on during a mute; only the alerts stop.
 
-- **Plan maintenance** for backups, updates or anything else that would set off alerts: once, every day, on chosen days or once a month, for one device, a whole area or everything.
+Issues, comments and mutes are part of the free edition.
+
+## Updates and downtime
+
+**Maintenance → Updates** lists everything that's waiting to be updated, on all your hardware and software. Box Beacon tells you; it never installs anything.
+
+![The Updates page: security updates first, then restarts, then the rest, with one open to show what to do](docs/updates.png)
+
+| Pressing | Shows |
+|---|---|
+| **Security** | Updates that close a known hole. Do these first |
+| **Restart** | Installed, but not finished until it restarts |
+| **Updates** | Everything else, for when it suits |
+| **Up to date** | Nothing to do |
+| **Can't tell** | Things that can't say, such as cameras and printers. Look yourself, then press **I've looked today**. It counts for three months |
+
+Press a line to see what's in it, how long it has been waiting, what happens when you do it, and how. From there:
+
+- **Plan downtime** picks a time and holds back the alerts. For a switch that covers everything behind it too, though only for not answering: a disk that fails on a server while its switch restarts is still news.
+- **Skip this one** leaves it out until there's something newer.
+
+Where the answers come from:
+
+- **Windows, Mac, Raspberry Pi and Linux**: their own system, passed on by the agent. If a machine hasn't looked for updates for two weeks, it's listed under **Can't tell** rather than called up to date.
+- **UniFi, QNAP and Home Assistant** say so themselves.
+- **Switches** say which version they have. Box Beacon compares it with a short list of its own, brought up to date with each release. So far that covers Zyxel's GS1900 and GS1200 v3 switches; others are under **Can't tell**.
+
+**Maintenance → Downtime** shows the next 7 days, and is where you:
+
+- **Plan downtime** for backups, updates or anything else that would set off alerts: once, every day, on chosen days or once a month, for one device, a whole area or everything.
 - **Mute something now**, for up to 8 hours.
 
-Checks carry on during maintenance and mutes; only the alerts stop. If something is still wrong when they end, you're told then.
+Checks carry on during planned downtime; only the alerts stop. If something is still wrong when it ends, you're told then.
 
-Issues, comments and mutes are part of the free edition. Planned maintenance is part of the paid edition.
+Updates is part of the free edition. Planning downtime is part of the paid edition.
 
 ## Email alerts
 
@@ -471,8 +553,9 @@ Until you add someone, everyone who can sign in is an admin. Add the first perso
 |---|---|---|---|
 | See every page, graph and issue | ✓ | ✓ | ✓ |
 | Comment on issues, take them and resolve them | ✓ | ✓ | ✕ |
-| Mute alerts and plan maintenance | ✓ | ✓ | ✕ |
+| Mute alerts, plan downtime and skip updates | ✓ | ✓ | ✕ |
 | Add or remove devices and websites | ✓ | ✕ | ✕ |
+| Find switches, and move things on the Map | ✓ | ✕ | ✕ |
 | Settings | ✓ | ✕ | ✕ |
 
 Give someone a password, an email for signing in with Microsoft or Cloudflare, or both. Passwords are at least 12 characters, and are kept only as a scrambled fingerprint that can't be turned back. Someone let in by Microsoft or Cloudflare who isn't on the list is a Reader, or refused: your choice.
@@ -649,7 +732,7 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.1.0        # the version you want
+git checkout v2.2.0        # the version you want
 docker compose up -d --build
 ```
 
@@ -666,6 +749,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 - **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
 - **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also check your Docker containers' health; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
+- **Switches are only looked at.** The questions go out over SNMP version 2c with a name made up for you, which only admins can see. That version isn't encrypted, so someone already listening on your network could learn the name, but all it's good for is looking. Give it to switches as *read-only*, and remove the `public` name they come with.
 - **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.
 - **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to.
 

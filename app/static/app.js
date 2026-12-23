@@ -25,6 +25,8 @@ const PICTURES = {
   router: '<rect x="3" y="12" width="18" height="7" rx="2"/><path d="M7 12V5M17 12V5"/><circle cx="7.5" cy="15.5" r=".8"/><circle cx="10.5" cy="15.5" r=".8"/>',
   firewall: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   switch: '<rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 13v-2M9 13v-2M12 13v-2M15 13v-2M18 13v-2"/>',
+  map: '<circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="3.8" r="1.6"/><circle cx="19.5" cy="8" r="1.6"/><circle cx="18" cy="18.5" r="1.6"/><circle cx="6" cy="18.5" r="1.6"/><circle cx="4.5" cy="8" r="1.6"/><path d="M12 9.4V5.4M14.3 10.7l3.7-2M13.9 13.9l3 3.4M10.1 13.9l-3 3.4M9.7 10.7L6 8.7"/>',
+  pen: '<path d="M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19z"/><path d="M13.5 7l3.5 3.5"/>',
   wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19" r="1.2"/>',
   storage: '<ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13"/><path d="M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/>',
   computer: '<rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>',
@@ -255,8 +257,12 @@ function parts() {
 }
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
+/** Pages of their own that live under an area in the menu, by the start of their address. */
+const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime" };
 /** The page to draw: an area by its own name, or one from PAGES. */
 function pageFor(first) {
+  const inside = PAGES[INSIDE[`${first}/${parts()[1].split("/")[0]}`]];
+  if (inside && (first !== "network" || can.admin || !parts()[1].startsWith("find"))) return inside;
   if (state?.areas.some((a) => a.key === first)) return PAGES.area;
   if (first === "settings" && !can.admin) return PAGES.overview;
   return PAGES[first] || PAGES.overview;
@@ -268,6 +274,8 @@ function pageFor(first) {
  */
 function insideArea(area) {
   const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key)]);
+  // Switches is there from the start for admins, as it's the way to add the first one.
+  if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, ""]);
   return types.length > 1 ? [["all", "All", 0, ""], ...types] : types;
 }
 /** How many of these devices have a problem, and the colour for the worst: [2, "crit"]. */
@@ -289,8 +297,8 @@ function drawMenu() {
   const areas = state.areas.map((a) => group(a.key, a.label, a.icon, insideArea(a), ...problemsIn((d) => d.area === a.key), "with problems"));
   // Without a cloud connected, only admins see Cloud: they can connect one.
   const cloud = !m.cloud_on && !can.admin ? "" : group("cloud", "Cloud", "cloud", [["storage", "Storage"], ["costs", "Costs"]], m.cloud, "warn", "needs attention");
-  const html = [entry("overview", "Overview", "overview"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
-    entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), entry("maintenance", "Maintenance", "maintenance"),
+  const html = [entry("overview", "Overview", "overview"), entry("map", "Map", "map", can.admin ? m.map || "" : "", "", "to check"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
+    entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), group("maintenance", "Maintenance", "maintenance", [["updates", "Updates", m.security, "warn"], ["downtime", "Downtime"]], m.security, "warn", "for security"),
     entry("new", "New devices", "new", m.new_devices || "", "", "found"),
     entry("certificates", "Certificates", "certificate", m.certificates || "", m.certificates_worst, "running out"),
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
@@ -310,7 +318,7 @@ function drawMenu() {
 function markMenu(menu) {
   const [first, second] = parts();
   const device = first === "device" ? state.devices.find((d) => d.id === second) : null; // its area opens, at its type
-  const on = device ? device.area : first, inside = device ? device.type : second;
+  const on = device ? device.area : first, inside = device ? device.type : second.split("/")[0].replace(/^find$/, "switch");
   let now = menu.querySelector(`:scope > a[href="#${CSS.escape(on)}"]`);
   menu.querySelectorAll(".part").forEach((part) => {
     const open = part.dataset.part === on, pages = [...part.querySelectorAll(".sub")];
@@ -331,7 +339,7 @@ function keepFocus(inside, redraw) {
   const now = document.activeElement;
   let find = null;
   if (now && inside.contains(now)) {
-    const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show"].find((n) => now.getAttribute(n));
+    const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show", "data-port", "data-found", "data-spot", "data-why", "data-patch", "data-patch-kind"].find((n) => now.getAttribute(n));
     if (name) find = `[${name}="${CSS.escape(now.getAttribute(name))}"]`;
   }
   redraw();
@@ -560,7 +568,7 @@ PAGES.device = {
     const log = deviceEvents.map((e) => `<tr><td class="nowrap muted">${when(e.ts)}</td><td>${pill(e.new_status in WORD ? e.new_status : "unknown")}</td><td>${esc(e.new_status === "ok" ? "Back to normal" : e.summary)}</td></tr>`).join("");
     const through = state.devices.find((x) => x.id === d.behind);
     const found = state.devices.find((x) => x.id === d.link_found); // what UniFi says, used unless something else is chosen
-    const choose = `<select class="pick" id="behind" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (from UniFi)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
+    const choose = `<select class="pick" id="behind" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (worked out)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
       .sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${esc(x.id)}"${x.id === d.behind && d.behind !== d.link_found ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
     const facts = [["Type", esc(oneOf(d.type_label))], ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...Object.entries(d.info).map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
     const watched = d.id.startsWith("watched:");
@@ -714,7 +722,7 @@ document.addEventListener("keydown", (ev) => {
 
 document.addEventListener("change", async (ev) => {
   if (ev.target.id === "behind") {
-    await tryTo("PUT", `/api/behind/${encodeURIComponent(parts()[1])}`, { behind: ev.target.value }, "Saved");
+    await tryTo("PUT", `/api/joins/${encodeURIComponent(parts()[1])}`, { to: ev.target.value }, "Saved");
     ev.target.blur();
     refresh();
   }
@@ -770,7 +778,7 @@ window.addEventListener("hashchange", () => {
   if (document.getElementById("window").open) closeWindow();
   popOpen = "";
   showAll = false;
-  if (!["overview", ...(state?.areas.map((a) => a.key) || [])].includes(parts()[0])) searchText = "";
+  if (!["overview", ...(state?.areas.map((a) => a.key) || [])].includes(parts()[0]) || INSIDE[parts()[0] + "/" + parts()[1].split("/")[0]]) searchText = "";
   render();
   loadPage();
   window.scrollTo(0, 0);

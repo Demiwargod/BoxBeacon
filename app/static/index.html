@@ -4,11 +4,12 @@
 
   What it does: holds the menu down the side, the space for the open page, and
   one window for forms. app.js fills in the menu and the everyday pages,
-  pages.js the pages for dealing with problems, settings.js the Settings pages,
-  and cloud.js the Cloud pages.
+  pages.js the pages for dealing with problems, network.js the Switches and Map
+  pages, patches.js the Updates page, settings.js the Settings pages, and
+  cloud.js the Cloud pages.
   What uses it: the web server sends it for "/" (app/main.py).
-  What it needs: /static/style.css, /static/logo.svg, and the five scripts at
-  the end, in this order.
+  What it needs: /static/style.css, /static/network.css, /static/logo.svg, and
+  the scripts at the end, in this order.
 -->
 <html lang="en">
 <head>
@@ -23,6 +24,7 @@
   <link rel="preload" href="/static/fonts/chakra-petch-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/chakra-petch-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/network.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to the page</a>
@@ -43,6 +45,8 @@
   <script src="/static/circle.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/pages.js"></script>
+  <script src="/static/network.js"></script>
+  <script src="/static/patches.js"></script>
   <script src="/static/settings.js"></script>
   <script src="/static/cloud.js"></script>
 </body>

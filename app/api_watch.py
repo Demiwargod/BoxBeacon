@@ -14,7 +14,6 @@ What it does:
     POST   /api/scan/ignore             {"address", "ignored": true}
     POST   /api/checks                  watch something with nothing to install
     POST   /api/checks/linux            a one-time line that adds a Pi or Linux machine
-    PUT    /api/behind/{device id}      {"behind": "..."}: what it's connected through
     GET, PUT /api/settings/email, POST /api/settings/email/test
     GET, PUT /api/settings/history
 
@@ -38,7 +37,7 @@ from .settings import Settings
 
 
 def routes(settings: Settings, history: History, certificates: Certificates, scan: NetworkScan, outbox: Outbox,
-           codes: PiCodes, scan_view, watch_changed, choose_type, dashboard_url, agent_token, known_devices, issue_for, read_json) -> APIRouter:
+           codes: PiCodes, scan_view, watch_changed, choose_type, dashboard_url, agent_token, issue_for, read_json) -> APIRouter:
     """The routes. The last few arguments are functions from app/main.py, named after what they do."""
     api = APIRouter()
 
@@ -181,15 +180,6 @@ def routes(settings: Settings, history: History, certificates: Certificates, sca
             return {"line": install_line(url, codes.add((await read_json(request)).get("name", "")))}
         except ValueError as why:
             raise HTTPException(400, str(why))
-
-    @api.put("/api/behind/{device_id:path}")
-    async def behind(device_id: str, request: Request):
-        """Say what a device is connected through, so a failed switch sends one email, not twenty."""
-        try:
-            settings.set_behind(device_id, str((await read_json(request)).get("behind") or ""), known_devices())
-        except ValueError as why:
-            raise HTTPException(400, str(why))
-        return {"ok": True}
 
     # ------------------------------------------------------------ email alerts
     @api.get("/api/settings/email")

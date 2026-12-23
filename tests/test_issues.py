@@ -159,6 +159,19 @@ def test_alerts_wait_for_a_maintenance_window_to_end(office):
     assert office.wait(10, office.wrong()) == ["new"]
 
 
+def test_planned_work_on_a_switch_covers_what_is_behind_it(office):
+    """The file server is on the switch being updated. Losing it is expected; its disk filling up is still news."""
+    from datetime import datetime
+    office.issues.behind = {"files": "switch", "switch": "gateway", "gateway": ""}.get
+    clock = lambda minutes: datetime.fromtimestamp(office.now + minutes * 60).strftime("%H:%M")  # noqa: E731
+    office.windows.append(check_window({"name": "Switch firmware", "repeat": "daily", "start": clock(-5), "end": clock(30), "targets": [{"kind": "device", "id": "switch"}]}, AREAS))
+    assert office.wait(20, office.wrong("down", check="Agent", detail="No report from its agent")) == []
+    assert office.wait(5, office.wrong("down", check="Agent"), office.wrong()) == ["new"]
+    assert office.wait(20, office.wrong("down", check="Agent"), office.wrong()) == ["new"]  # the work is over, and it still isn't back
+    office.issues.behind = {"files": "switch", "switch": "files"}.get
+    assert office.issues.on_the_way_out("files") == ["switch", "files"]  # said wrongly, in a circle: it still ends
+
+
 def test_losing_touch_never_looks_like_a_repair(office):
     office.wait(5, office.wrong())
     assert office.wait(600, unsure=["files"]) == []
