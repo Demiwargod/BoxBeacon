@@ -9,7 +9,8 @@ What it checks:
     1. it builds, starts, and Docker calls it healthy;
     2. the dashboard wants a password, and opens with the right one;
     3. the agent that comes with it has put this machine on the dashboard,
-       with readings, and knows it's kept up to date by Docker;
+       with readings, knows it's kept up to date by Docker, and can read this
+       machine's own list of waiting updates from inside its container;
     4. what's saved is still there after it's stopped and started again.
 What it needs: Docker, with its compose part.
 """
@@ -90,6 +91,10 @@ def main() -> None:
     agent = ask("GET", "/api/agents")[1]["linux"][0]["agent"]
     if agent["state"] != "newest":
         sys.exit(f"WRONG its agent isn't the newest: {agent}")
+    waiting = [r for r in ask("GET", "/api/patches")[1]["rows"] if r["device"] == page["id"]]
+    print(json.dumps([[r["why"], r["title"], r["now"], r["names"][:5], r["source"]] for r in waiting]), flush=True)
+    if not any(r["source"] == "Its agent asked the system" for r in waiting):
+        sys.exit("WRONG its agent can't tell which updates this machine has waiting")
 
     ask("PUT", "/api/agents/updates", {"on": False})
     compose("down")
