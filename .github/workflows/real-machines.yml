@@ -1,0 +1,40 @@
+# Test 1 on real machines, for every pull request:
+#   * the agent installed, updated and removed for real on Windows, macOS and
+#     Linux (tests/real_machine.py);
+#   * Box Beacon built and started with Docker, the way the README says
+#     (tests/docker_setup.py).
+name: real machines
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the test starts from the last release's agent, so it needs the earlier versions
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Install, update and remove the agent
+        run: python tests/real_machine.py
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build it, start it and look
+        run: python3 tests/docker_setup.py

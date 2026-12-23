@@ -33,6 +33,7 @@ import socket
 import sqlite3
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MAX_ADDRESSES = 1024       # a /22: plenty for an office, and still quick
@@ -232,6 +233,9 @@ class NetworkScan:
         # After a restart, the newest thing found says when the last scan was.
         self.last_scan: float | None = db.execute("SELECT MAX(last_seen) FROM found").fetchone()[0]
         self.problem = ""
+        # Looking up a name can take seconds when nothing answers, so these have helpers of their
+        # own. Sharing everyone else's would leave people waiting to sign in until a scan was over.
+        self.helpers = ThreadPoolExecutor(16, thread_name_prefix="names")
 
     def learn(self, neighbours, limit: int = 2000) -> None:
         """Remember hardware addresses (and names) from an agent's report or UniFi."""
@@ -261,7 +265,8 @@ class NetworkScan:
                 batch = addresses[start:start + AT_ONCE]
                 results = await asyncio.gather(*(self.knocker(address) for address in batch))
                 here = [(address, ports) for address, ports in zip(batch, results) if ports is not None]
-                names = await asyncio.gather(*(asyncio.to_thread(self.namer, address) for address, _ in here))
+                loop = asyncio.get_running_loop()
+                names = await asyncio.gather(*(loop.run_in_executor(self.helpers, self.namer, address) for address, _ in here))
                 everyone += [(address, ports, name) for (address, ports), name in zip(here, names)]
                 self.progress = (min(start + AT_ONCE, len(addresses)), len(addresses))
             self.learn(arp_table())

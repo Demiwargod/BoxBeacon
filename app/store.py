@@ -68,6 +68,7 @@ class Store:
         self.may_be_off = lambda device: False
         # Called with every device as its readings arrive. app/main.py points this at the history.
         self.on_reading = lambda device: None
+        self.unsaved: dict[str, tuple[dict, float]] = {}  # agent reports not written to the file yet
 
     # ---------------------------------------------------------------- devices
     def state_of(self, device: Device) -> str:
@@ -178,6 +179,7 @@ class Store:
         if dev:
             self.states.pop(dev_id, None)
             self.offline.pop(dev_id, None)
+            self.unsaved.pop(dev_id, None)
             self.db.execute("DELETE FROM offline WHERE device_id = ?", (dev_id,))
             self.db.execute("DELETE FROM reports WHERE id = ?", (dev_id,))
             self.problems.pop(dev_id, None)
@@ -266,12 +268,18 @@ class Store:
 
     # ---------------------------------------------------------------- agent reports
     def save_report(self, dev_id: str, payload: dict, received: float) -> None:
-        self.db.execute(
-            "INSERT OR REPLACE INTO reports VALUES (?,?,?)",
-            (dev_id, json.dumps(payload), received),
-        )
-        self.db.commit()
+        """Keep an agent's latest report. It's written with everyone else's by write_reports(), to spare the SD card."""
+        self.unsaved[dev_id] = (payload, received)
+
+    def write_reports(self) -> None:
+        """Write the reports that have come in since last time, all in one go. If it fails, they wait for the next go."""
+        if self.unsaved:
+            self.db.executemany("INSERT OR REPLACE INTO reports VALUES (?,?,?)",
+                                [(dev_id, json.dumps(payload), received) for dev_id, (payload, received) in self.unsaved.items()])
+            self.db.commit()
+            self.unsaved = {}
 
     def load_reports(self) -> list[tuple[str, dict, float]]:
+        """Every agent's last report, for after a restart: (device id, report, when it came)."""
         rows = self.db.execute("SELECT id, payload, received FROM reports").fetchall()
         return [(r[0], json.loads(r[1]), r[2]) for r in rows]

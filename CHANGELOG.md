@@ -9,10 +9,27 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-23
+## [2.0.0] - 2026-12-23
+
+The biggest change yet: a new look, a year of history, a small help desk, email
+alerts, cloud costs, and agents that look after themselves.
+
+**After updating:**
+
+- Agents already on your Windows PCs, Raspberry Pis and Linux machines need **one
+  last update by hand**. Settings, Agents lists them, with the line to paste on
+  each. Names, history and certificates stay, and after that they update
+  themselves. Until then they carry on as they are.
+- Reload any wall screen once. From this version on they reload themselves.
+- You sign in again, on a page of its own instead of the browser's box.
 
 ### Added
 
+- **Agents keep themselves up to date.** After Box Beacon updates, one agent of
+  each kind fetches its new version, checks it and tries it out, and the others
+  follow once it works. If it doesn't, everything stays as it was and Settings,
+  Agents says why. New versions only ever come from Box Beacon's official
+  releases, never from the Box Beacon on your network. It can be switched off.
 - **A new look.** A menu down the side, one list for each area with the worst
   first, and a page of its own for every device. The address of any page can be
   bookmarked or sent to someone, and Back works.
@@ -59,6 +76,13 @@ features, and PATCH fixes bugs.
 
 ### Changed
 
+- **Much less traffic.** Agents only speak when something has changed, or every
+  2 minutes to say they're still there; until then Box Beacon takes the last
+  thing they said as still true. The dashboard and the wall screen are sent
+  compressed, about 7 times smaller, and a page nobody is looking at stops
+  asking.
+- Settings, Agents also lists Raspberry Pis and Linux machines, and shows each
+  agent's version.
 - Signing in is now a page of its own instead of the browser's box. The username
   and password in `.env` still work and are always an admin.
 - Settings is a page with a list down the side, and only admins can open it.
@@ -71,6 +95,25 @@ features, and PATCH fixes bugs.
 
 ### Fixed
 
+- Some Windows PCs could be added but never reported: one Windows command trips
+  over their network adapters, and that lost the whole report. Each reading now
+  stands on its own.
+- Home Assistant OS and Supervised, since version 2025.11, keep their log
+  somewhere else. Box Beacon finds it there, and says plainly when the token
+  isn't an administrator's.
+- A web-page check of something that never stops sending, such as a camera's live
+  picture, held up every other check.
+- One odd reading or name from an agent could stop the whole dashboard opening.
+- An empty section in `config.yaml` stopped Box Beacon starting. A mistake in the
+  file now says where it is.
+- A file cut short by a power cut no longer stops Box Beacon starting: what was
+  in it is kept aside, and the log says so.
+- With more than about 15 devices down at once, bubbles ran off the circle.
+- On Raspberry Pis and Linux machines set up with the installer, the same disk
+  could be listed three times.
+- An update that couldn't be downloaded left Settings at "Step 1 of 4" for ever.
+  It now says what went wrong and tries again. Old versions are also cleared away
+  afterwards, so they don't fill an SD card.
 - A NAS or Home Assistant that stopped answering wasn't listed under Recent
   changes. It is now.
 - The settings backup said everything was sorted automatically even when you had
@@ -82,6 +125,11 @@ features, and PATCH fixes bugs.
 - Changes are refused if they come from another website, even in a browser that
   is signed in to Box Beacon.
 - Each wrong password makes the next try wait longer.
+- No other website can show the dashboard inside its own pages.
+- Files holding passwords, keys or tokens are private from the moment they're
+  made, and an address with a password in it is refused.
+- Anything too big is refused as soon as it is, rather than once it has all
+  arrived.
 
 ## [1.3.1] - 2026-12-20
 

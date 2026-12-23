@@ -58,7 +58,7 @@ function storagePage() {
   const s = cloudStorage, about = "Azure Blob Storage and Amazon S3";
   if (!s) return `<header class="head"><div><h1>Cloud storage</h1><p>${about}</p></div></header><p class="empty">Loading…</p>`;
   if (!s.connected) return cloudEmpty("Cloud storage", about);
-  const checked = s.busy ? "Checking now…" : s.checked ? `Checked ${when(s.checked).toLowerCase()}${s.next > Date.now() / 1000 ? `, next at ${clock(s.next)}` : ""}` : "Not checked yet";
+  const checked = s.busy ? "Checking now…" : s.checked ? `Checked ${when(s.checked).toLowerCase()}${s.next > Date.now() / 1000 ? `, next at ${until(s.next)}` : ""}` : "Not checked yet";
   const head = `<header class="head"><div><h1>Cloud storage</h1><p>${about}</p></div><span class="note">${checked}</span>${can.admin
     ? `<button type="button" class="btn" data-cloud-check ${s.busy ? "disabled" : ""}>${s.busy ? "Checking…" : "Check now"}</button>` : ""}</header>${cloudNotes(s.notes)}`;
   if (!s.rows.length) return `${head}<section class="box empty"><h2>Nothing stored yet</h2>Storage accounts and buckets appear here once they've been read.</section>`;
@@ -254,7 +254,9 @@ FORMS.cloud = async (form) => {
   } finally { button.textContent = "Save and check"; }
   const s = clouds.connections.find((c) => c.id === clouds.saved).status;
   cloudForm = null;
-  drawClouds(s.storage_problem || s.costs_problem ? '<p class="wrong" role="alert">Saved, but something still needs doing: see below.</p>'
+  // A big account can take minutes the first time. It carries on by itself.
+  drawClouds(s.busy ? '<p class="good" role="status">Saved. There\'s a lot to read, so it\'s still at it. Look at <a href="#cloud/storage">Storage</a> in a few minutes.</p>'
+    : s.storage_problem || s.costs_problem ? '<p class="wrong" role="alert">Saved, but something still needs doing: see below.</p>'
     : '<p class="good" role="status">Connected. See <a href="#cloud/storage">Storage</a> and <a href="#cloud/costs">Costs</a>.</p>');
   refresh();
 };

@@ -179,9 +179,10 @@ class Issues:
                 self._open_issue(key, problem, now)
 
         for key, issue in list(self.open.items()):
+            if key[0] in known:
+                self.missing_since.pop(key[0], None)
             if key in current or cannot_say(key):
                 self.good_since.pop(key, None)
-                self.missing_since.pop(key[0], None)
             elif key[0] not in known:
                 if now - self.missing_since.setdefault(key[0], now) >= MISSING_SECONDS:
                     self._close(issue, now, "This device isn't being watched any more")
@@ -234,8 +235,12 @@ class Issues:
         """The problem has gone: close the issue, and say so if people were told about the failure.
 
         Even while it's muted: anyone who was told something broke should hear that it's back.
+        It's counted as bad as it was when they were told. A switch that has been down says
+        "getting ready" for a minute first, which is only a warning, and someone who asked to
+        hear only when things go down would never hear that it came back.
         """
-        tell = [Alert("back", dict(issue, closed=back_since))] if issue["alerted"] else []
+        told = next((level for level, number in LEVELS.items() if number == issue["alerted"]), issue["level"])
+        tell = [Alert("back", dict(issue, closed=back_since, level=told))] if issue["alerted"] else []
         self._close(issue, back_since, f"Back to normal after {spell(back_since - issue['opened'])}")
         return tell
 

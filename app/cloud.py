@@ -139,8 +139,8 @@ class Cloud:
     async def check(self, now: float | None = None, only: str = "", storage_now: bool = False, costs_now: bool = False) -> None:
         """Ask every connection for whatever is due. `only` picks one; the last two ask whether it's due or not."""
         at = now or time.time()
-        for conn in self.connections():
-            if (only and conn["id"] != only) or conn["id"] in self.busy:
+        for conn in list(self.connections()):  # a copy: one may be added or removed while another is being asked
+            if (only and conn["id"] != only) or conn["id"] in self.busy or not self._still_there(conn):
                 continue
             storage = conn["storage"] and (storage_now or self.storage_due(conn, at))
             costs = conn["costs"] and (costs_now or self.costs_due(conn, at))
@@ -159,6 +159,10 @@ class Cloud:
                 if self.http is None:
                     await http.aclose()
 
+    def _still_there(self, conn: dict) -> bool:
+        """False once a connection has been removed or changed: an answer to the old one mustn't be kept."""
+        return any(c is conn for c in self.connections())
+
     async def _read_storage(self, conn: dict, reader, now: float) -> None:
         """Ask for sizes, and keep the answer or the reason there wasn't one."""
         about = self.about(conn["id"])
@@ -166,6 +170,8 @@ class Cloud:
         try:
             newest = dict(self.db.execute("SELECT key, MAX(day) FROM cloud_sizes WHERE conn = ? GROUP BY key", (conn["id"],)))
             places, note = await reader.storage(newest, now)
+            if not self._still_there(conn):
+                return
         except CloudProblem as problem:
             about.update(storage_problem=str(problem), storage_since=about["storage_since"] or now)
         except Exception as problem:  # an answer in a shape nobody expected mustn't stop the other connections
@@ -175,7 +181,8 @@ class Cloud:
             if self._keep_places(conn["id"], places):
                 about["storage_new"] = now
             about.update(storage_ok=now, storage_problem="", storage_since=0, storage_note=note)
-        self._remember(conn["id"], about)
+        if self._still_there(conn):
+            self._remember(conn["id"], about)
 
     def _keep_places(self, conn_id: str, places: list[Place]) -> bool:
         """Save the sizes, and drop any storage account that has gone. True if anything had been measured since last time."""
@@ -195,13 +202,16 @@ class Cloud:
         about = self.about(conn["id"])
         about["costs_tried"] = now
         today = day_of(now)
-        month = month_of(today)
-        if not self.db.execute("SELECT 1 FROM cloud_costs WHERE conn = ? LIMIT 1", (conn["id"],)).fetchone():
-            month = months_before(month, MONTHS_BACK)
-        elif today % 100 <= 6:  # last month's bill is still being finished in the first days of a new one
+        month, furthest = month_of(today), months_before(month_of(today), MONTHS_BACK)
+        newest = self.db.execute("SELECT MAX(day) FROM cloud_costs WHERE conn = ?", (conn["id"],)).fetchone()[0]
+        if today % 100 <= 6:  # last month's bill is still being finished in the first days of a new one
             month = months_before(month, 1)
+        # After a gap, Box Beacon having been off or the key having run out, carry on from the last day there is.
+        month = max(min(month, month_of(newest)), furthest) if newest else furthest
         try:
             costs = await reader.costs(f"{month}-01", f"{today // 10000}-{today // 100 % 100:02d}-{today % 100:02d}")
+            if not self._still_there(conn):
+                return
         except CloudProblem as problem:
             about.update(costs_problem=str(problem), costs_since=about["costs_since"] or now)
         except Exception as problem:
@@ -211,7 +221,8 @@ class Cloud:
             self._keep_costs(conn["id"], costs, int(month.replace("-", "")) * 100 + 1)
             about.update(costs_ok=now, costs_problem="", costs_since=0, costs_note=costs.note, currency=costs.currency or about["currency"],
                          place_costs=costs.places)
-        self._remember(conn["id"], about)
+        if self._still_there(conn):
+            self._remember(conn["id"], about)
 
     def _keep_costs(self, conn_id: str, costs: Costs, since: int) -> None:
         """Replace everything from `since` on: clouds go back and correct recent days."""

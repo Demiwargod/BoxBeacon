@@ -103,7 +103,7 @@ cp config/config.example.yaml config/config.yaml
 
 ### UniFi network
 
-**The easy way – in Settings:** open **Settings → Connections** and fill in **UniFi network**: the address you open UniFi with (for example `https://192.168.10.5:11443` for UniFi OS Server, or `https://192.168.10.5:8443` for an older self-hosted server), then an **API key** or a local **username and password**, and press **Save**. The key and password stay on your Box Beacon machine and are never shown again. If `config.yaml` already has a UniFi section, Settings offers **Manage it here instead**, which copies it across; from then on the Settings one is used.
+**The easy way – in Settings:** open **Settings → Connections** and fill in **UniFi network**: the address you open UniFi with (for example `https://192.168.1.5:11443` for UniFi OS Server, or `https://192.168.1.5:8443` for an older self-hosted server), then an **API key** or a local **username and password**, and press **Save**. The key and password stay on your Box Beacon machine and are never shown again. If `config.yaml` already has a UniFi section, Settings offers **Manage it here instead**, which copies it across; from then on the Settings one is used.
 
 **Or in `config.yaml`:** in the UniFi Network app, go to **Settings → Control Plane → Integrations → Create API key** (UniFi Network 9 or newer). Put the key in `.env` as `UNIFI_API_KEY`, then:
 
@@ -124,7 +124,7 @@ UniFi also tells Box Beacon which switch or access point everything is connected
 
 Sign in to Home Assistant as an **administrator** and click your name at the bottom of the sidebar to open your profile. Scroll to the bottom to **Long-lived access tokens** (on some versions it is on the **Security** tab) and choose **Create token**. Copy the token straight away; it is only shown once. Administrator access is needed to read the error log.
 
-**The easy way – in Settings:** open **Settings → Connections**, fill in **Home Assistant** with its address (for example `http://192.168.10.101:8123`, or `http://192.168.10.101` if you open it without a port number) and the token, and press **Save**.
+**The easy way – in Settings:** open **Settings → Connections**, fill in **Home Assistant** with its address (for example `http://192.168.1.101:8123`, or `http://192.168.1.101` if you open it without a port number) and the token, and press **Save**.
 
 Under **What counts as a problem** you can set:
 
@@ -148,7 +148,7 @@ homeassistant:
 
 Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user. Use the same username and password on every NAS.
 
-**The easy way – in Settings:** open **Settings → Connections**. Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.10.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
+**The easy way – in Settings:** open **Settings → Connections**. Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.1.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
 
 **Or in `config.yaml`**, which also lets each NAS have its own login: put the password in `.env` as `QNAP_PASSWORD`, then:
 
@@ -181,7 +181,11 @@ It appears under **Hardware → Servers** within a minute.
 
 </details>
 
-To see exactly what the agent reports, without sending anything, run `python3 boxbeacon_agent.py --print`.
+To see exactly what the agent reports, without sending anything:
+
+```bash
+sudo /opt/boxbeacon-agent/venv/bin/python /opt/boxbeacon-agent/boxbeacon_agent.py --print
+```
 
 ### Windows PCs
 
@@ -192,23 +196,23 @@ Windows PCs are added in **Settings → Agents**, or from **New devices**. Each 
 1. Open **Settings → Agents** and press **Set up**.
 2. Box Beacon shows a **recovery code**, such as `BB7Q-K4MX-92TD-WF3N-H8PZ-6RCL`. This is the only time it's shown. **Copy**, **Download** or **Print** it and keep it somewhere safe and offline. If Box Beacon is ever rebuilt, this code brings every PC back without visiting them.
 3. Tick **I've saved the recovery code** and press **Continue**.
-4. Under **Address PCs use to reach Box Beacon**, type the IP address of the machine Box Beacon runs on, with the dashboard's port, for example `192.168.10.117:8090`. Use the address on your network, not the Cloudflare one.
+4. Under **Address computers use to reach Box Beacon**, type the IP address of the machine Box Beacon runs on, with the dashboard's port, for example `192.168.1.50:8080`. Use the address on your network, not the Cloudflare one.
 
 **Add a PC**
 
-1. Type a name, such as `Office PC`, and press **Add PC**.
+1. Under **Add a computer**, type a name, such as `Office PC`, and press **Add**.
 2. On that PC, open **PowerShell as administrator** (right-click the Start button, then **Terminal (Admin)**).
 3. Press **Copy the line** in Settings, paste it into PowerShell and press Enter. The line works once, within an hour. If it runs out, press **New code** next to the PC.
 4. The installer shows two fingerprints: the one from Settings and the one from the server. If they don't match, it stops and installs nothing.
 
-The PC makes its own key, kept in its security chip (TPM) when it has one, and the key never leaves the PC. The PC then reports every minute and appears under **Hardware → Computers** (or **Servers** for Windows Server).
+The PC makes its own key, kept in its security chip (TPM) when it has one, and the key never leaves the PC. The PC then appears under **Hardware → Computers** (or **Servers** for Windows Server).
 
 **What the list shows**
 
 | Column | Meaning |
 |---|---|
 | **Status** | ✓ Reporting, ○ Offline (a PC that's off or away), ✕ Not reporting (a server that's been quiet for 5 minutes), ? Waiting for install, or ! Code ran out |
-| **Connection** | 🔒 Encrypted, once the PC has its certificate |
+| **Agent** | Its version, and whether it's up to date. See [How agents talk, and stay up to date](#how-agents-talk-and-stay-up-to-date) |
 | **Certificate** | When the PC's certificate runs out. Each PC renews its own a month before. |
 
 **Remove** cancels that PC's certificate straight away, so it can't report again, even with its old files. To also take the agent off the PC, run this there in PowerShell as administrator:
@@ -217,7 +221,7 @@ The PC makes its own key, kept in its security chip (TPM) when it has one, and t
 powershell -ExecutionPolicy Bypass -File "$env:ProgramData\BoxBeacon\SecureAgent\boxbeacon-secure-agent.ps1" -Uninstall
 ```
 
-**Rebuilt Box Beacon?** In **Settings → Agents**, open **Restore from your recovery code** and type it in. PCs reconnect by themselves within a minute; rename them if you like. To check that a saved copy of the code is right, use **Recovery code and starting over → Check**. Lost the code? **Start over** makes a new one, but every PC must be added again.
+**Rebuilt Box Beacon?** In **Settings → Agents**, open **Restore from your recovery code** and type it in. PCs reconnect by themselves within a few minutes; rename them if you like. To check that a saved copy of the code is right, use **Recovery code and starting over → Check**. Lost the code? **Start over** makes a new one, but every PC must be added again.
 
 **Good to know**
 
@@ -242,16 +246,31 @@ If the Mac offers to install Apple's developer tools, choose **Install**, wait f
 The agent reads how the Mac is doing and nothing else: no files, no passwords, no browsing. To see exactly what it sends:
 
 ```bash
-python3 "/Library/Application Support/BoxBeacon/boxbeacon_mac_agent.py" show
+sudo python3 "/Library/Application Support/BoxBeacon/agent.py" show
 ```
 
 To take it off a Mac, press **Remove** in **Settings → Agents**, then run this on the Mac:
 
 ```bash
-sudo python3 "/Library/Application Support/BoxBeacon/boxbeacon_mac_agent.py" uninstall
+sudo python3 "/Library/Application Support/BoxBeacon/agent.py" uninstall
 ```
 
 **iPhones and iPads** can't have an agent: Apple doesn't let an app watch them in the background. Box Beacon can say whether one is on your network, and shows it in grey when it's asleep or away.
+
+### How agents talk, and stay up to date
+
+**They only say what's new.** An agent has a look every minute. It sends everything once, and after that only what has changed: straight away if it matters, such as a drive failing or a processor suddenly flat out, and otherwise with its next hello. An agent with nothing new just says it's still there, every 2 minutes, and whatever it doesn't mention is as it was. A hello is about 3 KB from a Windows PC or a Mac, nearly all of it the encryption, and under 1 KB from a Raspberry Pi.
+
+Watching hundreds of computers? Raise `stale_minutes` in `config/config.yaml`, for example to 15. Box Beacon then waits that long before it says one has gone quiet, and agents with nothing new say hello every 6 minutes.
+
+**They update themselves.** After Box Beacon updates, one agent of each kind fetches its new version, checks it and tries it out. Once it's working there, the others follow. If it doesn't work, that agent keeps the version it had, the others stay as they are, and **Settings → Agents** says why, with a **Try again** button. To stop agents updating, untick **Let agents update themselves** there.
+
+New versions come from Box Beacon's official releases on GitHub, at an address built into the agent. Your Box Beacon only says which version, and the fingerprint the file must have. So nobody who breaks into your network, or even into your Box Beacon, can use this to run a program of their own on your computers. It also means each computer needs to be able to reach `raw.githubusercontent.com`.
+
+- **Agents from before version 2.0.0** need one last update by hand. **Settings → Agents** lists them, with the line to paste on each. Names, history and certificates stay, and until then they carry on as they are.
+- **An agent in Docker** is updated along with its image: on the Box Beacon machine that happens by itself.
+
+Agents updating themselves is part of the free edition.
 
 ### Finding what's on your network
 
@@ -274,7 +293,7 @@ ping:
   targets:
     - { name: Printer, host: 192.168.1.60 }                                # ping
     - { name: DNS server, host: 192.168.1.40, port: 53 }                   # port check
-    - { name: Recorder web page, url: "http://192.168.1.50", category: network }  # web check
+    - { name: Recorder web page, url: "http://192.168.1.70", category: network }  # web check
 ```
 
 Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *UPS* or *NAS* goes to that type, and anything it can't place goes to **Other**. To be sure, choose the type in **Settings → Device types** (see [Device types](#device-types)). The older `category` setting (`pi`, `qnap`, `homeassistant`, `windows`, `linux`) still works as a hint.
@@ -412,6 +431,8 @@ The clouds have their own timing: Azure works out sizes a few times a day, AWS o
 
 Box Beacon can only look. It can't change anything, and it never opens or lists your files. Connect as many accounts as you like in **Settings → Cloud**.
 
+Cloud storage and costs are part of the paid edition.
+
 ### Azure
 
 1. In Microsoft Entra, make an app registration called **Box Beacon** (or use one you already made), and add a client secret.
@@ -474,7 +495,7 @@ Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the 
 **To set it up:**
 
 1. Open **Settings → Wall screen** and press **Switch on the wall screen**.
-2. Settings shows its address, for example `http://192.168.1.10:8082/wall/Xy7…/`. Open that address in the TV's web browser (or a Fire TV Stick, Chromecast with Google TV, a spare tablet or an old laptop) and leave it open.
+2. Settings shows its address, for example `http://192.168.1.50:8082/wall/Xy7…/`. Open that address in the TV's web browser (or a Fire TV Stick, Chromecast with Google TV, a spare tablet or an old laptop) and leave it open.
 3. If you opened Settings from outside your network, the address shows `BOX-BEACON-ADDRESS`: put your Box Beacon's address on your local network there instead.
 
 No login is needed to look at it, because a TV can't sign in. To keep it safe, it is kept apart from the dashboard:
@@ -491,12 +512,12 @@ Settings lists the screens that opened it in the last day, so you can see if one
 
 Other pages can't show the wall screen inside themselves (in an *iframe*) unless you name them: until then the browser shows a broken-page picture where the wall screen should be. To show it on a Home Assistant dashboard:
 
-1. In **Settings → Wall screen**, under **Show it inside another page**, type Home Assistant's address with its port, for example `192.168.10.101:8123`, one per line, and press **Save pages**. If Home Assistant is already connected in Settings, press **Add Home Assistant** instead. Add each name you open Home Assistant by, such as `homeassistant.local:8123`.
+1. In **Settings → Wall screen**, under **Show it inside another page**, type Home Assistant's address with its port, for example `192.168.1.101:8123`, one per line, and press **Save pages**. If Home Assistant is already connected in Settings, press **Add Home Assistant** instead. Add each name you open Home Assistant by, such as `homeassistant.local:8123`.
 2. In Home Assistant, add a **Webpage** card with the wall screen's address:
 
    ```yaml
    type: iframe
-   url: http://192.168.10.50:8082/wall/Xy7…/
+   url: http://192.168.1.50:8082/wall/Xy7…/
    aspect_ratio: 100%
    ```
 
@@ -553,14 +574,14 @@ Staff can sign in to Box Beacon on your network with their Microsoft work accoun
 
 **1. The local HTTPS address**
 
-1. Type the addresses people use to reach Box Beacon on site, one per line: its IP address (for example `192.168.10.50`) and any name your network gives it (for example `boxbeacon.local`). No port.
+1. Type the addresses people use to reach Box Beacon on site, one per line: its IP address (for example `192.168.1.50`) and any name your network gives it (for example `boxbeacon.local`). No port.
 2. Press **Save and switch on**. Box Beacon makes its own certificate for those addresses and opens `https://<address>:8444/` (change `BOXBEACON_HTTPS_PORT` in `.env` if 8444 is in use, then run `docker compose up -d`).
 3. Browsers warn about the certificate until a device trusts it. Press **Download certificate** and install it once on each PC and phone: Settings shows the steps for Windows, Mac, iPhone and Android, and the fingerprint to check. MSPs can push it to many PCs as a trusted root certificate with Intune or group policy. The certificate renews itself before it runs out.
 
 **2. Sign in with Microsoft**
 
 1. In the Microsoft Entra admin centre, open **App registrations → New registration**. Name it **Box Beacon** and choose **Accounts in this organizational directory only**.
-2. Under **Redirect URI**, pick **Web** and paste the first address Settings shows under **Redirect URIs to add in Entra** (for example `https://192.168.10.50:8444/auth/entra/callback`). Add the others in **Authentication**.
+2. Under **Redirect URI**, pick **Web** and paste the first address Settings shows under **Redirect URIs to add in Entra** (for example `https://192.168.1.50:8444/auth/entra/callback`). Add the others in **Authentication**.
 3. In **Certificates & secrets**, make a **New client secret** and copy its **Value** straight away. Note when it expires: make a new one before then.
 4. From the **Overview** page, copy the **Directory (tenant) ID** and **Application (client) ID** into Settings, paste the secret, tick **Switch on Microsoft sign-in** and press **Save**. Then press **Try signing in**.
 5. Optional: list who may sign in (an email, or everyone at a domain such as `@example.com`). Or, in Entra, set **Enterprise applications → Box Beacon → Properties → Assignment required** to Yes and choose people under **Users and groups**.
@@ -625,17 +646,21 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v0.2.0        # the version you want
+git checkout v2.0.0        # the version you want
 docker compose up -d --build
 ```
 
 Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
+### Agents
+
+Agents on other computers follow by themselves: see [How agents talk, and stay up to date](#how-agents-talk-and-stay-up-to-date).
+
 ## Security
 
 - **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
-- **Agents can only report.** They need your `AGENT_TOKEN`, and they cannot read anything back.
+- **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
 - **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also check your Docker containers' health; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
 - **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.

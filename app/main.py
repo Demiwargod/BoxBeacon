@@ -8,7 +8,7 @@ Endpoints:
     GET    /                     the dashboard
     GET    /api/state            everything the dashboard shows (JSON)
     GET    /api/events           recent colour changes
-    POST   /api/agent/report     agents send their data here (needs AGENT_TOKEN)
+    POST   /api/agent/report     agents send their data here, or what has changed in it (needs AGENT_TOKEN)
     DELETE /api/devices/{id}     forget an agent that no longer exists
     GET    /api/settings         what the Settings window shows
     PUT    /api/settings         change a setting (automatic updates on/off)
@@ -32,7 +32,7 @@ Endpoints:
 
   Sign-in on site (Settings → Sign-in on site; see app/local_tls.py and app/entra.py):
     GET    /api/signin                the local HTTPS address and Microsoft sign-in, secret left out
-    PUT    /api/signin/https          {"enabled": true, "addresses": "192.168.10.50 boxbeacon.local"}
+    PUT    /api/signin/https          {"enabled": true, "addresses": "192.168.1.50 boxbeacon.local"}
     PUT    /api/signin/entra          {"enabled", "tenant", "client_id", "secret", "allowed"}
     DELETE /api/signin/entra          forget the Entra settings
     GET    /api/signin/certificate    the local CA certificate, to install on PCs and phones
@@ -42,7 +42,7 @@ Endpoints:
   Wall screen (Settings → Wall screen; the screen itself uses its own port, see app/wall.py):
     GET    /api/wall                  what Settings → Wall screen shows
     PUT    /api/wall                  switch it on or off: {"enabled": true}
-    PUT    /api/wall/frames           pages allowed to show it inside themselves: {"allowed": ["192.168.10.101:8123"]}
+    PUT    /api/wall/frames           pages allowed to show it inside themselves: {"allowed": ["192.168.1.101:8123"]}
     POST   /api/wall/new-address      replace its secret address, cutting off every screen
 
   More routes are kept beside what they do, and listed at the top of each file:
@@ -57,6 +57,8 @@ Endpoints:
     POST   /api/agents/restore              bring back the agent key from the recovery code
     POST   /api/agents/check-code           check a saved copy of the recovery code is right
     PUT    /api/agents/address              the address PCs use to reach Box Beacon
+    PUT    /api/agents/updates              let agents update themselves, or not: {"on": true} (see app/agent_updates.py)
+    POST   /api/agents/updates/again        let one try a version again that didn't work: {"id": "pc:..."}
     POST   /api/agents/pcs                  add a PC or Mac: returns its one-time code and install line
     POST   /api/agents/pcs/{id}/code        a fresh one-time code for a PC not installed yet
     PUT    /api/agents/pcs/{id}             rename a PC
@@ -80,10 +82,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import os
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
@@ -91,19 +95,22 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, api_cloud, api_help_desk, api_people, api_watch
 from .agent_listener import AgentListener, build_app
+from .agent_updates import AgentUpdates
 from .wall import Screens, WallListener, build_wall_app, check_frame_host, wall_view
 from .agents import ID_PATTERN, build_device
 from .collectors import REGISTRY, build_collectors
-from .collectors.base import Collector
+from .collectors.base import Collector, friendly_error
 from .collectors.qnap import QNAPCollector
 from .collectors.watched import WatchedCollector, device_id_of
 from .config import load_config
 from .certs import Certificates
 from .cloud import Cloud
+from .incoming import json_object, read_body
 from .entra import COOKIE, SESSION_SECONDS, EntraSignIn, Sessions, SignInRefused
 from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, comes_and_goes, short_name, sort_device
 from .hardware import build_pc_device
@@ -113,8 +120,9 @@ from .local_tls import LocalCertificates
 from .mailer import Outbox, emails_for
 from .pi_installer import PiCodes, program
 from .port_listener import PortListener
+from .reports import RECEIPT, fit_in, is_changes, may_be_quiet_for, with_receipt
 from .scan import NetworkScan, tidy_mac
-from .models import CATEGORIES, Status, natural_key
+from .models import CATEGORIES, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
 from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
@@ -140,10 +148,10 @@ scan = NetworkScan(store.db, lambda: settings.values["scan"])
 cloud = Cloud(store.db, lambda: settings.values["cloud"]["connections"], lambda: settings.values["history"])
 pi_codes = PiCodes()
 users = Users(cfg["general"]["data_dir"])
-password_sessions = SavedSessions(cfg["general"]["data_dir"])
 slow_down = SlowDown()
 wired_to: dict[str, str] = {}  # an IP or hardware address -> the id of the switch or access point it's connected to, from UniFi
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
+changing_collectors = asyncio.Lock()  # so two people saving Settings together can't start the same collector twice
 collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
 qnap_clashes: list[str] = []  # Settings QNAPs not used because config.yaml has one with the same name
 
@@ -151,19 +159,44 @@ qnap_clashes: list[str] = []  # Settings QNAPs not used because config.yaml has 
 # is the port PCs use on your network, which docker-compose.yml maps to it.
 secure = SecureAgents(cfg["general"]["data_dir"], int(os.environ.get("BOXBEACON_AGENT_PORT") or 8443))
 pc_reports: dict[str, tuple[dict, float]] = {}  # PC id -> (its last report, when it arrived)
+updates = AgentUpdates(__version__, lambda: settings.values["agent_updates"])
 
 
-def store_pc_report(pc: dict, payload: dict, received: float) -> str:
-    """A report arrived on the agent port: update the PC's card and remember the report."""
-    secure.record_report(pc, payload, received)
-    pc_reports[pc["id"]] = (payload, received)
-    device = build_pc_device(pc, payload, received, cfg)
+def agents_of(kind: str) -> dict[str, dict]:
+    """The last report of every agent of one kind ("windows", "mac" or "linux"), by device id."""
+    if kind == "linux":  # not the older Windows agent, nor one someone wrote: those can't be updated from here
+        return {f"agent:{name}": report for name, (report, _) in agent_reports.items() if str(report.get("agent_version")).startswith("python ")}
+    return {f"pc:{pc_id}": report for pc_id, (report, _) in pc_reports.items() if kind_of(pc_id) == kind}
+
+
+def kind_of(pc_id: str) -> str:
+    """"windows" or "mac", for a computer with the secure agent. "" once it has been removed."""
+    pc = secure.pcs().get(pc_id)
+    return (pc.get("system") or "windows") if pc else ""
+
+
+def answer_agent(device: Device, kind: str, report: dict) -> dict:
+    """What an agent hears back: a receipt for its report, how long it may stay quiet, and whether to update itself."""
+    answer = {"status": device.status.label, "receipt": report[RECEIPT], "quiet_s": may_be_quiet_for(cfg)}
+    update = updates.offer(device.id, kind, report, agents_of(kind))
+    return {**answer, "update": update} if update else answer
+
+
+def take_pc_report(pc: dict, message: dict, received: float) -> dict | None:
+    """A report arrived on the agent port: update the computer's card, and give the answer. None if a full one is needed."""
+    report = fit_in(pc_reports.get(pc["id"]), message, received) if is_changes(message) else message
+    if report is None:
+        return None
+    report = with_receipt(report)
+    secure.record_report(pc, report, received)
+    device = build_pc_device(pc, report, received, cfg)
+    pc_reports[pc["id"]] = (report, received)
     store.upsert(device)
-    store.save_report(device.id, payload, received)
-    return device.status.label
+    store.save_report(device.id, report, received)
+    return answer_agent(device, kind_of(pc["id"]), report)
 
 
-listener = AgentListener(secure, build_app(secure, store_pc_report),
+listener = AgentListener(secure, build_app(secure, take_pc_report),
                          port=int(os.environ.get("BOXBEACON_AGENT_LISTEN_PORT") or 8443))
 
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
@@ -180,23 +213,11 @@ wall_https_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_
 
 
 # ------------------------------------------------------------------ background loops
-def friendly_error(exc: Exception) -> str:
-    """Turn long library errors into something readable on a tile."""
-    text = str(exc) or exc.__class__.__name__
-    name = exc.__class__.__name__
-    if isinstance(exc, asyncio.TimeoutError):
-        return "Timed out waiting for a reply"
-    if "ConnectError" in name or "ConnectionError" in name or "Connection refused" in text:
-        if "refused" in text:
-            return "Connection refused - is the host/port right?"
-        if "Name or service not known" in text or "getaddrinfo" in text:
-            return "Host name not found"
-        return "Can't connect - host down or wrong address"
-    if "SSLError" in name or "CERTIFICATE_VERIFY_FAILED" in text:
-        return "TLS certificate problem - try verify_ssl: false"
-    if "HTTPStatusError" in name and getattr(exc, "response", None) is not None:
-        return f"HTTP {exc.response.status_code} from {exc.request.url.path}"
-    return text[:200]
+# Everything below runs for as long as Box Beacon does. A loop that stopped after one unexpected
+# problem would leave things quietly unwatched, so each says what went wrong and carries on.
+def trouble(where: str, problem: Exception) -> None:
+    """Say in the log that something in the background went wrong."""
+    print(f"[{where}] {type(problem).__name__}: {problem}")
 
 
 async def run_collector(collector: Collector) -> None:
@@ -204,14 +225,22 @@ async def run_collector(collector: Collector) -> None:
     await asyncio.sleep(1)
     while True:
         try:
-            devices = await asyncio.wait_for(collector.collect(), timeout=collector.interval)
-            store.replace_source(collector.source, devices)
-            learn_from(collector.neighbours)
-        except Exception as exc:  # never let one broken collector stop the others
-            message = friendly_error(exc)
-            print(f"[{collector.source}] {message}")
-            store.source_failed(collector.source, collector.name, collector.category, message[:200])
+            await collect_from(collector)
+        except Exception as problem:  # the answer couldn't be kept: a full disk, say
+            trouble(collector.source, problem)
         await asyncio.sleep(collector.interval)
+
+
+async def collect_from(collector: Collector) -> None:
+    """Ask one collector for its devices, or show why it couldn't get them."""
+    try:
+        devices = await asyncio.wait_for(collector.collect(), timeout=collector.interval)
+        store.replace_source(collector.source, devices)
+        learn_from(collector.neighbours)
+    except Exception as exc:  # never let one broken collector stop the others
+        message = friendly_error(exc)
+        print(f"[{collector.source}] {message}")
+        store.source_failed(collector.source, collector.name, collector.category, message[:200])
 
 
 def learn_from(neighbours: list[dict]) -> None:
@@ -229,23 +258,37 @@ def learn_from(neighbours: list[dict]) -> None:
                 wired_to[address] = item["behind"]
 
 
-async def agent_watchdog() -> None:
-    """Re-check agent devices every 30 s so a silent agent turns red."""
+def look_at_agents() -> None:
+    """Look at every agent's last report again, so one that has gone quiet is noticed."""
+    for agent_id, (payload, received) in list(agent_reports.items()):
+        if f"agent:{agent_id}" in store.devices:
+            store.upsert(build_device(agent_id, payload, received, cfg))
+    for pc_id, (payload, received) in list(pc_reports.items()):
+        pc = secure.pcs().get(pc_id)
+        if pc:
+            store.upsert(build_pc_device(pc, payload, received, cfg))
+
+
+async def watchdog() -> None:
+    """Every half minute: notice quiet agents, note the colours for the 24-hour bars, and look for issues to alert about.
+
+    Each part is tried on its own, because the last is the one that matters
+    most: whatever goes wrong with the others, the alerts still go out.
+    """
     while True:
-        for agent_id, (payload, received) in list(agent_reports.items()):
-            if f"agent:{agent_id}" in store.devices:
-                store.upsert(build_device(agent_id, payload, received, cfg))
-        for pc_id, (payload, received) in list(pc_reports.items()):
-            pc = secure.pcs().get(pc_id)
-            if pc:
-                store.upsert(build_pc_device(pc, payload, received, cfg))
-        record_areas()
-        look_for_issues()
+        for part in (look_at_agents, record_areas, look_for_issues, store.write_reports):
+            try:
+                part()
+            except Exception as problem:
+                trouble(part.__name__, problem)
         await asyncio.sleep(30)
 
 
 async def housekeeping() -> None:
-    """Once a minute write the waiting readings; once an hour keep everything within the limits in Settings."""
+    """Once a minute write the waiting readings; once an hour keep everything within the limits in Settings.
+
+    The history can be large, so that part runs in a helper thread and the dashboard carries on meanwhile.
+    """
     minutes = 0
     while True:
         await asyncio.sleep(60)
@@ -256,11 +299,11 @@ async def housekeeping() -> None:
                 store.prune()
                 issues.prune(keep)
                 cloud.prune()
-                history.tidy()
+                await asyncio.to_thread(history.tidy)
             else:
-                history.flush()
-        except sqlite3.Error as problem:  # a full disk, say: try again next minute rather than stop for good
-            print(f"[history] couldn't write: {problem}")
+                await asyncio.to_thread(history.flush)
+        except Exception as problem:  # a full disk, say: try again next minute
+            trouble("history", problem)
         minutes += 1
 
 
@@ -270,8 +313,8 @@ async def send_emails() -> None:
         await asyncio.sleep(10)
         try:
             await outbox.send_due()
-        except Exception as problem:  # never let one bad email stop the rest
-            print(f"[email] {type(problem).__name__}: {problem}")
+        except Exception as problem:
+            trouble("email", problem)
 
 
 async def check_certificates_and_scan() -> None:
@@ -284,7 +327,7 @@ async def check_certificates_and_scan() -> None:
             if settings.values["scan"]["auto"] and due and not scan.progress:
                 await scan.scan()
         except Exception as problem:
-            print(f"[checks] {type(problem).__name__}: {problem}")
+            trouble("checks", problem)
         await asyncio.sleep(60)
 
 
@@ -294,8 +337,8 @@ async def read_clouds() -> None:
     while True:
         try:
             await cloud.check()
-        except Exception as problem:  # e.g. a full disk: try again next minute rather than stop for good
-            print(f"[cloud] {type(problem).__name__}: {problem}")
+        except Exception as problem:
+            trouble("cloud", problem)
         await asyncio.sleep(60)
 
 
@@ -391,8 +434,10 @@ def link_found(device) -> str:
 def connected_through(device_id: str) -> str:
     """The id of the device this one is connected through: chosen on its page, or what UniFi says. "" if not known."""
     chosen = settings.values["behind"]["set"].get(device_id)
+    if chosen in store.devices:
+        return chosen
     device = store.devices.get(device_id)
-    return chosen or (link_found(device) if device else "")
+    return link_found(device) if device else ""
 
 
 def look_for_issues(now: float | None = None) -> None:
@@ -444,35 +489,48 @@ async def apply_settings() -> None:
     take effect straight away without restarting Box Beacon. Tiles of anything
     no longer watched are removed.
     """
-    wanted = wanted_collectors()
-    wanted_sources = {c.source for c in wanted}
-    for old in running:
-        if old in wanted:
-            continue  # a config.yaml collector that carries on unchanged
-        task = collector_tasks.pop(old.source, None)
-        if task:
-            task.cancel()
-        if old not in collectors:
-            await old.close()  # built from Settings; a fresh one is made each time
-        if old.source not in wanted_sources:
-            store.replace_source(old.source, [])
-    for collector in wanted:
-        if collector not in running:
-            start_collector(collector)
-    running[:] = wanted
+    async with changing_collectors:
+        wanted = wanted_collectors()
+        wanted_sources = {c.source for c in wanted}
+        for old in running:
+            if old in wanted:
+                continue  # a config.yaml collector that carries on unchanged
+            task = collector_tasks.pop(old.source, None)
+            if task:
+                task.cancel()
+            if old not in collectors:
+                await old.close()  # built from Settings; a fresh one is made each time
+            if old.source not in wanted_sources:
+                store.replace_source(old.source, [])
+        for collector in wanted:
+            if collector not in running:
+                start_collector(collector)
+        running[:] = wanted
+
+
+def bring_back_agents() -> None:
+    """After a restart: the agents known about before, as they were when each last reported."""
+    for dev_id, payload, received in store.load_reports():
+        kind, _, agent_id = dev_id.partition(":")
+        try:
+            if kind == "agent":
+                store.devices[dev_id] = build_device(agent_id, payload, received, cfg)
+                agent_reports[agent_id] = (payload, received)
+            elif kind == "pc" and agent_id in secure.pcs():  # a removed PC's last report is left out
+                store.devices[dev_id] = build_pc_device(secure.pcs()[agent_id], payload, received, cfg)
+                pc_reports[agent_id] = (payload, received)
+                secure.pcs()[agent_id]["last_report"] = received  # the list in Settings is only written now and then
+        except Exception as problem:  # one odd report mustn't stop Box Beacon starting: it comes back when it next reports
+            trouble(dev_id, problem)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Bring back agents we knew about before a restart.
-    for dev_id, payload, received in store.load_reports():
-        kind, _, agent_id = dev_id.partition(":")
-        if kind == "agent":
-            agent_reports[agent_id] = (payload, received)
-            store.devices[dev_id] = build_device(agent_id, payload, received, cfg)
-        elif kind == "pc" and agent_id in secure.pcs():  # a removed PC's last report is left out
-            pc_reports[agent_id] = (payload, received)
-            store.devices[dev_id] = build_pc_device(secure.pcs()[agent_id], payload, received, cfg)
+    """What happens when Box Beacon starts, and when it stops."""
+    # Slow things (a NAS that isn't answering, a website's certificate) wait in helper threads. On a Pi
+    # Python allows 8 of them, so a few slow ones could keep someone waiting to sign in.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(32, thread_name_prefix="helper"))
+    bring_back_agents()
 
     if not cfg["agents"]["token"]:
         print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
@@ -482,11 +540,15 @@ async def lifespan(_app: FastAPI):
     await listener.start()
     await start_https()  # also opens the wall screen's ports, when it's switched on
     background = [asyncio.create_task(loop()) for loop in
-                  (agent_watchdog, https_watch, housekeeping, send_emails, check_certificates_and_scan, read_clouds)]
+                  (watchdog, https_watch, housekeeping, send_emails, check_certificates_and_scan, read_clouds)]
     yield
     for task in background:
         task.cancel()
-    history.flush()
+    for last_job in (store.write_reports, history.flush):
+        try:
+            last_job()
+        except sqlite3.Error as problem:
+            trouble(last_job.__name__, problem)
     await listener.stop()
     await wall_listener.stop()
     await wall_https_listener.stop()
@@ -498,6 +560,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+# Squeeze every answer before it's sent: an open dashboard asks for everything every 15 seconds, and this makes that about 7 times smaller.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
 # ------------------------------------------------------------------ local HTTPS and Microsoft Entra
 # The same dashboard, over HTTPS on the local network (needed for Microsoft sign-in).
@@ -576,12 +640,17 @@ async def start_wall(tls=None) -> None:
 
 
 async def https_watch() -> None:
-    """Once an hour, replace the certificate if it's within 30 days of running out."""
+    """Once an hour, replace any of Box Beacon's own certificates that are within 30 days of running out."""
     while True:
         await asyncio.sleep(3600)
-        https = settings.values["https"]
-        if https["enabled"] and certificates.needs_new(https["addresses"]):
-            await start_https()
+        try:
+            https = settings.values["https"]
+            if https["enabled"] and certificates.needs_new(https["addresses"]):
+                await start_https()
+            if listener.running and secure.certificate_due():
+                await listener.start()
+        except Exception as problem:
+            trouble("https", problem)
 
 
 # ------------------------------------------------------------------ login (always required)
@@ -595,6 +664,7 @@ SIGNIN_PATHS = ("/auth/signin", "/auth/password", "/auth/entra/start", "/auth/en
 PASSWORD_COOKIE = "bb_login"
 MIN_PASSWORD_LENGTH = 12
 SSO = CloudflareAccess.from_env()  # None unless CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set
+password_sessions = SavedSessions(cfg["general"]["data_dir"], hashlib.sha256(f"{UI_USER}\n{UI_PASS}".encode()).hexdigest())
 
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - set a password</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg"></head>
@@ -737,6 +807,16 @@ async def require_login(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def safety_headers(request: Request, call_next):
+    """Tell browsers how careful to be: no other website may show the dashboard inside its own pages, where it
+    could trick someone into pressing its buttons, or learn which page they came from."""
+    response = await call_next(request)
+    for name, value in (("X-Frame-Options", "SAMEORIGIN"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin")):
+        response.headers.setdefault(name, value)
+    return response
+
+
 def ask_to_sign_in(request: Request) -> Response:
     """The answer to someone who isn't signed in: the sign-in page for a person, a plain refusal for a program."""
     if request.url.path.startswith("/api/") and "text/html" not in request.headers.get("accept", ""):
@@ -755,7 +835,8 @@ def signin_page(title: str, message: str, button: str = "", status: int = 200) -
     """A small branded page for signing in, signing out, or saying why sign-in didn't work."""
     html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - {escape(title)}</title>
-<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<meta name="description" content="Box Beacon watches an office's network, computers and websites. This is a private sign-in page, produced by Demi War Gods Software.">
+<meta name="robots" content="noindex"><link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 <style>
 body{{font-family:system-ui,"Segoe UI",sans-serif;background:#0E1A2B;color:#14202f;display:grid;place-items:center;min-height:100vh;margin:0}}
 main{{box-sizing:border-box;width:min(400px,calc(100vw - 32px));margin:24px 0;padding:30px 28px;background:#fff;border-radius:12px;border-top:4px solid #F5B400}}
@@ -821,9 +902,7 @@ async def signin_password(request: Request):
     """Someone typed their name and password on the sign-in page."""
     if from_another_site(request):
         return signin_page("Refused", "<p>That came from another site. Open Box Beacon and sign in there.</p>", status=403)
-    body = await request.body()
-    if len(body) > 4096:
-        raise HTTPException(413, "too much was sent")
+    body = await read_body(request, 4096)
     given = {key: values[0] for key, values in parse_qs(body.decode(errors="ignore"), keep_blank_values=True).items()}
     name, address = given.get("name", "").strip(), request.client.host if request.client else ""
     # Checking a password is slow on purpose, so it runs in a thread and doesn't hold up everyone else.
@@ -1029,30 +1108,36 @@ def require_agent_token(request: Request) -> None:
     """Refuse the request unless it carries AGENT_TOKEN, as agents and the updater do."""
     token = cfg["agents"]["token"]
     supplied = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    if not token or not hmac.compare_digest(supplied, token):
+    if not token or not hmac.compare_digest(supplied.encode(), token.encode()):
         raise HTTPException(401, "bad or missing agent token")
 
 
 @app.post("/api/agent/report")
 async def agent_report(request: Request):
-    require_agent_token(request)
-    if int(request.headers.get("content-length") or 0) > MAX_REPORT_BYTES:
-        raise HTTPException(413, "report too large")
+    """A report from an agent that uses the token: a Pi, a Linux machine, the older Windows agent, or one someone wrote.
 
-    payload = await request.json()
-    if not isinstance(payload, dict):
-        raise HTTPException(400, "expected a JSON object")
+    A full report, or only what has changed since the last one (app/reports.py).
+    """
+    require_agent_token(request)
+    payload = await json_object(request, MAX_REPORT_BYTES)
     agent_id = str(payload.get("id") or payload.get("hostname") or "")
-    if not ID_PATTERN.match(agent_id):
+    if not ID_PATTERN.fullmatch(agent_id):
         raise HTTPException(400, "id must be 1-64 letters, numbers, dot, dash or underscore")
 
     received = time.time()
+    if is_changes(payload):
+        payload = fit_in(agent_reports.get(agent_id), payload, received)
+        if payload is None:
+            raise HTTPException(409, "Send a full report.")
     scan.learn(payload.pop("neighbours", None))  # hardware addresses it has seen, for New devices
-    agent_reports[agent_id] = (payload, received)
+    payload = with_receipt(payload)
     device = build_device(agent_id, payload, received, cfg)
+    agent_reports[agent_id] = (payload, received)  # only once it's known to make sense
     store.upsert(device)
     store.save_report(device.id, payload, received)
-    return {"ok": True, "status": device.status.label}
+    # Only Box Beacon's own agent for Pis and Linux can be updated from here: not one someone wrote.
+    kind = "linux" if str(payload.get("agent_version")).startswith("python ") else ""
+    return {"ok": True, **answer_agent(device, kind, payload)}
 
 
 @app.delete("/api/devices/{dev_id:path}")
@@ -1074,7 +1159,7 @@ def forget_everything(dev_id: str) -> None:
     store.remove(dev_id)
     history.forget(dev_id)
     issues.forget_device(dev_id)
-    settings.set_behind(dev_id, "", set())
+    settings.forget_behind(dev_id)
 
 
 # ------------------------------------------------------------------ settings and updates
@@ -1102,11 +1187,10 @@ CONNECTION_FIELDS = {"unifi": ("url", "api_key", "username", "password", "site")
 
 @app.put("/api/settings/connection/{kind}")
 async def save_connection(kind: str, request: Request):
+    """Save the UniFi or Home Assistant connection, and start watching it."""
     if kind not in CONNECTION_FIELDS:
         raise HTTPException(404, "unknown kind of connection")
-    body = await request.json()
-    if not isinstance(body, dict):
-        raise HTTPException(400, "expected a JSON object")
+    body = await json_object(request)
     values = {field: str(body.get(field) or "") for field in CONNECTION_FIELDS[kind]}
     if kind == "homeassistant":
         # What counts as a problem: passed on as given, and checked in settings.py.
@@ -1139,7 +1223,7 @@ async def settings_backup():
     }
     now = time.time()
     names = {dev_id: device.name for dev_id, device in store.devices.items()}
-    text = settings.backup_markdown(__version__, now, {k: v for k, v in from_config.items() if v}, names)
+    text = settings.backup_markdown(__version__, now, {k: v for k, v in from_config.items() if v}, names, users.view(), users.new_people)
     filename = f"Box Beacon settings {time.strftime('%Y-%m-%d', time.localtime(now))}.md"
     return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
@@ -1177,9 +1261,8 @@ async def get_settings():
 
 @app.put("/api/settings/qnap")
 async def save_qnaps(request: Request):
-    body = await request.json()
-    if not isinstance(body, dict):
-        raise HTTPException(400, "expected a JSON object")
+    """Save the QNAP login and addresses, and start watching them."""
+    body = await json_object(request)
     try:
         settings.set_qnaps(body.get("username", ""), body.get("password", ""), body.get("devices", []))
     except ValueError as problem:
@@ -1190,8 +1273,9 @@ async def save_qnaps(request: Request):
 
 @app.put("/api/settings")
 async def change_settings(request: Request):
-    body = await request.json()
-    if not isinstance(body, dict) or not isinstance(body.get("auto_update"), bool):
+    """Turn automatic updates on or off."""
+    body = await json_object(request)
+    if not isinstance(body.get("auto_update"), bool):
         raise HTTPException(400, "send {\"auto_update\": true} or false")
     settings.set_auto_update(body["auto_update"])
     return settings_view()
@@ -1219,11 +1303,9 @@ async def updater_instructions(request: Request):
 
 @app.post("/api/updater/report")
 async def updater_report(request: Request):
+    """What the updater found or did."""
     require_agent_token(request)
-    body = await request.json()
-    if not isinstance(body, dict):
-        raise HTTPException(400, "expected a JSON object")
-    settings.record_report(body)
+    settings.record_report(await json_object(request))
     return {"ok": True}
 
 
@@ -1302,18 +1384,21 @@ async def remove_device_type_rule(index: int):
 
 # ------------------------------------------------------------------ secure Windows agents
 def agents_view() -> dict:
-    """What Settings → Windows agents shows, including whether the agent port is open."""
+    """What Settings → Agents shows: whether the agent port is open, every agent, and how up to date each one is."""
     view = secure.view(listener.status())
     view["stale_seconds"] = float(cfg["agents"].get("stale_minutes", 5)) * 60  # when a quiet PC counts as not reporting
+    name_of = lambda agent: store.devices[agent].name if agent in store.devices else "another one"  # noqa: E731
+    state_of = lambda agent, kind, everyone: updates.state(agent, kind, everyone[agent], everyone, name_of)  # noqa: E731
+    everyone = {**agents_of("windows"), **agents_of("mac")}
+    for pc in view["pcs"]:
+        agent = f"pc:{pc['id']}"
+        pc["agent"] = state_of(agent, pc["system"], agents_of(pc["system"])) if agent in everyone else None
+    linux = agents_of("linux")
+    view["linux"] = sorted(({"id": agent, "name": name_of(agent), "os": str(report.get("os") or "")[:80], "ip": str(report.get("ip") or "")[:45],
+                             "last_report": store.devices[agent].last_seen, "agent": state_of(agent, "linux", linux)}
+                            for agent, report in linux.items() if agent in store.devices), key=lambda row: natural_key(row["name"]))
+    view["updates"] = {"on": settings.values["agent_updates"], "by_hand": updates.by_hand()}
     return view
-
-
-async def json_object(request: Request) -> dict:
-    """The request's JSON, or a 400 if it isn't a JSON object."""
-    body = await request.json()
-    if not isinstance(body, dict):
-        raise HTTPException(400, "expected a JSON object")
-    return body
 
 
 def agent_problem(problem: AgentError) -> HTTPException:
@@ -1353,6 +1438,24 @@ async def check_recovery_code(request: Request):
     """Say whether a saved copy of the recovery code is the right one. Never reveals the code."""
     body = await json_object(request)
     return {"matches": secure.check_code(str(body.get("code", "")))}
+
+
+@app.put("/api/agents/updates")
+async def switch_agent_updates(request: Request):
+    """Let agents update themselves, or not: {"on": true}."""
+    settings.values["agent_updates"] = bool((await json_object(request)).get("on"))
+    settings.save()
+    return agents_view()
+
+
+@app.post("/api/agents/updates/again")
+async def try_agent_update_again(request: Request):
+    """Let one agent have another go at a version that didn't work: {"id": "pc:pc-1a2b3c"}."""
+    agent = str((await json_object(request)).get("id") or "")
+    if agent not in {**agents_of("windows"), **agents_of("mac"), **agents_of("linux")}:
+        raise HTTPException(404, "That agent isn't there any more. Close Settings and open it again.")
+    updates.try_again(agent)
+    return agents_view()
 
 
 @app.put("/api/agents/address")
@@ -1459,9 +1562,7 @@ async def linux_installer(request: Request):
 @app.post("/api/enrol")
 async def enrol_pc(request: Request):
     """A PC joins: it sends its one-time code and a certificate request for the key it made itself."""
-    if int(request.headers.get("content-length") or 0) > 64 * 1024:
-        raise HTTPException(413, "request too large")
-    body = await json_object(request)
+    body = await json_object(request, 64 * 1024)
     try:
         return secure.enrol(str(body.get("code", "")), body.get("csr", ""), str(body.get("hostname", "")))
     except AgentError as problem:
@@ -1573,7 +1674,7 @@ async def save_https(request: Request):
     """Switch the local HTTPS address on or off, and set the addresses its certificate covers."""
     body = await json_object(request)
     if not isinstance(body.get("enabled"), bool):
-        raise HTTPException(400, 'Send {"enabled": true, "addresses": "192.168.10.50"}.')
+        raise HTTPException(400, 'Send {"enabled": true, "addresses": "192.168.1.50"}.')
     try:
         settings.set_https(body["enabled"], body.get("addresses"))
     except ValueError as problem:

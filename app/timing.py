@@ -27,8 +27,8 @@ from .models import Device, Status
 DOWN_CHECKS = {"connection", "reachable", "agent", "reports"}
 
 # Higher is worse, so max() of these finds the worst stage. Offline is below OK
-# because it isn't a problem. The numbers from 0 up are kept in the database for the
-# 24-hour bars, so they must never change; offline is never kept there.
+# because it isn't a problem. These numbers are kept in the database for the 24-hour
+# bars, so they must never change.
 STAGE_RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3, "purple": 4, "down": 5, "offline": -1}
 
 

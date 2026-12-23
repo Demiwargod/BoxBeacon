@@ -14,7 +14,7 @@ services:
     ports:
       # The address on your network. Change BOXBEACON_PORT in .env if 8080 is already in use.
       - "${BOXBEACON_PORT:-8080}:8080"
-      # The encrypted port secure Windows agents report to. Change BOXBEACON_AGENT_PORT in .env if 8443 is in use.
+      # The encrypted port Windows and Mac agents report to. Change BOXBEACON_AGENT_PORT in .env if 8443 is in use.
       - "${BOXBEACON_AGENT_PORT:-8443}:8443"
       # The wall screen for TVs, local network only. Change BOXBEACON_WALL_PORT in .env if 8082 is in use.
       # Never point a Cloudflare tunnel or a router port-forward at it.

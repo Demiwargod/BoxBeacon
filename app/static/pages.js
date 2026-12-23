@@ -14,7 +14,10 @@
 // ------------------------------------------------------------------ Issues
 let desk = null;        // the latest list from /api/issues
 let openIssue = null;   // the issue being read, with its story
-let issueShow = "open"; // "open", "muted" or "resolved"
+let lookedFor = "";     // the number of the issue last asked for
+let issueShow = "open"; // which list is shown: "open", "muted" or "resolved"
+/** The list an issue is in. */
+const listOf = (i) => (i.status === "resolved" ? "resolved" : i.quiet ? "muted" : "open");
 
 const LEVEL_NAMES = { warn: "Warning", crit: "Critical", down: "Down" };
 /** How an issue is shown: like its device on the Overview, so a critical one left over 8 hours is purple there and here. */
@@ -33,37 +36,39 @@ PAGES.issues = {
   async load(id) {
     const [list, one] = await Promise.all([ask("GET", "/api/issues"), id ? ask("GET", `/api/issues/${encodeURIComponent(id)}`).catch(() => null) : null]);
     desk = list;
-    if (parts()[1] === id) openIssue = one;
+    if (parts()[1] !== id) return; // another was chosen while this one was on its way
+    openIssue = one;
+    // Following a link to an issue shows the list it's in. After that, the buttons decide.
+    if (one && lookedFor !== id) issueShow = listOf(one);
+    lookedFor = id;
   },
   /** The list on the left, the chosen issue on the right. On a phone, one or the other. */
   draw(id) {
     const head = `<header class="head"><div><h1>Issues</h1><p>${can.change ? "Every problem lands here. Comment on it, mute it or resolve it." : "Every problem lands here, with what's being done about it."}</p></div>${searchBox("Device, problem or number")}</header>`;
     if (!desk) return `${head}<p class="empty">Loading…</p>`;
     const groups = {
-      open: desk.issues.filter((i) => i.status === "open" && !i.quiet),
-      muted: desk.issues.filter((i) => i.status === "open" && i.quiet),
-      resolved: desk.issues.filter((i) => i.status === "resolved"),
+      open: desk.issues.filter((i) => listOf(i) === "open"),
+      muted: desk.issues.filter((i) => listOf(i) === "muted"),
+      resolved: desk.issues.filter((i) => listOf(i) === "resolved"),
     };
-    // Following a link to an issue shows the list it's in.
-    const linked = desk.issues.find((i) => String(i.id) === id);
     const button = (key, label) => `<button type="button" class="btn" data-issues="${key}" aria-pressed="${issueShow === key}">${label} <span class="muted">${groups[key].length}</span></button>`;
     const find = (i) => !searchText || `${i.id} ${i.device_name} ${i.check_name} ${i.detail} ${i.owner}`.toLowerCase().includes(searchText.toLowerCase());
     const shown = groups[issueShow].filter(find);
     const list = shown.map((i) => `<a class="issue" href="#issues/${i.id}"${String(i.id) === id ? ' aria-current="true"' : ""}>
         <span class="top"><span>${issuePill(i)}${i.returned && i.status === "open" ? pill("info", "Returned") : ""}</span><span class="s">${i.status === "open" ? lasted(i.opened) : when(i.closed)}</span></span>
         <b>${esc(i.device_name)}</b><span>${esc(issueWords(i))}</span>
-        <span class="s">${i.id} · ${esc(i.owner || "Nobody yet")}${i.comments ? ` · ${plural(i.comments, "comment")}` : ""}${i.quiet ? ` · quiet until ${clock(i.quiet.until)}` : ""}</span></a>`).join("");
+        <span class="s">${i.id} · ${esc(i.owner || "Nobody yet")}${i.comments ? ` · ${plural(i.comments, "comment")}` : ""}${i.quiet ? ` · quiet until ${until(i.quiet.until)}` : ""}</span></a>`).join("");
     const none = searchText ? "Nothing matches." : { open: "No open issues. A problem appears here once it has lasted 2 minutes.", muted: "Nothing is muted.", resolved: "Nothing has been resolved in the last 30 days." }[issueShow];
     return `${head}<div class="chips" role="group" aria-label="Show">${button("open", "Open")}${button("muted", "Muted")}${button("resolved", "Resolved, last 30 days")}</div>
       <div class="issues${id ? " one" : ""}"><section class="box list" aria-label="Issues">${list || `<p class="empty">${none}</p>`}</section>
-      ${id ? issueDetail(linked ? openIssue : null, id) : `<section class="box empty only-large"><h2>Choose an issue</h2>Its story, comments and buttons appear here.</section>`}</div>`;
+      ${id ? issueDetail(openIssue, id) : `<section class="box empty only-large"><h2>Choose an issue</h2>Its story, comments and buttons appear here.</section>`}</div>`;
   },
 };
 
 /** One issue: what it is, its buttons, its story and a box to add to it. */
 function issueDetail(issue, id) {
   const back = `<a class="back only-small" href="#issues">${picture("back", 15)}All issues</a>`;
-  if (!issue || String(issue.id) !== id) return `<section class="box pad">${back}<p class="empty">${desk.issues.some((i) => String(i.id) === id) ? "Loading…" : "That issue isn't here any more."}</p></section>`;
+  if (!issue || String(issue.id) !== id) return `<section class="box pad">${back}<p class="empty">${lookedFor === id ? "That issue isn't here any more." : "Loading…"}</p></section>`;
   const open = issue.status === "open", device = state.devices.find((d) => d.id === issue.device_id);
   const buttons = !can.change ? "" : open
     ? `${muteButton("issue", String(issue.id), issue.quiet)}<button type="button" class="btn primary" data-issue-do="resolve">Resolve</button>`
@@ -140,7 +145,7 @@ PAGES.maintenance = {
     const head = `<header class="head"><div><h1>Maintenance</h1><p>Planned work and mutes. Checks carry on; only the alerts stop.</p></div>${button}</header>`;
     if (!plan) return `${head}<p class="empty">Loading…</p>`;
     const rows = plan.windows.map((w) => `<tr><th scope="row"><i class="swatch" style="background:${shade(w.id)[0]}"></i>${esc(w.name)}</th><td>${esc(w.covers.join(", "))}</td><td>${esc(w.when)}</td>
-        <td class="nowrap">${w.on_until ? pill("info", `On until ${clock(w.on_until)}`) : w.next ? new Date(w.next * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : "Finished"}</td>
+        <td class="nowrap">${w.on_until ? pill("info", `On until ${until(w.on_until)}`) : w.next ? new Date(w.next * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : "Finished"}</td>
         <td class="r">${can.change ? `<button type="button" class="text" data-plan="${esc(w.id)}" aria-label="Change ${esc(w.name)}">Change</button>` : ""}</td></tr>`).join("");
     const planned = rows ? `<div class="scroll"><table style="min-width:680px"><thead><tr><th scope="col">Name</th><th scope="col">Covers</th><th scope="col">When</th><th scope="col">Next</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<p class="empty">Nothing planned. ${can.change ? "Press Plan maintenance to add backups, updates or anything else that would set off alerts." : ""}</p>`;
@@ -164,7 +169,7 @@ FORMS.mute = async (form) => {
   if (!form.what.value) throw new Error("Choose what to mute first.");
   const cut = form.what.value.indexOf(":"), hours = Number(form.hours.value);
   await ask("POST", "/api/mutes", { kind: form.what.value.slice(0, cut), id: form.what.value.slice(cut + 1), hours, note: form.note.value });
-  say(`Muted until ${clock(Date.now() / 1000 + hours * 3600)}`);
+  say(`Muted until ${until(Date.now() / 1000 + hours * 3600)}`);
   delete form.dataset.changed;
   refresh();
   loadPage();

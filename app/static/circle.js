@@ -40,6 +40,16 @@ function clock(ts) {
     : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
+/** A time still to come: "21:40", "06:00 tomorrow", "Fri 06:00", or "3 Jan, 06:00" once it's a week away. */
+function until(ts) {
+  const then = new Date(ts * 1000), midnight = (d) => new Date(d).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(then) - midnight(Date.now())) / 86400000);
+  const time = then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (days <= 0) return time;
+  if (days === 1) return `${time} tomorrow`;
+  return days < 7 ? `${then.toLocaleDateString([], { weekday: "short" })} ${time}` : `${then.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
 // ------------------------------------------------------------------ the circle
 /** A number from text, always the same for the same text: places each bubble in its own spot. */
 function hashOf(text) {
@@ -59,6 +69,27 @@ function seeded(seed) {
 }
 
 /**
+ * Where the bubbles of the devices that are down go, in the middle: [their size, [x, y] for each].
+ * Up to 6 make one ring. More than that (a switch with a whole office behind it) are packed like
+ * coins round a coin: 1, then 6 round it, then 12, and get smaller if they wouldn't fit otherwise.
+ */
+function middle(count, size, R) {
+  if (count <= 6) {
+    const ring = count < 2 ? 0 : size * 1.45 / Math.sin(Math.PI / count);
+    return [size, Array.from({ length: count }, (_, i) => [ring * Math.cos(2 * Math.PI * i / count), ring * Math.sin(2 * Math.PI * i / count)])];
+  }
+  let rings = 1;
+  while (1 + 3 * rings * (rings + 1) < count) rings++;
+  // Each needs 18 more than its own width for the dashed ring round it.
+  const r = Math.max(4, Math.min(size, (R - 12 - 18 * rings) / (2 * rings + 1))), spots = [[0, 0]];
+  for (let ring = 1; spots.length < count; ring++) {
+    const here = Math.min(6 * ring, count - spots.length), out = ring * (2 * r + 18);
+    for (let i = 0; i < here; i++) spots.push([out * Math.cos(2 * Math.PI * i / here), out * Math.sin(2 * Math.PI * i / here)]);
+  }
+  return [r, spots];
+}
+
+/**
  * Where each bubble goes. Down devices go in the middle. Every other device has
  * its own fixed list of random spots and takes the first one that's free, so
  * bubbles stay put from one refresh to the next. Problems are placed first so
@@ -70,26 +101,26 @@ function layout(devices, R, idOf) {
   const down = devices.filter((d) => d.stage === "down");
   const rest = devices.filter((d) => d.stage !== "down")
     .sort((a, b) => (RANK[b.stage] >= RANK.warn) - (RANK[a.stage] >= RANK.warn) || hashOf(idOf(a)) - hashOf(idOf(b)));
-  const placed = [];
-  down.forEach((d, i) => {
-    const r = base * d.scale;
-    // Spread several down devices round the middle, far enough apart that their rings don't touch.
-    const ring = down.length === 1 ? 0 : r * 1.45 / Math.sin(Math.PI / Math.max(down.length, 2));
-    const angle = (2 * Math.PI * i) / down.length;
-    placed.push({ d, r, x: ring * Math.cos(angle), y: ring * Math.sin(angle) });
-  });
+  const [size, spots] = middle(down.length, base * (down[0]?.scale || 1), R);
+  const placed = down.map((d, i) => ({ d, r: size, x: spots[i][0], y: spots[i][1] }));
   for (const d of rest) {
     const r = base * d.scale;
     const random = seeded(hashOf(idOf(d)));
-    let spot = null;
-    for (let tries = 0; tries < 800 && !spot; tries++) {
+    let spot = null, room = -Infinity;
+    // Take the first spot with room to spare, or the best there was when the circle is very full.
+    for (let tries = 0; tries < 800 && room < 0; tries++) {
       const angle = random() * 2 * Math.PI;
       const dist = Math.sqrt(random()) * Math.max(0, R - r - 4);
       const x = dist * Math.cos(angle), y = dist * Math.sin(angle);
-      // Leave a little more room round a down device for its flashing ring.
-      if (placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r + 2 + (p.d.stage === "down" ? 10 : 0))) spot = { x, y };
+      let here = Infinity;
+      for (const p of placed) {
+        // Leave a little more room round a down device for its flashing ring.
+        here = Math.min(here, Math.hypot(x - p.x, y - p.y) - r - p.r - 2 - (p.d.stage === "down" ? 10 : 0));
+        if (here <= room) break; // no better than one already found
+      }
+      if (here > room) { room = here; spot = { x, y }; }
     }
-    placed.push({ d, r, ...(spot || { x: 0, y: 0 }) });
+    placed.push({ d, r, ...spot });
   }
   return { placed, base };
 }

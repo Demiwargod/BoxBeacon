@@ -5,7 +5,7 @@ What it does:
     Microsoft only sends people back from its sign-in page to https://
     addresses, so signing in with Microsoft Entra on the office network needs
     Box Beacon to answer over HTTPS there too. Public certificate companies
-    won't issue a certificate for an address like 192.168.10.50, so Box Beacon
+    won't issue a certificate for an address like 192.168.1.50, so Box Beacon
     makes its own:
 
       - a small certificate authority ("Box Beacon local CA"), made once and
@@ -56,17 +56,17 @@ def check_addresses(given) -> list[str]:
         if not part:
             continue
         if ":" in part and not part.count(":") > 1:
-            raise ValueError(f"'{part}': leave the port out, just the address, e.g. 192.168.10.50.")
+            raise ValueError(f"'{part}': leave the port out, just the address, e.g. 192.168.1.50.")
         try:
             part = str(ipaddress.ip_address(part))
         except ValueError:
             if not NAME.match(part):
-                raise ValueError(f"'{part}' is not an address. Use an IP address such as 192.168.10.50 "
+                raise ValueError(f"'{part}' is not an address. Use an IP address such as 192.168.1.50 "
                                  "or a name such as boxbeacon.local.") from None
         if part not in found:
             found.append(part)
     if not found:
-        raise ValueError("Type at least one address people use to reach Box Beacon, e.g. 192.168.10.50.")
+        raise ValueError("Type at least one address people use to reach Box Beacon, e.g. 192.168.1.50.")
     if len(found) > MAX_ADDRESSES:
         raise ValueError(f"Use up to {MAX_ADDRESSES} addresses.")
     return found
@@ -162,7 +162,7 @@ class LocalCertificates:
             except ValueError:
                 names.append(x509.DNSName(address))
         cert = (x509.CertificateBuilder()
-                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, addresses[0])]))
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, addresses[0][:64])]))  # 64 letters is the most a certificate allows here
                 .issuer_name(ca_cert.subject).public_key(key.public_key())
                 .serial_number(x509.random_serial_number())
                 .not_valid_before(_now() - datetime.timedelta(minutes=5))

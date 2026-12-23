@@ -104,8 +104,7 @@ def routes(settings: Settings, history: History, certificates: Certificates, sca
     @api.post("/api/certificates/check")
     async def check_certificates():
         """Read every certificate again."""
-        certificates.found.clear()
-        await certificates.check()
+        await certificates.check(everything=True)
         return certificates_view()
 
     @api.delete("/api/certificates/{site_id}")

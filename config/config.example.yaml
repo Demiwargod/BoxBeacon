@@ -9,7 +9,8 @@ general:
 
 agents:
   token: ${AGENT_TOKEN}
-  stale_minutes: 5           # an agent that's quiet this long goes red (a PC or laptop goes grey: Offline)
+  stale_minutes: 5           # an agent that's quiet this long goes red (a PC or laptop goes grey: Offline).
+                             # One with nothing new to say checks in after two fifths of it: every 2 minutes.
 
 # [amber, red] - at or above the first number turns amber, the second red
 thresholds:

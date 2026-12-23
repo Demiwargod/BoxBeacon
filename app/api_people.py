@@ -82,7 +82,8 @@ def routes(users: Users, saved: SavedSessions, main_admin, read_json, cookie_of)
         except ValueError as why:
             raise HTTPException(400, str(why))
         if password:
-            saved.close_for(person_id)
+            mine = person_id == request.state.user.get("id")  # changing your own shouldn't sign you out of this page
+            saved.close_for(person_id, cookie_of(request) if mine else "")
         return view(request)
 
     @api.delete("/api/users/{person_id}")

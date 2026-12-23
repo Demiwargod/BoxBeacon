@@ -44,4 +44,6 @@ class WatchedCollector(PingCollector):
         if target.get("where"):
             level, words = self.certificate(target["where"])
             device.checks.append(Check("Certificate", LEVELS[level], words))
+        # Anything added from New devices can be stopped from its own page; websites are removed on the Certificates screen.
+        device.removable = not target.get("where")
         return device

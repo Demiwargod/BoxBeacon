@@ -49,6 +49,7 @@ TIMER_EVERY_MINUTES = 5
 HEALTH_WAIT_SECONDS = 5 * 60  # how long a new version gets to start answering
 BUILD_TIMEOUT_SECONDS = 45 * 60  # building on a Pi can be slow
 SERVICE_NAME = "boxbeacon-updater"
+IMAGE_LABEL = "com.demiwargods.boxbeacon"
 # The stages of an update, shown in Settings as "Step 2 of 4: Building".
 UPDATE_STEPS = ("Downloading", "Building", "Restarting", "Checking")
 FIRST_BUILD_GUESS_SECONDS = 8 * 60  # until we have timed a build on this machine
@@ -78,8 +79,12 @@ def read_env(path: Path) -> dict[str, str]:
 
 
 def time_to_check_github(last_check: float, now: float, check_now: bool) -> bool:
-    """True when it is time to ask GitHub again: hourly, or straight away on request."""
-    return check_now or now - last_check >= GITHUB_CHECK_EVERY_SECONDS
+    """True when it is time to ask GitHub again: hourly, or straight away on request.
+
+    Also when the last time is still to come: a Pi has no clock of its own, so
+    after a power cut it can be wrong for a while, by years.
+    """
+    return check_now or not 0 <= now - last_check < GITHUB_CHECK_EVERY_SECONDS
 
 
 def should_update(current: str, latest: str, auto_update: bool, update_now: bool, failed_before: str = "") -> bool:
@@ -176,6 +181,17 @@ def switch_to(tag: str, progress=lambda step, note: None) -> float:
     return build_seconds
 
 
+def clear_old_images() -> None:
+    """Delete the versions of Box Beacon this one replaced: each is up to 200 MB, and an SD card fills up.
+
+    Only images with Box Beacon's own label (see the Dockerfile) that nothing uses any more.
+    """
+    try:
+        run_command("docker", "image", "prune", "--force", "--filter", f"label={IMAGE_LABEL}")
+    except Exception as err:
+        print(f"[updater] couldn't clear the old version away ({err})")  # untidy, but nothing's wrong
+
+
 def update_to(tag: str, port: str, progress=lambda step, note: None, current: str = "") -> tuple[str, str, float]:
     """Install a release, telling `progress` about each step.
 
@@ -200,6 +216,7 @@ def update_to(tag: str, port: str, progress=lambda step, note: None, current: st
         build_seconds = switch_to(tag, progress)
         progress(4, "Checking the new version has started and is answering.")
         if wait_until_running(port, tag):
+            clear_old_images()
             return "updated", f"Updated to {tag}.", build_seconds
         problem = "it did not start answering in time"
     except Exception as err:
@@ -269,7 +286,12 @@ def run() -> int:
             except Exception:
                 pass  # only a progress note; carry on with the update
 
-        result, message, build_seconds = update_to(latest, port, progress, current)
+        try:
+            result, message, build_seconds = update_to(latest, port, progress, current)
+        except Exception as err:
+            # It never got as far as changing anything: no internet halfway through, usually. Not "failed",
+            # because that version is fine and the next visit, in a few minutes, should have another go.
+            result, message, build_seconds = "error", f"Couldn't get {latest} ({err}). Nothing was changed, and it tries again in a few minutes.", 0
         if result == "updated" and build_seconds:
             state["last_build_seconds"] = round(build_seconds)  # a better guess next time
         state["failed"] = latest if result == "failed" else ""

@@ -22,7 +22,7 @@ import time
 import httpx
 
 from ..models import Check, Device, Status
-from ..thresholds import human_uptime, metric
+from ..thresholds import human_uptime, metric, number
 from .base import Collector
 
 # Integration API (api_key) device states
@@ -55,13 +55,6 @@ LEGACY_TYPE = {"ugw": "Gateway", "uxg": "Gateway", "udm": "Gateway", "usw": "Swi
 LINKS_EVERY_SECONDS = 600  # how often to ask what's connected to what
 MAX_CLIENTS = 2000
 HEALTH = {"ok": Status.OK, "warning": Status.WARN, "error": Status.CRIT}
-
-
-def _float(value):
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 class UniFiCollector(Collector):
@@ -195,7 +188,7 @@ class UniFiCollector(Collector):
             )
             self._device_checks(
                 dev, state_text, state_status,
-                _float(st.get("cpuUtilizationPct")), _float(st.get("memoryUtilizationPct")),
+                number(st.get("cpuUtilizationPct")), number(st.get("memoryUtilizationPct")),
                 d.get("firmwareUpdatable"), d.get("firmwareVersion"),
             )
             dev.info = {
@@ -204,7 +197,7 @@ class UniFiCollector(Collector):
                     "IP": d.get("ipAddress"),
                     "MAC": d.get("macAddress"),
                     "Firmware": d.get("firmwareVersion"),
-                    "Uptime": human_uptime(st.get("uptimeSec")),
+                    "Uptime": human_uptime(number(st.get("uptimeSec"))),
                     "Load (1m)": st.get("loadAverage1Min"),
                 }.items() if v not in (None, "", "-")
             }
@@ -289,10 +282,10 @@ class UniFiCollector(Collector):
             )
             self._device_checks(
                 dev, state_text, state_status,
-                _float(sysstats.get("cpu")), _float(sysstats.get("mem")),
+                number(sysstats.get("cpu")), number(sysstats.get("mem")),
                 d.get("upgradable"), d.get("version"),
             )
-            temps = [_float(t.get("value")) for t in d.get("temperatures") or [] if _float(t.get("value"))]
+            temps = [number(t.get("value")) for t in d.get("temperatures") or [] if number(t.get("value"))]
             if temps:
                 gauge, check = metric("Temperature", max(temps), th["temp_c"], "°C")
                 dev.gauges.append(gauge)
@@ -305,7 +298,7 @@ class UniFiCollector(Collector):
                     "MAC": d.get("mac"),
                     "Firmware": d.get("version"),
                     "Clients": d.get("num_sta"),
-                    "Uptime": human_uptime(d.get("uptime")),
+                    "Uptime": human_uptime(number(d.get("uptime"))),
                 }.items() if v not in (None, "", "-")
             }
             out.append(dev)
@@ -315,7 +308,7 @@ class UniFiCollector(Collector):
         inet = Device(id=self.dev_id("internet"), name="Internet", category="network", source=self.source)
         inet.checks.append(Check("WAN", HEALTH.get(wan.get("status"), Status.UNKNOWN), wan.get("status", "unknown")))
         inet.checks.append(Check("Internet", HEALTH.get(www.get("status"), Status.UNKNOWN), www.get("status", "unknown")))
-        latency = _float(www.get("latency"))
+        latency = number(www.get("latency"))
         if latency is not None:
             gauge, check = metric("Latency", latency, th["latency_ms"], " ms", 500)
             inet.gauges.append(gauge)
@@ -326,7 +319,7 @@ class UniFiCollector(Collector):
                 "ISP": wan.get("isp_name") or wan.get("isp_organization"),
                 "Speed test down": f"{www['xput_down']:.0f} Mbps" if www.get("xput_down") else None,
                 "Speed test up": f"{www['xput_up']:.0f} Mbps" if www.get("xput_up") else None,
-                "Internet uptime": human_uptime(www.get("uptime")),
+                "Internet uptime": human_uptime(number(www.get("uptime"))),
             }.items() if v not in (None, "", "-")
         }
 

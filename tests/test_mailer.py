@@ -8,6 +8,7 @@ down what they were given.
 import asyncio
 import json
 import smtplib
+import socket
 import sqlite3
 
 import httpx
@@ -145,12 +146,28 @@ def test_smtp_encrypts_before_the_password_goes():
 @pytest.mark.parametrize("fail, words, did", [
     ({"starttls": smtplib.SMTPNotSupportedError()}, "encryption", ["starttls"]),
     ({"login": smtplib.SMTPAuthenticationError(535, b"no")}, "username or password", ["starttls", "login"]),
-    ({"send": smtplib.SMTPSenderRefused(550, b"no", "x")}, "won't send from", ["starttls", "login", "send"])])
+    ({"send": smtplib.SMTPSenderRefused(550, b"no", "x")}, "won't send from", ["starttls", "login", "send"]),
+    ({"send": smtplib.SMTPRecipientsRefused({"ops@example.com": (550, b"5.1.1 No such user.")})}, "It said: 550 5.1.1 No such user. Most",
+     ["starttls", "login", "send"]),
+    ({"send": smtplib.SMTPDataError(554, b"Message rejected:\n address is not verified")}, "It said: 554 Message rejected: address is not verified",
+     ["starttls", "login", "send"]),
+    ({"starttls": smtplib.SMTPServerDisconnected("Connection unexpectedly closed")}, "it hung up", ["starttls"])])
 def test_smtp_refusals_are_explained_and_nothing_goes_unencrypted(fail, words, did):
     server = FakeServer(fail)
     with pytest.raises(MailProblem, match=words):
         send_smtp(SMTP, "ops@example.com", "x", "x", "x", lambda host, port: server)
     assert server.did == did
+
+
+@pytest.mark.parametrize("problem, words", [
+    (ConnectionRefusedError(111, "refused"), "it refused the connection"), (TimeoutError("timed out"), "it didn't answer in time"),
+    (socket.gaierror(-2, "Name or service not known"), "no server has that name"), (OSError(101, "Network is unreachable"), "nothing answered")])
+def test_a_mail_server_that_cant_be_reached_is_said_plainly(problem, words):
+    def connect(host, port):
+        raise problem
+    with pytest.raises(MailProblem, match=f"mail.example.com on port 587: {words}. Check") as said:
+        send_smtp(SMTP, "ops@example.com", "x", "x", "x", connect)
+    assert said.value.worth_retrying
 
 
 # ------------------------------------------------------------------ the outbox

@@ -1,5 +1,5 @@
 """
-The encrypted door that Windows agents report through.
+The encrypted door that Windows and Mac agents report through.
 
 What it does:
     Listens on its own port (8443 unless changed) using mutual TLS: Box Beacon
@@ -10,7 +10,7 @@ What it does:
 
     Routes on this port (nothing else is served here):
         GET  /v1/hello    the PC checks the connection works
-        POST /v1/report   the PC sends its hardware readings
+        POST /v1/report   the PC sends its hardware readings, or only what has changed since last time
         POST /v1/renew    the PC asks for a new certificate before its old one runs out
 
 What uses it: app/main.py starts and stops it.
@@ -21,7 +21,6 @@ certificate files made by app/secure_agents.py.
 from __future__ import annotations
 
 import asyncio
-import json
 import ssl
 import time
 
@@ -30,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Request
 from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.server import ServerState
 
+from .incoming import json_object
 from .secure_agents import AgentError, SecureAgents
 
 MAX_REPORT_BYTES = 256 * 1024
@@ -58,7 +58,11 @@ class CertificateProtocol(H11Protocol):
 
 
 def build_app(secure: SecureAgents, on_report) -> FastAPI:
-    """The small web app behind the agent port. `on_report(pc, payload, received)` stores a report."""
+    """The small web app behind the agent port.
+
+    `on_report(pc, message, received)` keeps a report and gives the answer for
+    the PC, or None if the message only holds changes to a report it hasn't got.
+    """
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     def which_pc(request: Request) -> dict:
@@ -68,21 +72,6 @@ def build_app(secure: SecureAgents, on_report) -> FastAPI:
             return secure.who_is(certificate)
         except AgentError as problem:
             raise HTTPException(problem.status, str(problem))
-
-    async def json_body(request: Request) -> dict:
-        """The request's JSON, refusing anything too big or not a JSON object."""
-        if int(request.headers.get("content-length") or 0) > MAX_REPORT_BYTES:
-            raise HTTPException(413, "report too large")
-        body = await request.body()
-        if len(body) > MAX_REPORT_BYTES:
-            raise HTTPException(413, "report too large")
-        try:
-            payload = json.loads(body)
-        except ValueError:
-            raise HTTPException(400, "expected JSON")
-        if not isinstance(payload, dict):
-            raise HTTPException(400, "expected a JSON object")
-        return payload
 
     @api.get("/v1/hello")
     async def hello(request: Request):
@@ -94,16 +83,18 @@ def build_app(secure: SecureAgents, on_report) -> FastAPI:
     async def report(request: Request):
         """A PC's hardware readings. Tells the PC when to renew its certificate."""
         pc = which_pc(request)
-        payload = await json_body(request)
+        message = await json_object(request, MAX_REPORT_BYTES)
         received = time.time()
-        status = on_report(pc, payload, received)
-        return {"ok": True, "status": status, "renew": secure.renew_due(pc, received)}
+        answer = on_report(pc, message, received)
+        if answer is None:
+            raise HTTPException(409, "Send a full report.")
+        return {"ok": True, "renew": secure.renew_due(pc, received), **answer}
 
     @api.post("/v1/renew")
     async def renew(request: Request):
         """A new certificate for a PC that is already trusted."""
         pc = which_pc(request)
-        payload = await json_body(request)
+        payload = await json_object(request, MAX_REPORT_BYTES)
         try:
             return {"certificate": secure.renew(pc, payload.get("csr", ""))}
         except AgentError as problem:
@@ -117,6 +108,10 @@ def make_ssl_context(secure: SecureAgents) -> ssl.SSLContext:
     cert_file, key_file, ca_file = secure.server_certificate_files()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
+    # Tickets let a program that comes straight back skip a step. Agents start afresh each time and
+    # throw them away, so leaving them out makes every report about a fifth smaller.
+    context.options |= ssl.OP_NO_TICKET
+    context.num_tickets = 0
     context.load_cert_chain(cert_file, key_file)
     context.load_verify_locations(cafile=str(ca_file))
     context.verify_mode = ssl.CERT_REQUIRED
@@ -137,6 +132,7 @@ class AgentListener:
         self.server: asyncio.base_events.Server | None = None
         self.state = ServerState()
         self.problem = ""
+        self.turn = asyncio.Lock()  # one change at a time, as in app/port_listener.py
 
     @property
     def running(self) -> bool:
@@ -148,7 +144,17 @@ class AgentListener:
 
     async def start(self) -> None:
         """Open the agent port, if secure agents are set up. Problems are kept, not raised."""
-        await self.stop()
+        async with self.turn:
+            await self._close()
+            await self._open()
+
+    async def stop(self) -> None:
+        """Close the agent port and any open connections."""
+        async with self.turn:
+            await self._close()
+
+    async def _open(self) -> None:
+        """The opening itself."""
         if not self.secure.is_set_up:
             self.problem = ""
             return
@@ -173,8 +179,8 @@ class AgentListener:
             self.problem = f"The agent certificates couldn't be loaded ({problem}). Use Start over in Settings."
             print(f"[agents] {self.problem}")
 
-    async def stop(self) -> None:
-        """Close the agent port and any open connections."""
+    async def _close(self) -> None:
+        """The closing itself."""
         if self.server is None:
             return
         self.server.close()

@@ -1,9 +1,8 @@
 """
 Tests for updater/boxbeacon_update.py - the decisions it makes.
 
-Running git and Docker is checked by hand in Test 2 (dev release checklist);
-these tests cover the choices: when to ask GitHub, when to update, and when
-not to.
+Running git and Docker is tried on a real Raspberry Pi. These tests cover the
+choices: when to ask GitHub, when to update, and when not to.
 
 What it needs: nothing; no network, git or Docker is used.
 """
@@ -25,6 +24,11 @@ HOUR = 60 * 60
 def test_github_is_asked_hourly():
     assert updater.time_to_check_github(last_check=0, now=HOUR, check_now=False) is True
     assert updater.time_to_check_github(last_check=HOUR, now=HOUR + 59 * 60, check_now=False) is False
+
+
+def test_a_clock_that_was_wrong_does_not_stop_the_checks():
+    """After a power cut a Pi can think it's another year until it has asked the internet."""
+    assert updater.time_to_check_github(last_check=HOUR * 24 * 365, now=HOUR, check_now=False) is True
 
 
 def test_check_now_asks_github_straight_away():
@@ -79,6 +83,47 @@ def test_failed_update_says_it_is_going_back(monkeypatch):
     state, message, _ = updater.update_to("v9.9.9", "8080", lambda step, note: notes.append(note))
     assert state == "failed"
     assert "Going back" in notes[-1] or "Going back" in " ".join(notes)
+
+
+def test_the_version_it_replaced_is_cleared_away(monkeypatch):
+    """Each one left behind is up to 200 MB on an SD card."""
+    commands = []
+    monkeypatch.setattr(updater, "run_command", lambda *command, timeout=300: commands.append(command) or "")
+    monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "version_inside", lambda tag: tag.lstrip("v"))
+    monkeypatch.setattr(updater, "wait_until_running", lambda port, version: True)
+    updater.update_to("v9.9.9", "8080")
+    # Only Box Beacon's own, by the label its Dockerfile gives it.
+    assert commands[-1] == ("docker", "image", "prune", "--force", "--filter", f"label={updater.IMAGE_LABEL}")
+    assert f"\nLABEL {updater.IMAGE_LABEL}=" in (SCRIPT.parent.parent / "Dockerfile").read_text()
+
+
+def test_no_internet_halfway_through_is_told_and_tried_again(monkeypatch, tmp_path):
+    """The download failing used to stop the updater dead, and Settings said "Step 1 of 4" for ever."""
+    told = []
+
+    def dashboard(_port, _token, method, _path, body=None):
+        """Answer as the dashboard would."""
+        if method == "GET":
+            return {"version": "1.0.0", "auto_update": True, "check_now": False, "update_now": False}
+        told.append(body)
+        return {}
+
+    def fetch_fails(*command, timeout=300):
+        """git can't reach GitHub."""
+        if "fetch" in command:
+            raise RuntimeError("git fetch --tags failed: Could not resolve host: github.com")
+        return ""
+
+    (tmp_path / ".env").write_text("AGENT_TOKEN=abc\n")
+    monkeypatch.setattr(updater, "FOLDER", tmp_path)
+    monkeypatch.setattr(updater, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(updater, "newest_release", lambda: ("v2.0.0", "https://example.com"))
+    monkeypatch.setattr(updater, "call_dashboard", dashboard)
+    monkeypatch.setattr(updater, "run_command", fetch_fails)
+    assert updater.run() == 1
+    assert told[-1]["state"] == "error" and "tries again" in told[-1]["message"] and "Could not resolve host" in told[-1]["message"]
+    assert updater.read_state()["failed"] == ""  # the version itself is fine, so the next visit has another go
 
 
 def test_edited_files_stop_the_update_before_any_step(monkeypatch):

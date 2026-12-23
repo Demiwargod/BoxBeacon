@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .cloud_common import CloudProblem, Costs, Place, day_of, json_of
+from .cloud_common import CloudProblem, Costs, Place, all_of, day_of, json_of, some_of
 
 LOGIN = "https://login.microsoftonline.com"
 AZURE = "https://management.azure.com"
@@ -121,34 +121,50 @@ class Azure:
         """
         now = now or time.time()
         await self.sign_in()
-        accounts = []
-        for sub, name in (await self.subscriptions()).items():
-            for item in await self.pages(f"{AZURE}/subscriptions/{quote(sub)}/providers/Microsoft.Storage/storageAccounts"
-                                         "?api-version=2023-05-01", "Monitoring Reader"):
+        accounts, closed, refused = [], [], None  # closed: the names that said no; refused: the last reason given
+        subscriptions = await self.subscriptions()
+        for sub, name in subscriptions.items():
+            try:
+                items = await self.pages(f"{AZURE}/subscriptions/{quote(sub)}/providers/Microsoft.Storage/storageAccounts"
+                                         "?api-version=2023-05-01", "Monitoring Reader")
+            except CloudProblem as problem:
+                if not problem.refused:
+                    raise
+                closed.append(name)
+                refused = problem
+                continue
+            for item in items:
                 if item.get("id") and item.get("kind") not in NO_BLOBS:
                     group = str(item["id"]).split("/")[4] if str(item["id"]).count("/") >= 8 else ""
                     accounts.append(Place(key=str(item["id"]).lower(), name=str(item.get("name") or "?"),
                                           where=str(item.get("location") or ""), note=", ".join(filter(None, (group, name)))))
         accounts = accounts[:MAX_PLACES]
 
-        async def fill(place: Place) -> str:
-            """Read one account's sizes into `place`. Returns its name if it couldn't be."""
+        async def fill(place: Place) -> CloudProblem | None:
+            """Read one account's sizes into `place`, or say why they couldn't be read."""
             try:
                 if newest.get(place.key, 0) < day_of(now - 86400):
                     place.days.update(await self._sizes(place.key, now - 31 * 86400, now, "P1D", place))
-                latest = await self._sizes(place.key, now - 2 * 86400, now, "PT1H", place)
-                place.days.update(latest)
-                return ""
+                place.days.update(await self._sizes(place.key, now - 2 * 86400, now, "PT1H", place))
+                return None
             except CloudProblem as problem:
-                if problem.refused:
-                    raise
-                return place.name
+                return problem
 
-        missed = [name for name in await asyncio.gather(*(fill(place) for place in accounts)) if name]
-        if missed and len(missed) == len(accounts):
-            raise CloudProblem("Azure didn't give any sizes this time. It will be tried again.")
-        note = f"Couldn't read {', '.join(missed[:3])}{' and more' if len(missed) > 3 else ''} this time." if missed else ""
-        return accounts, note
+        missed, open_subscriptions = [], len(subscriptions) - len(closed)
+        answers = await all_of(fill(place) for place in accounts)
+        for place, problem in zip(accounts, answers):
+            if problem and problem.refused:
+                closed.append(place.name)
+                refused = problem
+            elif problem:
+                missed.append(place.name)
+        # One that says no, a locked-down one say, mustn't hide the others. Only when nothing at all could be read is it a problem.
+        if (accounts and all(answers)) or not open_subscriptions:
+            raise refused or CloudProblem("Azure didn't give any sizes this time. It will be tried again.")
+        notes = [f"Couldn't read {some_of(missed)} this time."] if missed else []
+        if closed:
+            notes.append(f"The app isn't allowed to read {some_of(closed)}: give it the Monitoring Reader role there too.")
+        return accounts, " ".join(notes)
 
     async def _sizes(self, account: str, since: float, until: float, step: str, place: Place) -> dict[int, dict]:
         """An account's size on each day: {20261223: {"tiers": {"Hot": bytes}, "files": 1234}}. Later readings win."""

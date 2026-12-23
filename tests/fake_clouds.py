@@ -36,6 +36,8 @@ class FakeClouds:
         """`now` is the time the pretend clouds think it is."""
         self.now, self.asked = now, []
         self.no_roles = self.no_costs = self.busy_once = self.pre_tax_only = self.offline = False
+        self.locked_account = self.locked_sub = False     # a second Azure account, or a second subscription, that says no
+        self.locked_region = ""                           # an AWS region the company has closed off
         self.gb = 1180.0          # how much is in the Azure account now
         self.aws_day = int(now // 86400 * 86400) - 86400  # the newest day AWS has measured
         self.daily_cost = 6.5
@@ -67,10 +69,14 @@ class FakeClouds:
             self.busy_once = False
             return httpx.Response(429, headers={"x-ms-ratelimit-microsoft.costmanagement-entity-retry-after": "0"}, json={})
         if path == "/subscriptions":
-            return httpx.Response(200, json={"value": [] if self.no_roles else [{"subscriptionId": SUB, "displayName": "Company", "state": "Enabled"}]})
+            more = [{"subscriptionId": SUB.replace("1", "2"), "displayName": "Payroll", "state": "Enabled"}] if self.locked_sub else []
+            return httpx.Response(200, json={"value": [] if self.no_roles else [{"subscriptionId": SUB, "displayName": "Company", "state": "Enabled"}, *more]})
+        if "000000000002/" in path or "/hr-files/" in path:
+            return httpx.Response(403, json={"error": {"code": "AuthorizationFailed"}})
         if path.endswith("/providers/Microsoft.Storage/storageAccounts"):
             if "page" not in query:  # two pages, to check the second is fetched
-                return httpx.Response(200, json={"value": [{"id": ACCOUNT, "name": "companybackups", "location": "uksouth", "kind": "StorageV2"}],
+                more = [{"id": ACCOUNT.replace("companybackups", "hr-files"), "name": "hr-files", "location": "uksouth", "kind": "StorageV2"}] if self.locked_account else []
+                return httpx.Response(200, json={"value": [{"id": ACCOUNT, "name": "companybackups", "location": "uksouth", "kind": "StorageV2"}, *more],
                                                  "nextLink": f"https://management.azure.com{path}?page=2"})
             return httpx.Response(200, json={"value": [{"id": ACCOUNT.replace("companybackups", "shares"), "name": "shares", "location": "uksouth", "kind": "FileStorage"}]})
         if path.endswith("/providers/Microsoft.Insights/metrics"):
@@ -127,6 +133,8 @@ class FakeClouds:
             return self.aws_costs(json.loads(request.content))
         form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
         assert host == f"monitoring.{region}.amazonaws.com" and form["Version"] == "2010-08-01" and form["Namespace"] == "AWS/S3"
+        if region == self.locked_region:
+            return httpx.Response(403, text="<ErrorResponse><Error><Code>AccessDenied</Code></Error></ErrorResponse>")
         if form["Action"] == "ListMetrics":
             kinds = {"BucketSizeBytes": ["StandardStorage", "StandardIAStorage", "StandardIASizeOverhead"], "NumberOfObjects": ["AllStorageTypes"]}[form["MetricName"]]
             members = "".join(f"<member><Dimensions><member><Name>StorageType</Name><Value>{k}</Value></member><member><Name>BucketName</Name>"

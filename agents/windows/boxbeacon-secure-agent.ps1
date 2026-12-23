@@ -8,22 +8,29 @@
     -Install    makes this PC's own key (kept in its security chip when it has
                 one, and never sent anywhere), asks Box Beacon to sign a
                 certificate for it using the one-time code, checks Box Beacon's
-                fingerprint, then sets up a Scheduled Task that reports every minute.
-    (no switch) collects the hardware readings and sends one report. Renews this
-                PC's certificate by itself when Box Beacon says it's due.
+                fingerprint, then sets up a Scheduled Task that runs this every minute.
+    (no switch) reads how this PC is doing. It sends everything once, and from
+                then on only speaks when something has changed, or every couple of
+                minutes to say it's still there. Whatever it doesn't mention is
+                as it was. Renews this PC's certificate when Box Beacon says
+                it's due.
     -Print      shows the report it would send, without sending it.
     -Uninstall  removes the task, this PC's certificate and key, and the files.
 
-  What uses it: the one line from Box Beacon's Settings -> Windows agents
-  downloads it and runs it with -Install. After that the Scheduled Task
-  "Box Beacon Secure Agent" runs it every minute, as SYSTEM.
+  It can't be told to do anything, with one exception: fetching a newer version
+  of itself, and then only from Box Beacon's official releases. See "keeping
+  itself up to date" below.
+
+  What uses it: the one line from Box Beacon's Settings -> Agents downloads it
+  and runs it with -Install. After that the Scheduled Task "Box Beacon Secure
+  Agent" runs it every minute, as SYSTEM.
 
   What it needs: Windows 10 or 11 (or Windows Server 2016 or later) with the
   built-in Windows PowerShell 5.1. Administrator rights to install. Nothing to download.
 
 .EXAMPLE
   # Normally you paste the line from Settings instead; it fills all of these in.
-  powershell -ExecutionPolicy Bypass -File .\boxbeacon-secure-agent.ps1 -Install -Server http://192.168.10.117:8090 -Code 418-207-935 -Fingerprint 'AB12 CD34 ...'
+  powershell -ExecutionPolicy Bypass -File .\boxbeacon-secure-agent.ps1 -Install -Server http://192.168.1.50:8080 -Code 418-207-935 -Fingerprint 'AB12 CD34 ...'
 #>
 [CmdletBinding()]
 param(
@@ -36,10 +43,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.1.2'
+$Version = '2.0.0'
 $TaskName = 'Box Beacon Secure Agent'
 $InstallDir = Join-Path $env:ProgramData 'BoxBeacon\SecureAgent'
+$Program = Join-Path $InstallDir 'boxbeacon-secure-agent.ps1'
 $ConfigFile = Join-Path $InstallDir 'config.json'
+$KnownFile = Join-Path $InstallDir 'known.json'              # what Box Beacon already knows
+$ProblemFile = Join-Path $InstallDir 'update-problem.json'   # why the last new version didn't work
 $LogFile = Join-Path $InstallDir 'agent.log'
 # Box Beacon only accepts TLS 1.2 or newer; Windows PowerShell 5.1 needs telling to use it.
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -212,7 +222,7 @@ function Install-SignedCertificate {
 # ------------------------------------------------------------------ talking to Box Beacon
 function Get-AgentConfig {
     <# The settings saved at install: where to report, this PC's certificate, and Box Beacon's fingerprint. #>
-    if (-not (Test-Path $ConfigFile)) { throw 'This PC is not set up yet. Run the install line from Box Beacon Settings -> Windows agents.' }
+    if (-not (Test-Path $ConfigFile)) { throw 'This PC is not set up yet. Run the install line from Box Beacon Settings -> Agents.' }
     return Get-Content $ConfigFile -Raw | ConvertFrom-Json
 }
 
@@ -269,39 +279,50 @@ function Invoke-BoxBeacon {
 }
 
 # ------------------------------------------------------------------ hardware readings
+function Get-Safely {
+    <# One reading, or nothing when Windows won't give it on this PC. That mustn't cost the rest of the report. #>
+    param([scriptblock]$Read)
+    try { & $Read } catch { }
+}
+
 function Get-HardwareReport {
     <# Raw readings only: Box Beacon decides what is OK, amber or red. Anything Windows won't say is left out. #>
-    $os = Get-CimInstance Win32_OperatingSystem
-    $cs = Get-CimInstance Win32_ComputerSystem
-    $processors = @(Get-CimInstance Win32_Processor)
+    $os = Get-Safely { Get-CimInstance Win32_OperatingSystem }
+    $cs = Get-Safely { Get-CimInstance Win32_ComputerSystem }
+    $processors = @(Get-Safely { Get-CimInstance Win32_Processor })
+    $load = Get-Safely { ($processors | Measure-Object -Property LoadPercentage -Average).Average }
+    $memory = Get-Safely {
+        @{ used_percent = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize), 1); total_bytes = [int64]$cs.TotalPhysicalMemory }
+    }
 
     # CPU temperature: many PCs report it through ACPI, in tenths of a degree above absolute zero.
-    $cpuTemp = $null
-    try {
-        $zones = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop)
+    $cpuTemp = Get-Safely {
+        $zones = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature)
         $readings = @($zones | ForEach-Object { ($_.CurrentTemperature / 10) - 273.15 } | Where-Object { $_ -gt 5 -and $_ -lt 125 })
-        if ($readings.Count) { $cpuTemp = [math]::Round(($readings | Measure-Object -Maximum).Maximum, 1) }
-    } catch { }
+        if ($readings.Count) { [math]::Round(($readings | Measure-Object -Maximum).Maximum, 1) }
+    }
 
     # Graphics: names from Windows; load is the busiest card's 3D engine, from Windows' own counters.
-    $gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Remote Display|Mirror' } |
-        Select-Object -First 4 | ForEach-Object { @{ name = $_.Name } })
-    $gpuLoad = $null
-    try {
-        $samples = (Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage' -ErrorAction Stop).CounterSamples
+    $gpus = @(Get-Safely {
+        Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Remote Display|Mirror' } |
+            Select-Object -First 4 | ForEach-Object { @{ name = $_.Name } }
+    })
+    $gpuLoad = Get-Safely {
+        $samples = (Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage').CounterSamples
         $byCard = $samples | Group-Object { if ($_.InstanceName -match 'luid_\w+_\w+') { $Matches[0] } else { 'card' } }
         $busiest = ($byCard | ForEach-Object { ($_.Group | Measure-Object -Property CookedValue -Sum).Sum } | Measure-Object -Maximum).Maximum
-        if ($null -ne $busiest) { $gpuLoad = [math]::Round([math]::Min($busiest, 100), 1) }
-    } catch { }
+        if ($null -ne $busiest) { [math]::Round([math]::Min($busiest, 100), 1) }
+    }
 
-    $volumes = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } | ForEach-Object {
-        @{ mount = $_.DeviceID; used_percent = [math]::Round(100 * (1 - $_.FreeSpace / $_.Size), 1); total_bytes = [int64]$_.Size }
+    $volumes = @(Get-Safely {
+        Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } | ForEach-Object {
+            @{ mount = $_.DeviceID; used_percent = [math]::Round(100 * (1 - $_.FreeSpace / $_.Size), 1); total_bytes = [int64]$_.Size }
+        }
     })
 
     # Physical drives: Windows' own health verdict, plus wear and temperature where the drive reports them.
-    $disks = @()
-    try {
-        $disks = @(Get-PhysicalDisk | Select-Object -First 16 | ForEach-Object {
+    $disks = @(Get-Safely {
+        Get-PhysicalDisk | Select-Object -First 16 | ForEach-Object {
             $reliability = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
             @{
                 name         = $_.FriendlyName
@@ -310,51 +331,56 @@ function Get-HardwareReport {
                 wear_percent = if ($reliability -and $null -ne $reliability.Wear) { [int]$reliability.Wear } else { $null }
                 temp_c       = if ($reliability -and $reliability.Temperature) { [int]$reliability.Temperature } else { $null }
             }
-        })
-    } catch { }
+        }
+    })
 
     # Battery (laptops): how much it holds now compared with when new, and its charge cycles.
     $battery = $null
-    $cell = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cell = Get-Safely { Get-CimInstance Win32_Battery | Select-Object -First 1 }
     if ($cell) {
         $battery = @{ charge_percent = $cell.EstimatedChargeRemaining; plugged_in = ($cell.BatteryStatus -eq 2) }
-        try {
-            $full = (Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -ErrorAction Stop | Select-Object -First 1).FullChargedCapacity
-            $design = (Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -ErrorAction Stop | Select-Object -First 1).DesignedCapacity
-            if ($full -and $design) { $battery.health_percent = [math]::Round(100 * $full / $design, 1) }
-            $cycles = (Get-CimInstance -Namespace root/wmi -ClassName BatteryCycleCount -ErrorAction Stop | Select-Object -First 1).CycleCount
-            if ($cycles) { $battery.cycles = $cycles }
-        } catch { }
+        $full = Get-Safely { (Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity | Select-Object -First 1).FullChargedCapacity }
+        $design = Get-Safely { (Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData | Select-Object -First 1).DesignedCapacity }
+        if ($full -and $design) { $battery.health_percent = [math]::Round(100 * $full / $design, 1) }
+        $cycles = Get-Safely { (Get-CimInstance -Namespace root/wmi -ClassName BatteryCycleCount | Select-Object -First 1).CycleCount }
+        if ($cycles) { $battery.cycles = $cycles }
     }
 
     # Network adapters that are connected: their speed, and errors since Windows started.
-    $network = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 8 | ForEach-Object {
-        $stats = Get-NetAdapterStatistics -Name $_.Name -ErrorAction SilentlyContinue
-        @{
-            name       = $_.Name
-            speed_mbps = [math]::Round($_.Speed / 1000000)
-            errors     = if ($stats) { [int64]$stats.ReceivedPacketErrors + [int64]$stats.OutboundPacketErrors } else { 0 }
+    $network = @(Get-Safely {
+        Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 8 | ForEach-Object {
+            $stats = Get-NetAdapterStatistics -Name $_.Name -ErrorAction SilentlyContinue
+            @{
+                name       = $_.Name
+                speed_mbps = [math]::Round($_.Speed / 1000000)
+                errors     = if ($stats) { [int64]$stats.ReceivedPacketErrors + [int64]$stats.OutboundPacketErrors } else { 0 }
+            }
         }
     })
+
+    # This PC's address, on the connection that leads out of the office. (Get-NetIPConfiguration would
+    # say it in one go, but on some PCs it trips over the network adapters and gives an error instead.)
+    $ip = Get-Safely {
+        $way = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+        (Get-NetIPAddress -InterfaceIndex $way.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress
+    }
 
     $reasons = @()
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reasons += 'Windows Update' }
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reasons += 'Windows features or updates' }
 
-    $ip = (Get-NetIPConfiguration -ErrorAction SilentlyContinue |
-           Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
-           Select-Object -First 1).IPv4Address.IPAddress
-
     return @{
         agent_version    = "secure $Version"
+        can_update       = $true
+        update_problem   = Get-UpdateProblem
         hostname         = $env:COMPUTERNAME
-        os               = "$($os.Caption) ($($os.Version))"
+        os               = if ($os) { "$($os.Caption) ($($os.Version))" } else { 'Windows' }
         model            = "$($cs.Manufacturer) $($cs.Model)".Trim()
         cpu_name         = ($processors | Select-Object -First 1).Name
         ip               = $ip
-        uptime_s         = [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds
-        cpu              = @{ load_percent = ($processors | Measure-Object -Property LoadPercentage -Average).Average; temp_c = $cpuTemp }
-        memory           = @{ used_percent = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize), 1); total_bytes = [int64]$cs.TotalPhysicalMemory }
+        uptime_s         = Get-Safely { [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds }
+        cpu              = @{ load_percent = $load; temp_c = $cpuTemp }
+        memory           = $memory
         gpus             = $gpus
         gpu_load_percent = $gpuLoad
         volumes          = $volumes
@@ -366,12 +392,242 @@ function Get-HardwareReport {
     }
 }
 
+# ------------------------------------------------------------------ saying only what's new
+$High = 70           # a number this high...
+$MovedALot = 10      # ...that has moved this much is worth saying at once
+$FullEvery = 3600    # everything is sent once an hour anyway, in case something was missed
+# These change all the time and never matter much, so they go along with the next message.
+$CanWait = 'uptime_s', 'charge_percent', 'speed_mbps', 'errors'
+
+function Get-Now {
+    <# The time as one number, in seconds, so times are easy to compare. #>
+    return [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+}
+
+function Get-Readings {
+    <# Every reading in a report by itself: 'cpu.load_percent' = 7, 'volumes.0.mount' = 'C:'. #>
+    param($Value, [string]$Name = '', [hashtable]$Into = @{})
+    if ($Value -is [Management.Automation.PSCustomObject]) {
+        foreach ($part in $Value.PSObject.Properties) { Get-Readings $part.Value ("$Name.$($part.Name)".TrimStart('.')) $Into | Out-Null }
+    } elseif ($Value -is [array]) {
+        for ($n = 0; $n -lt $Value.Count; $n++) { Get-Readings $Value[$n] "$Name.$n" $Into | Out-Null }
+    } else {
+        $Into[$Name] = $Value
+    }
+    return $Into
+}
+
+function Test-Number {
+    <# True for a number. True and False count as numbers in PowerShell, and they aren't here. #>
+    param($Value)
+    return ($Value -is [ValueType]) -and ($Value -isnot [bool])
+}
+
+function Test-WorthSaying {
+    <#
+      True if something has changed that Box Beacon should hear about at once.
+      Most numbers wobble all day long, and those can wait for the next sign of life, a couple of
+      minutes away at most. One that's high and has moved a lot can't wait, and nor can anything
+      that isn't a number: a drive's health, say.
+    #>
+    param([hashtable]$Before, [hashtable]$Now)
+    foreach ($name in (@($Before.Keys) + @($Now.Keys) | Select-Object -Unique)) {
+        $old = $Before[$name]
+        $new = $Now[$name]
+        if ("$old" -eq "$new" -or $CanWait -contains ($name -split '\.')[-1]) { continue }
+        $oldIsNumber = Test-Number $old
+        $newIsNumber = Test-Number $new
+        if ($oldIsNumber -and $newIsNumber) {
+            if ([math]::Max([double]$old, [double]$new) -ge $High -and [math]::Abs([double]$new - [double]$old) -ge $MovedALot) { return $true }
+        } elseif (-not ($oldIsNumber -and $null -eq $new) -and -not ($newIsNumber -and $null -eq $old)) {
+            return $true    # anything but a sensor that comes and goes
+        }
+    }
+    return $false
+}
+
+function Get-Known {
+    <# What Box Beacon already knows: the last report it has, its receipt for that, and when it was last spoken to. #>
+    try {
+        $known = Get-Content $KnownFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($known.receipt -and $known.report -and (Test-Number $known.spoke) -and (Test-Number $known.full_at) -and (Test-Number $known.quiet)) { return $known }
+    } catch { }
+    return $null
+}
+
+function Get-News {
+    <# What to send now: everything, only what has changed, or nothing when there's nothing worth saying yet. #>
+    param($Known, [hashtable]$Report, [long]$Now)
+    if (-not $Known -or $Now -lt $Known.full_at -or $Now - $Known.full_at -ge $FullEvery) { return @{ Full = $true; Message = $Report } }
+    # Both go through JSON, so they are the same kind of thing and can be compared.
+    $before = Get-Readings $Known.report
+    $after = Get-Readings ($Report | ConvertTo-Json -Depth 6 | ConvertFrom-Json)
+    $silent = $Now - $Known.spoke
+    $changes = @{}
+    foreach ($name in (@($before.Keys) + @($after.Keys) | Select-Object -Unique)) {
+        $part = ($name -split '\.')[0]
+        if ($part -ne 'uptime_s' -and "$($before[$name])" -ne "$($after[$name])") { $changes[$part] = $Report[$part] }
+    }
+    # Box Beacon adds up the time since start-up by itself, so that's only news after a restart.
+    $restarted = (Test-Number $Report.uptime_s) -and $Report.uptime_s -lt $before['uptime_s'] + $silent - 120
+    if ($restarted) { $changes['uptime_s'] = $Report.uptime_s }
+    # A look takes a few seconds, so "nearly time" counts as time.
+    if ($silent -ge 0 -and $silent -lt $Known.quiet - 15 -and -not $restarted -and -not (Test-WorthSaying $before $after)) { return $null }
+    return @{ Full = $false; Message = @{ since = "$($Known.receipt)"; changes = $changes } }
+}
+
+function Get-AnswerCode {
+    <# The number of Box Beacon's refusal, e.g. 409, or 0 if it gave no answer at all. #>
+    param($ErrorRecord)
+    $exception = $ErrorRecord.Exception
+    while ($exception) {
+        if ($exception.Response) { return [int]$exception.Response.StatusCode }
+        $exception = $exception.InnerException
+    }
+    return 0
+}
+
+function Send-News {
+    <# Tell Box Beacon what's new, or everything if it asks. Returns its answer, or nothing if there was nothing worth saying. #>
+    param($Config, [hashtable]$Report)
+    $now = Get-Now
+    $known = Get-Known
+    $news = Get-News $known $Report $now
+    if (-not $news) { return $null }
+    $answer = $null
+    if (-not $news.Full) {
+        try { $answer = Invoke-BoxBeacon -Config $Config -Path '/v1/report' -Body $news.Message }
+        catch {
+            # 409 means it doesn't have the report these changes belong to.
+            if ((Get-AnswerCode $_) -ne 409) { throw }
+        }
+    }
+    $fullAt = if ($known) { $known.full_at } else { $now }
+    if (-not $answer -or -not $answer.receipt) {
+        # An older Box Beacon gives no receipt: it wants everything, every time.
+        $answer = Invoke-BoxBeacon -Config $Config -Path '/v1/report' -Body $Report
+        $fullAt = $now
+    }
+    @{ report = $Report; receipt = "$($answer.receipt)"; spoke = $now; full_at = $fullAt; quiet = [math]::Min(3600, [int]$answer.quiet_s) } |
+        ConvertTo-Json -Depth 7 -Compress | Set-Content -Path $KnownFile -Encoding UTF8
+    return $answer
+}
+
+# ------------------------------------------------------------------ keeping itself up to date
+# Box Beacon's answer can say that a newer version is out. All it gives is the version's number
+# and the fingerprint the file must have. The file comes from the official releases, at the
+# address here, so not even someone who had taken over your Box Beacon could make this PC run a
+# program of their own.
+$Official = 'https://raw.githubusercontent.com/Demiwargod/BoxBeacon/refs/tags'
+$TryAgainAfter = 86400
+
+function Get-UpdateProblem {
+    <# What went wrong with the last new version, for a day. After that it may be tried again. #>
+    try {
+        $problem = Get-Content $ProblemFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        $age = (Get-Now) - $problem.at
+        if ($age -ge 0 -and $age -lt $TryAgainAfter -and [version]$problem.version -gt [version]$Version) {
+            return @{ version = "$($problem.version)"; step = "$($problem.step)"; why = "$($problem.why)" }
+        }
+    } catch { }
+    return $null
+}
+
+function Test-Wanted {
+    <# True if what Box Beacon offers makes sense, is newer than this, and hasn't just failed here. #>
+    param($Update)
+    $number = '^\d{1,4}(\.\d{1,4}){2}$'
+    if (-not $Update -or "$($Update.release)" -notmatch $number -or "$($Update.version)" -notmatch $number) { return $false }
+    if ("$($Update.sha256)" -notmatch '^[0-9a-f]{64}$' -or [version]$Update.version -le [version]$Version) { return $false }
+    $problem = Get-UpdateProblem
+    return $Update.again -eq $true -or -not $problem -or $problem.version -ne $Update.version
+}
+
+function Get-OfficialAgent {
+    <# Save this program, as it is in an official release, to a file. #>
+    param([string]$Release, [string]$File)
+    $ProgressPreference = 'SilentlyContinue'    # the progress bar makes downloads many times slower
+    foreach ($letter in 'v', 'V') {             # releases have been named both ways
+        try {
+            Invoke-WebRequest "$Official/$letter$Release/agents/windows/boxbeacon-secure-agent.ps1" -UseBasicParsing -TimeoutSec 15 -OutFile $File
+            return
+        } catch {
+            if ((Get-AnswerCode $_) -ne 404) { throw }
+        }
+    }
+    throw "release $Release isn't there"
+}
+
+function Test-NewVersion {
+    <# Let a new version send a report. Returns '' if that worked, or why it didn't. #>
+    param([string]$File)
+    $why = ''
+    $until = (Get-Now) + 65    # Windows stops the whole job after two minutes
+    # Twice if there's time, in case the network hiccups at just the wrong moment.
+    foreach ($attempt in 1, 2) {
+        $left = $until - (Get-Now)
+        if ($left -lt 20) { break }
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = Join-Path $PSHOME 'powershell.exe'
+        $start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$File`""
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($start)
+        # Both are read while it runs: a program stops dead when nobody takes away what it prints.
+        $printed = $process.StandardOutput.ReadToEndAsync()
+        $complained = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($left * 1000)) {
+            $process.Kill()
+            $why = 'it never finished'
+        } elseif ($process.ExitCode -eq 0) {
+            return ''
+        } else {
+            $lines = @("$($complained.Result)`n$($printed.Result)" -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\s*(#<|<)' })
+            $why = if ($lines.Count) { $lines[0].Trim() } else { "it didn't say why" }
+        }
+    }
+    return $why.Substring(0, [math]::Min(200, $why.Length))
+}
+
+function Update-Agent {
+    <# Fetch a newer version, check it, try it, and only then put it in place of this one. #>
+    param($Update)
+    $new = Join-Path $InstallDir 'new-version.ps1'
+    $wanted = "$($Update.version)"
+    $step = 'fetch'
+    try {
+        try { Get-OfficialAgent -Release $Update.release -File $new }
+        catch { throw "Couldn't fetch $wanted from GitHub ($($_.Exception.Message)). Check this PC can reach raw.githubusercontent.com." }
+        $step = 'check'
+        if ((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne $Update.sha256 -or
+            -not (Select-String -LiteralPath $new -SimpleMatch -Pattern "`$Version = '$wanted'" -Quiet)) {
+            throw "The file on GitHub isn't the one Box Beacon expects, so it wasn't used."
+        }
+        $step = 'try'
+        $why = Test-NewVersion $new
+        if ($why) { throw "$wanted was tried and didn't work here ($why), so the old version was kept." }
+        # Swapped in one move, so a power cut can't leave this PC without an agent. The old one is kept beside it.
+        [IO.File]::Replace($new, $Program, (Join-Path $InstallDir 'previous-version.ps1'))
+        Remove-Item $ProblemFile -ErrorAction SilentlyContinue
+        Write-AgentLog "Updated from $Version to $wanted."
+        Write-Output "Updated from $Version to $wanted."
+    } catch {
+        $problem = $_.Exception.Message
+        Remove-Item $new -ErrorAction SilentlyContinue
+        @{ version = $wanted; step = $step; why = $problem; at = (Get-Now) } | ConvertTo-Json | Set-Content -Path $ProblemFile -Encoding UTF8
+        Write-AgentLog "Not updated: $problem"
+        Write-Output "Not updated: $problem"
+    }
+}
+
 # ------------------------------------------------------------------ the three jobs: install, report, uninstall
 function Install-BoxBeacon {
     <# Set this PC up: key, certificate, fingerprint check, then the Scheduled Task. #>
     if (-not (Test-Administrator)) { throw 'Open PowerShell with "Run as administrator", then paste the line again.' }
     if (-not $Server -or -not $Code -or -not $Fingerprint) {
-        throw 'Copy the whole line from Box Beacon Settings -> Windows agents: it has the address, the code and the fingerprint.'
+        throw 'Copy the whole line from Box Beacon Settings -> Agents: it has the address, the code and the fingerprint.'
     }
     $Server = $Server.TrimEnd('/')
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -404,7 +660,8 @@ function Install-BoxBeacon {
     Write-Output ''
 
     $thumbprint = Install-SignedCertificate -Pem $joined.certificate
-    Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $InstallDir 'boxbeacon-secure-agent.ps1') -Force
+    Copy-Item -LiteralPath $PSCommandPath -Destination $Program -Force
+    Remove-Item $KnownFile, $ProblemFile -ErrorAction SilentlyContinue    # left by an earlier install
     @{
         ReportUrl     = $joined.report_url
         Thumbprint    = $thumbprint
@@ -414,23 +671,22 @@ function Install-BoxBeacon {
         Name          = $joined.name
     } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
 
-    $script = Join-Path $InstallDir 'boxbeacon-secure-agent.ps1'
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+        -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Program`""
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew `
         -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-        -Principal $principal -Description 'Sends hardware readings to Box Beacon every minute, encrypted' -Force | Out-Null
+        -Principal $principal -Description 'Has a look at this PC every minute and tells Box Beacon what is new, encrypted' -Force | Out-Null
 
     Write-Output "Checking the encrypted connection to $($joined.report_url)..."
     try {
         $config = Get-AgentConfig
         $hello = Invoke-BoxBeacon -Config $config -Path '/v1/hello'
-        $sent = Invoke-BoxBeacon -Config $config -Path '/v1/report' -Body (Get-HardwareReport)
+        $sent = Send-News -Config $config -Report (Get-HardwareReport)
         Write-Output "Done. Box Beacon knows this PC as '$($hello.name)', and its first report shows: $($sent.status)."
-        Write-Output "It reports every minute from now on. Its card is under Hardware -> Computers."
+        Write-Output "From now on it has a look every minute, and speaks up when something changes. Its card is under Hardware -> Computers."
     } catch {
         Write-Output "Installed, but the encrypted connection didn't work yet: $(Get-ErrorDetail $_)"
         Write-Output "Check this PC can reach $($joined.report_url) (the agent port must be open on the Box Beacon machine)."
@@ -439,12 +695,20 @@ function Install-BoxBeacon {
 }
 
 function Send-Report {
-    <# One report. Renews the certificate when Box Beacon says it's due. Problems go in agent.log. #>
+    <#
+      Have a look, and tell Box Beacon what's new. Then do the two things it may ask for: renew the
+      certificate, and fetch a newer version of this agent. Problems go in agent.log.
+    #>
     $config = Get-AgentConfig
     try {
-        $answer = Invoke-BoxBeacon -Config $config -Path '/v1/report' -Body (Get-HardwareReport)
+        $answer = Send-News -Config $config -Report (Get-HardwareReport)
+        if (-not $answer) {
+            Write-Output 'Nothing new to say'
+            return
+        }
         Write-Output "Sent - status $($answer.status)"
         if ($answer.renew) { Update-Certificate -Config $config }
+        if (Test-Wanted $answer.update) { Update-Agent $answer.update }
     } catch {
         Write-AgentLog "Report not sent: $(Get-ErrorDetail $_)"
         throw

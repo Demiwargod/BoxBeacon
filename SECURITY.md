@@ -17,7 +17,8 @@ fixed, if you would like it.
 
 ## Supported versions
 
-Only the latest release receives security fixes until version 1.0.
+Only the latest release receives security fixes. Automatic updates keep Box
+Beacon and its agents on it.
 
 ## What Box Beacon promises
 
@@ -28,6 +29,11 @@ Only the latest release receives security fixes until version 1.0.
   Cloudflare), uses a secret address that can be replaced, and shows names and
   colours only. Other pages can only show it inside themselves if you name
   them in Settings.
-- Box Beacon only reads from your devices. It never sends them commands.
+- Box Beacon only reads from your devices. It never sends them commands. The one
+  thing it can tell its own agents is that a newer version of the agent is out.
+- Agents only ever run versions of themselves from Box Beacon's official
+  releases. The address is built into the agent, and the file is only used if
+  its fingerprint is the one your Box Beacon expects. Someone who took over your
+  Box Beacon could not use it to run a program of their own on your computers.
 - Secrets stay on the Box Beacon machine, readable only by Box Beacon, and are
   only used to sign in to the service they belong to.

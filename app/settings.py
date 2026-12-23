@@ -23,19 +23,20 @@ What uses it:
     app/main.py - the Settings window's API and the updater's API.
 
 What it needs:
-    A data folder it can write to (BOXBEACON_DATA_DIR, /data in Docker).
+    app/files.py, and a data folder it can write to (BOXBEACON_DATA_DIR, /data in Docker).
 """
 
 from __future__ import annotations
 
 import json
-import os
+import math
 import re
 import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .files import read_json, write_private
 from .mailer import EMAIL, GETS, HOST, MAX_RECIPIENTS
 from .wall import MAX_FRAME_HOSTS, check_frame_host
 
@@ -58,6 +59,7 @@ DEFAULTS = {
         "warn_on_updates": True,  # pending updates show as a warning
         "ignore": ["sensor.*_firmware"],  # entity patterns to leave out of the count
     },
+    "agent_updates": True,  # Settings → Agents: agents that can update themselves do (app/agent_updates.py)
     # Settings → Device types: a type chosen for a device (device id -> type), and your own rules.
     "device_types": {"assign": {}, "rules": [], "short": {}},
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
@@ -90,21 +92,24 @@ SECRETS = {"unifi": ("api_key", "password"), "homeassistant": ("token",)}
 
 MAX_QNAPS = 20
 # A NAS address: an IP address or a name, optionally with http:// or https://
-# in front and :port after, e.g. 192.168.10.20, nas.local:8080, https://10.0.0.5:5001
+# in front and :port after, e.g. 192.168.1.20, nas.local:8080, https://10.0.0.5:5001
 ADDRESS = re.compile(r"^(?:(https?)://)?([A-Za-z0-9][A-Za-z0-9.-]{0,252})(?::(\d{1,5}))?/?$")
 
 
 def check_web_address(text: str, example: str) -> str:
-    """Check a web address such as https://192.168.10.5:11443 and return it tidied up.
+    """Check a web address such as https://192.168.1.5:11443 and return it tidied up.
 
     Raises ValueError saying what is wrong, with an example of a good one.
     """
     text = str(text or "").strip().rstrip("/")
-    parts = urlsplit(text)
     try:
+        parts = urlsplit(text)
         port_ok = parts.port is None or 1 <= parts.port <= 65535
-    except ValueError:  # a port that is not a number, or too big
-        port_ok = False
+    except ValueError:  # brackets with no address in them, or a port that is not a number or too big
+        raise ValueError(f"'{text}' is not a web address. Use the address you open it with, e.g. {example}.") from None
+    if "@" in parts.netloc:
+        # Addresses are shown on the page and written in the settings backup, which must never hold a password.
+        raise ValueError(f"Leave the username and password out of the address: just {example}.")
     if parts.scheme not in ("http", "https") or not parts.hostname or not port_ok or " " in text or parts.path not in ("",):
         raise ValueError(f"'{text}' is not a web address. Use the address you open it with, e.g. {example}.")
     return text
@@ -152,7 +157,7 @@ def parse_address(text: str) -> dict:
     """
     match = ADDRESS.match(text.strip())
     if not match:
-        raise ValueError(f"'{text.strip()}' is not an address. Use something like 192.168.10.20 or 192.168.10.20:8080.")
+        raise ValueError(f"'{text.strip()}' is not an address. Use something like 192.168.1.20 or 192.168.1.20:8080.")
     scheme, host, port = match.groups()
     port = int(port) if port else (8080 if scheme == "http" else 443)
     if not 1 <= port <= 65535:
@@ -178,18 +183,12 @@ class Settings:
         """Load settings.json from the data folder, or start with the defaults."""
         self.path = Path(data_dir) / "settings.json"
         self.values = json.loads(json.dumps(DEFAULTS))  # a fresh copy, never the shared defaults
-        try:
-            saved = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(saved, dict):
-                for key, value in saved.items():
-                    if key not in DEFAULTS:
-                        continue
-                    # For grouped settings, fill in anything added since the file was saved.
-                    if isinstance(DEFAULTS[key], dict) and isinstance(value, dict):
-                        value = {**self.values[key], **value}
-                    self.values[key] = value
-        except (OSError, ValueError):
-            pass  # first run, or an unreadable file: the defaults are safe
+        saved, _ = read_json(self.path)  # nothing on the first run, or if the file is damaged: the defaults are safe
+        for key, value in saved.items():
+            if key not in DEFAULTS or not isinstance(value, type(DEFAULTS[key])):
+                continue
+            # For grouped settings, fill in anything added since the file was saved.
+            self.values[key] = {**self.values[key], **value} if isinstance(value, dict) else value
         self.rename_old_types()
 
     def rename_old_types(self) -> None:
@@ -201,12 +200,8 @@ class Settings:
                 rule["type"] = "automation"
 
     def save(self) -> None:
-        """Write the settings to disk, via a temporary file so a power cut cannot half-write them."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.values, indent=2), encoding="utf-8")
-        os.chmod(temporary, 0o600)  # it holds the QNAP password: only Box Beacon may read it
-        temporary.replace(self.path)
+        """Write the settings to disk. They hold passwords, so only Box Beacon may read the file."""
+        write_private(self.path, json.dumps(self.values, indent=2))
 
     # ------------------------------------------------------------ the Settings window
     def set_auto_update(self, on: bool) -> None:
@@ -257,7 +252,7 @@ class Settings:
         Sign-in is either an API key, or a username and password: whichever is
         filled in now wins, and the other kind is cleared so it cannot linger.
         """
-        url = check_web_address(url, "https://192.168.10.5:11443")
+        url = check_web_address(url, "https://192.168.1.5:11443")
         old = self.values["unifi"]
         username = str(username or "").strip()
         if api_key:
@@ -285,7 +280,7 @@ class Settings:
         the ignore list keep their current values when not given.
         """
         old = self.values["homeassistant"]
-        url = check_web_address(url, "http://192.168.10.101:8123")
+        url = check_web_address(url, "http://192.168.1.101:8123")
         token = str(token or "").strip() or old["token"]
         if not token:
             raise ValueError("Enter a Home Assistant long-lived access token.")
@@ -481,7 +476,7 @@ class Settings:
                "tenant": text("tenant").lower(), "client_id": text("client_id").lower(), "secret": text("secret"),
                "host": text("host").lower(), "port": 587 if given.get("port") in (None, "") else given["port"], "username": text("username"),
                "password": str(given.get("password") or ""), "recipients": self._check_recipients(given.get("recipients")),
-               "link": check_web_address(text("link"), "https://192.168.10.50:8444") if text("link") else ""}
+               "link": check_web_address(text("link"), "https://192.168.1.50:8444") if text("link") else ""}
         if new["how"] not in ("m365", "smtp"):
             raise ValueError("Choose a Microsoft 365 mailbox or an SMTP relay.")
         if not EMAIL.match(new["from"]):
@@ -526,8 +521,8 @@ class Settings:
     def _check_recipients(given) -> list[dict]:
         """Check who gets the emails: [{"email": ..., "gets": "all" | "critical" | "down"}]."""
         people = []
-        for row in given if isinstance(given, list) else []:
-            email = str((row or {}).get("email") or "").strip().lower()
+        for row in [r for r in given if isinstance(r, dict)] if isinstance(given, list) else []:
+            email = str(row.get("email") or "").strip().lower()
             if not email:
                 continue
             if not EMAIL.match(email):
@@ -625,13 +620,13 @@ class Settings:
             raise ValueError(f"You can watch up to {MAX_CHECKS} things this way.")
         check = {"id": "w-" + secrets.token_hex(4), "name": name}
         if how == "web":
-            check["url"] = check_web_address(url or f"http://{host}", "http://192.168.10.30")
+            check["url"] = check_web_address(url or (host if "://" in host else f"http://{host}"), "http://192.168.1.30")
         elif not HOST.match(host):  # also keeps anything starting with "-" away from the ping command
-            raise ValueError(f"'{host}' isn't an address. Use something like 192.168.10.30.")
+            raise ValueError(f"'{host}' isn't an address. Use something like 192.168.1.30.")
         else:
             check["host"] = host
         if how == "port":
-            if not str(port or "").strip().isdigit() or not 1 <= int(port) <= 65535:
+            if not str(port or "").strip().isdecimal() or not 1 <= int(port) <= 65535:
                 raise ValueError("Type the port to check, from 1 to 65535, e.g. 9100 for a printer.")
             check["port"] = int(port)
         elif how not in ("ping", "web"):
@@ -660,6 +655,14 @@ class Settings:
         else:
             chosen[device_id] = parent
         self.save()
+
+    def forget_behind(self, device_id: str) -> None:
+        """A device has been removed: forget what it was connected through, and anything that was connected through it."""
+        chosen = self.values["behind"]["set"]
+        kept = {device: parent for device, parent in chosen.items() if device_id not in (device, parent)}
+        if kept != chosen:
+            self.values["behind"]["set"] = kept
+            self.save()
 
     # ------------------------------------------------------------ cloud connections
     def save_cloud(self, given: dict) -> dict:
@@ -756,12 +759,14 @@ class Settings:
             views.append(view)
         return views
 
-    def backup_markdown(self, version: str, made_at: float, from_config: dict, names: dict | None = None) -> str:
+    def backup_markdown(self, version: str, made_at: float, from_config: dict, names: dict | None = None,
+                        people: list[dict] | None = None, new_people: str = "reader") -> str:
         """A readable record of every setting, for keeping somewhere safe. Never includes a secret.
 
         Passwords, API keys and tokens are left out on purpose: the file only says
         whether one is saved, so it is safe to email or print. `from_config`
         lists what config.yaml watches as well (names and addresses only).
+        `people` is the list from Users and roles, which is kept in a file of its own.
         """
         def cell(value) -> str:
             """Make any text safe inside a Markdown table cell."""
@@ -783,6 +788,7 @@ class Settings:
             "## Updates",
             "",
             f"- Install new versions automatically: **{'on' if self.values['auto_update'] else 'off'}**",
+            f"- Let agents update themselves: **{'on' if self.values['agent_updates'] else 'off'}**",
             "",
             "## UniFi network",
             "",
@@ -848,6 +854,13 @@ class Settings:
                   f"- Who may sign in: {cell(', '.join(entra['allowed']) or 'anyone in the organisation')}",
                   "- The local certificate is not in this file: a rebuilt Box Beacon makes a new one, "
                   "which devices need to trust again."]
+        lines += ["", "## Users and roles", ""]
+        if people:
+            lines += ["| Name | Email | Role | Password |", "| --- | --- | --- | --- |"]
+            lines += [f"| {cell(p['name'])} | {cell(p['email'])} | {cell(p['role'])} | {saved(p['has_password'])} |" for p in people]
+            lines += ["", f"- Someone let in by Microsoft or Cloudflare who isn't listed: {'a Reader' if new_people == 'reader' else 'refused'}"]
+        else:
+            lines.append("Nobody has been added: everyone who can sign in is an admin.")
         lines += self._backup_newer(cell, saved, names or {})
         extra = [f"- {kind}: {cell(item)}" for kind, items in from_config.items() for item in items]
         if extra:
@@ -930,13 +943,13 @@ class Settings:
         if not isinstance(devices, list) or len(devices) > MAX_QNAPS:
             raise ValueError(f"Add up to {MAX_QNAPS} NAS addresses.")
         cleaned, seen = [], set()
-        for row in devices:
-            address = str((row or {}).get("address", "")).strip()
+        for row in [r for r in devices if isinstance(r, dict)]:
+            address = str(row.get("address", "")).strip()
             if not address:
                 continue  # an empty row is simply ignored
             parsed = parse_address(address)
             key = (parsed["host"].lower(), parsed["port"])
-            name = str((row or {}).get("name", "")).strip()[:60] or f"QNAP {parsed['host']}"
+            name = str(row.get("name", "")).strip()[:60] or f"QNAP {parsed['host']}"
             if key in seen or name.lower() in seen:
                 raise ValueError(f"{address if key in seen else name} is in the list twice.")
             seen.update({key, name.lower()})
@@ -977,7 +990,7 @@ class Settings:
         clean = {k: str(report[k])[:500] for k in ("latest", "latest_url", "state", "message", "step_name") if report.get(k)}
         # Times and step numbers for the progress bar: only real numbers are kept.
         for key in ("checked_at", "step", "steps", "started_at", "step_started_at", "build_estimate"):
-            if isinstance(report.get(key), (int, float)) and not isinstance(report.get(key), bool):
+            if isinstance(report.get(key), (int, float)) and not isinstance(report.get(key), bool) and math.isfinite(report[key]):
                 clean[key] = float(report[key])
         clean["seen_at"] = time.time() if now is None else now
         self.values["updater"] = {**self.values["updater"], **clean}

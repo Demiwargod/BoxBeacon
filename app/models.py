@@ -46,9 +46,10 @@ def natural_key(text: str) -> tuple:
     "NAS2" ("1" is before "2"). Here each run of digits is compared as a whole
     number instead, and capitals don't matter. Numbers and words are tagged
     (0 for a number, 1 for words) so the two are never compared with each other.
+    A little raised 2, as in "m²", counts as a letter: Python calls it a digit but can't count with it.
     """
     parts = re.split(r"(\d+)", str(text).casefold())
-    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p)
+    return tuple((0, int(p)) if p.isdecimal() else (1, p) for p in parts if p)
 
 
 def in_natural_order(items: list, name_of) -> list:

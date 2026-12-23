@@ -18,7 +18,6 @@ What it needs: agents/python/boxbeacon_agent.py.
 from __future__ import annotations
 
 import hashlib
-import json
 import secrets
 import time
 from pathlib import Path
@@ -50,7 +49,7 @@ if not Path("/run/systemd/system").exists():
     sys.exit("This machine doesn't use systemd. See the README for running the agent another way.")
 print("1 of 3  Installing what the agent needs")
 run("apt-get", "update", "-qq")
-run("apt-get", "install", "-y", "-qq", "python3-venv")
+run("apt-get", "install", "-y", "-qq", "python3-venv", "ca-certificates")
 try:
     pwd.getpwnam("boxbeacon")
 except KeyError:
@@ -60,12 +59,12 @@ if "video" in groups:  # lets the agent read a Pi's power and heat warnings
     run("usermod", "-aG", "video", "boxbeacon")
 print("2 of 3  Installing the agent")
 FOLDER.mkdir(parents=True, exist_ok=True)
-(FOLDER / "boxbeacon_agent.py").write_text(AGENT)
+(FOLDER / "boxbeacon_agent.py").write_text(AGENT, encoding="utf-8")
 run("python3", "-m", "venv", str(FOLDER / "venv"))
 run(str(FOLDER / "venv/bin/pip"), "install", "-q", "psutil>=5.9")
 SETTINGS.touch(mode=0o600)
 os.chmod(SETTINGS, 0o600)  # it holds the token
-SETTINGS.write_text(f"BOXBEACON_URL={{URL}}\\nBOXBEACON_TOKEN={{TOKEN}}\\nBOXBEACON_NAME={{NAME}}\\n")
+SETTINGS.write_text(f"BOXBEACON_URL={{URL}}\\nBOXBEACON_TOKEN={{TOKEN}}\\nBOXBEACON_NAME={{NAME}}\\n", encoding="utf-8")
 SERVICE.write_text(f"""[Unit]
 Description=Box Beacon agent
 After=network-online.target
@@ -75,7 +74,14 @@ Wants=network-online.target
 User=boxbeacon
 {{'SupplementaryGroups=docker' if 'docker' in groups else ''}}
 EnvironmentFile={{SETTINGS}}
+# When Box Beacon says a newer version is out, the agent leaves a note in /run/boxbeacon-agent and stops. This starts
+# it again, and the line with the + first puts the new version in place, which the agent itself has no right to do.
+Environment=BOXBEACON_SELF_UPDATE=1
+RuntimeDirectory=boxbeacon-agent
+RuntimeDirectoryPreserve=restart
+ExecStartPre=-+{{FOLDER}}/venv/bin/python {{FOLDER}}/boxbeacon_agent.py --update
 ExecStart={{FOLDER}}/venv/bin/python {{FOLDER}}/boxbeacon_agent.py
+TimeoutStartSec=180
 Restart=always
 RestartSec=15
 NoNewPrivileges=true
@@ -126,9 +132,8 @@ class PiCodes:
 
 
 def program(url: str, token: str, name: str) -> str:
-    """The install program for one machine. json.dumps writes each value as safe Python text."""
-    return TEMPLATE.format(url=json.dumps(url), token=json.dumps(token), name=json.dumps(name),
-                           agent=json.dumps(AGENT.read_text(encoding="utf-8")))
+    """The install program for one machine. ascii() writes each value as safe Python text, whatever letters are in it."""
+    return TEMPLATE.format(url=ascii(url), token=ascii(token), name=ascii(name), agent=ascii(AGENT.read_text(encoding="utf-8")))
 
 
 def install_line(url: str, code: str) -> str:

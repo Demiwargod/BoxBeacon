@@ -12,6 +12,11 @@ What it does:
     Readings are held in memory and written together once a minute. That is
     much kinder to an SD card than writing each one as it arrives.
 
+    Graphs and tidying up can take a while, so app/main.py runs them in a helper
+    thread and the dashboard carries on meanwhile. Two locks keep the threads out
+    of each other's way: `lock` for the readings waiting in memory, held for a
+    moment, and `writing` for changes to the file.
+
     Everything is in its own file, history.db in the data folder, so its size
     is easy to see, and deleting it loses the graphs and nothing else. Errors,
     events and issues are kept separately, in full (app/store.py, app/issues.py).
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -35,6 +41,7 @@ GB = 1024 ** 3
 # How far back each button on the device page goes, in seconds.
 RANGES = {"day": DAY, "week": 7 * DAY, "month": 30 * DAY, "year": 365 * DAY}
 MAX_POINTS = 300  # as many as a graph can show; more would only make the page slower
+MAX_WAITING = 200_000  # readings held in memory if the disk is full; after that the oldest are let go
 # The day a reading belongs to, by the clock where Box Beacon runs, e.g. 20261223.
 LOCAL_DAY = "CAST(strftime('%Y%m%d', ts, 'unixepoch', 'localtime') AS INTEGER)"
 
@@ -84,16 +91,19 @@ class History:
         }
         self.waiting: dict[tuple[int, int], float] = {}  # (series, time) -> value, not written yet
         self.last_seen: dict[str, float] = {}            # device id -> the reading time already recorded
+        self.lock, self.writing = threading.Lock(), threading.RLock()
+        self.complained = 0.0                            # when the log last said that writing failed
 
     # ------------------------------------------------------------------ readings going in
     def _series_for(self, device_id: str, label: str, unit: str, top: float) -> int:
         """The number a reading is kept under, made the first time it's seen."""
         key = (device_id, label)
         if key not in self.series:
-            cursor = self.db.execute("INSERT INTO series (device_id, label, unit, top) VALUES (?,?,?,?)",
-                                     (device_id, label, unit, top))
-            self.db.commit()  # straight away: waiting for flush() would keep the file locked for up to a minute
-            self.series[key] = cursor.lastrowid
+            with self.writing:
+                self.db.execute("INSERT OR IGNORE INTO series (device_id, label, unit, top) VALUES (?,?,?,?)",
+                                (device_id, label, unit, top))
+                self.db.commit()  # straight away: waiting for flush() would keep the file locked for up to a minute
+                self.series[key] = self.db.execute("SELECT id FROM series WHERE device_id = ? AND label = ?", key).fetchone()[0]
         return self.series[key]
 
     def record(self, device: Device, now: float | None = None) -> None:
@@ -104,52 +114,89 @@ class History:
         reading would be written again and again and its graph would look healthy.
         Anything over a day old is left out too: after a restart, a machine that
         has been off for weeks must not change an average already worked out.
+
+        A graph is never worth losing an alert for, so if the file can't be
+        written (a full disk, say) the log says so and everything else carries on.
         """
         if self.last_seen.get(device.id) == device.last_seen or (now or time.time()) - device.last_seen > DAY:
             return
         self.last_seen[device.id] = device.last_seen
-        for gauge in device.gauges:
-            number = self._series_for(device.id, gauge.label, gauge.unit.strip(), gauge.max)
-            self.waiting[(number, int(device.last_seen))] = round(float(gauge.value), 2)
+        try:
+            for gauge in device.gauges:
+                number = self._series_for(device.id, gauge.label, gauge.unit.strip(), gauge.max)
+                with self.lock:
+                    self.waiting[(number, int(device.last_seen))] = round(float(gauge.value), 2)
+                    if len(self.waiting) > MAX_WAITING:
+                        self.waiting.pop(next(iter(self.waiting)))
+        except sqlite3.Error as problem:
+            self._complain(problem)
+
+    def _complain(self, problem: Exception) -> None:
+        """Say in the log that the history can't be written, at most once an hour."""
+        if time.time() - self.complained > 3600:
+            self.complained = time.time()
+            print(f"[history] couldn't write: {problem}. Is the disk full? Watching and alerts carry on.")
 
     def flush(self) -> int:
-        """Write the waiting readings in one go. Returns how many there were."""
-        rows = [(number, ts, value) for (number, ts), value in self.waiting.items()]
-        if rows:
-            self.db.executemany("INSERT OR REPLACE INTO readings VALUES (?,?,?)", rows)
-        self.db.commit()
-        self.waiting.clear()
-        return len(rows)
+        """Write the waiting readings in one go. Returns how many there were. If it fails, they wait for the next go."""
+        with self.writing:
+            # Taken away in one move, so a reading that arrives while these are being written isn't lost.
+            with self.lock:
+                taken, self.waiting = self.waiting, {}
+            try:
+                if taken:
+                    self.db.executemany("INSERT OR REPLACE INTO readings VALUES (?,?,?)",
+                                        [(number, ts, value) for (number, ts), value in taken.items()])
+                self.db.commit()
+            except sqlite3.Error:
+                with self.lock:
+                    self.waiting = {**taken, **self.waiting}
+                raise
+        return len(taken)
+
+    def _flush_if_possible(self) -> None:
+        """Before reading: bring the file up to date, but show what there is if it can't be written."""
+        try:
+            self.flush()
+        except sqlite3.Error as problem:
+            self._complain(problem)
 
     def forget(self, device_id: str) -> None:
         """Delete everything kept about a device that has been removed."""
-        numbers = [number for (device, _), number in self.series.items() if device == device_id]
-        self.waiting = {key: value for key, value in self.waiting.items() if key[0] not in numbers}
-        for number in numbers:
-            self.db.execute("DELETE FROM readings WHERE series = ?", (number,))
-            self.db.execute("DELETE FROM daily WHERE series = ?", (number,))
-            self.db.execute("DELETE FROM series WHERE id = ?", (number,))
-        self.series = {key: number for key, number in self.series.items() if key[0] != device_id}
-        self.last_seen.pop(device_id, None)
-        self.db.commit()
+        with self.writing:
+            numbers = [number for (device, _), number in self.series.items() if device == device_id]
+            with self.lock:
+                self.waiting = {key: value for key, value in self.waiting.items() if key[0] not in numbers}
+            self.series = {key: number for key, number in self.series.items() if key[0] != device_id}
+            self.last_seen.pop(device_id, None)
+            for number in numbers:
+                self.db.execute("DELETE FROM readings WHERE series = ?", (number,))
+                self.db.execute("DELETE FROM daily WHERE series = ?", (number,))
+                self.db.execute("DELETE FROM series WHERE id = ?", (number,))
+            self.db.commit()
 
     # ------------------------------------------------------------------ keeping to the limits
     def _average_before(self, cutoff_day: int) -> None:
-        """Turn every day before `cutoff_day` into one average for each reading, then clear its readings."""
-        until = int(day_start(cutoff_day))
-        if self.limits()["daily"]:
-            for number in list(self.series.values()):
-                self.db.execute(
-                    f"INSERT OR REPLACE INTO daily SELECT series, {LOCAL_DAY}, ROUND(AVG(value), 2) FROM readings "
-                    f"WHERE series = ? AND ts < ? GROUP BY series, {LOCAL_DAY}", (number, until))
+        """Turn every day before `cutoff_day` into one average for each reading, then clear its readings.
+
+        One reading at a time, so others can use the file in between.
+        """
+        until, daily = int(day_start(cutoff_day)), self.limits()["daily"]
         for number in list(self.series.values()):
-            self.db.execute("DELETE FROM readings WHERE series = ? AND ts < ?", (number, until))
-        self.db.commit()
+            with self.writing:
+                if daily:
+                    self.db.execute(
+                        f"INSERT OR REPLACE INTO daily SELECT series, {LOCAL_DAY}, ROUND(AVG(value), 2) FROM readings "
+                        f"WHERE series = ? AND ts < ? GROUP BY series, {LOCAL_DAY}", (number, until))
+                cleared = self.db.execute("DELETE FROM readings WHERE series = ? AND ts < ?", (number, until)).rowcount
+                self.db.commit()
+            if cleared:
+                time.sleep(0.01)  # a gap for anything else waiting to use the file
 
     def _oldest_day(self) -> int | None:
         """The first day that still has every reading, or None when there are none."""
         oldest = [self.db.execute("SELECT MIN(ts) FROM readings WHERE series = ?", (number,)).fetchone()[0]
-                  for number in self.series.values()]
+                  for number in list(self.series.values())]
         oldest = [ts for ts in oldest if ts is not None]
         return day_number(min(oldest)) if oldest else None
 
@@ -172,10 +219,17 @@ class History:
                 break
             self._average_before(day_number(day_start(oldest) + 1.5 * DAY))  # 1.5 days on is always the next day
         keep_daily = limits["daily_days"] if limits["daily"] else 0
-        self.db.execute("DELETE FROM daily WHERE day < ?", (day_number(now - keep_daily * DAY),))
-        self.db.commit()
-        self.db.execute("PRAGMA incremental_vacuum")  # give the cleared space back to the disk
-        self.db.commit()
+        with self.writing:
+            self.db.execute("DELETE FROM daily WHERE day < ?", (day_number(now - keep_daily * DAY),))
+            self.db.commit()
+        # Give the cleared space back to the disk, 8 MB or so at a time. SQLite frees a page for each
+        # row it's asked for, so every row has to be fetched, or only the first page is ever freed.
+        while self.db.execute("PRAGMA freelist_count").fetchone()[0]:
+            with self.writing:
+                freed = self.db.execute("PRAGMA incremental_vacuum(2000)").fetchall()
+                self.db.commit()
+            if not freed:
+                break
 
     # ------------------------------------------------------------------ graphs coming out
     def labels(self, device_id: str) -> list[dict]:
@@ -193,7 +247,7 @@ class History:
         number = self.series.get((device_id, label))
         if number is None or span not in RANGES:
             return []
-        self.flush()
+        self._flush_if_possible()
         now = now or time.time()
         since = int(now - RANGES[span])
         if span == "year":
@@ -217,7 +271,7 @@ class History:
 
     def usage(self) -> dict:
         """What Settings → History shows: space used, the limit, free disk space, and how much is kept."""
-        self.flush()
+        self._flush_if_possible()
         first = self._oldest_day()
         return {
             "bytes": self.size(),

@@ -4,10 +4,15 @@ Box Beacon agent for Mac.
 
 What it does:
     Once a minute it reads how the Mac is doing (processor, memory, disks and
-    their health, battery, network, time since start-up) and sends that to your
-    Box Beacon over an encrypted connection. It never reads files, passwords,
-    browsing or anything on the screen, and it can't be told to do anything:
-    it only sends.
+    their health, battery, network, time since start-up). It sends everything
+    to your Box Beacon once, over an encrypted connection, and from then on
+    only speaks when something has changed, or every couple of minutes to say
+    it's still there. Whatever it doesn't mention is as it was.
+
+    It never reads files, passwords, browsing or anything on the screen. It
+    can't be told to do anything, with one exception: fetching a newer version
+    of itself, and then only from Box Beacon's official releases. See "keeping
+    itself up to date" below.
 
     Installing (Box Beacon gives you the whole line, in New devices or
     Settings → Agents):
@@ -20,7 +25,7 @@ What it does:
     Commands, all run with sudo:
       install     set this Mac up (use the line from Box Beacon)
       report      send one report now
-      show        print what would be sent, and send nothing (sudo not needed)
+      show        print what would be sent, and send nothing
       uninstall   remove the agent, its key and its certificate
 
 What uses it: launchd, on the Mac. app/hardware.py turns what it sends into the
@@ -49,7 +54,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "mac 1.0.0"
+VERSION = "2.0.0"
 FOLDER = Path("/Library/Application Support/BoxBeacon")
 JOB = Path("/Library/LaunchDaemons/com.demiwargods.boxbeacon.plist")
 JOB_NAME = "com.demiwargods.boxbeacon"
@@ -58,7 +63,11 @@ GB = 1024 ** 3
 
 
 class AgentProblem(Exception):
-    """Something to tell the person, in words that say what to do next."""
+    """Something to tell the person, in words that say what to do next. `code` is Box Beacon's answer, if it gave one."""
+
+    def __init__(self, message: str, code: int = 0):
+        super().__init__(message)
+        self.code = code
 
 
 # ------------------------------------------------------------------ asking macOS
@@ -76,6 +85,14 @@ def run_plist(*command: str):
         return plistlib.loads(subprocess.run(command, capture_output=True, timeout=20).stdout)
     except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError):
         return None
+
+
+def safely(read, otherwise=None):
+    """A reading, or `otherwise` if this Mac gives an odd answer: that mustn't lose the rest of the report."""
+    try:
+        return read()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return otherwise
 
 
 def number(text) -> float | None:
@@ -164,29 +181,96 @@ def address(server: str) -> str | None:
     return run("ipconfig", "getifaddr", interface.group(1)) or None if interface else None
 
 
-def build_report(server: str) -> dict:
+def build_report(server: str, folder: Path = FOLDER) -> dict:
     """Everything that's sent, and nothing else is."""
-    hardware = {}
-    try:
-        hardware = json.loads(run("system_profiler", "SPHardwareDataType", "-json"))["SPHardwareDataType"][0]
-    except (ValueError, KeyError, IndexError):
-        pass  # the serial number is in there too, which is why only two parts of it are used below
+    # The serial number is in here too, which is why only two parts of it are used below.
+    hardware = safely(lambda: dict(json.loads(run("system_profiler", "SPHardwareDataType", "-json"))["SPHardwareDataType"][0]), {})
     started = re.search(r"sec = (\d+)", run("sysctl", "-n", "kern.boottime"))
     return {
         "hostname": (run("scutil", "--get", "ComputerName") or os.uname().nodename)[:64],
         "os": f"macOS {run('sw_vers', '-productVersion')}".strip(),
         "model": hardware.get("machine_name") or run("sysctl", "-n", "hw.model") or None,
         "cpu_name": hardware.get("chip_type") or run("sysctl", "-n", "machdep.cpu.brand_string") or None,
-        "ip": address(server),
+        "ip": safely(lambda: address(server)),
         "uptime_s": int(time.time()) - int(started.group(1)) if started else None,
-        "agent_version": VERSION,
-        "cpu": {"load_percent": cpu_percent(run("top", "-l", "2", "-n", "0", "-s", "2"))},
-        "memory": memory(run("vm_stat"), number(run("sysctl", "-n", "hw.memsize"))),
-        "volumes": volumes(run("df", "-k")),
-        "disks": drives(),
-        "battery": battery(run_plist("ioreg", "-r", "-c", "AppleSmartBattery", "-a")),
-        "network": network(run("networksetup", "-listallhardwareports"), run("netstat", "-ibn")),
+        "agent_version": f"mac {VERSION}",
+        "can_update": True,
+        "update_problem": update_problem(folder),
+        "cpu": {"load_percent": safely(lambda: cpu_percent(run("top", "-l", "2", "-n", "0", "-s", "2")))},
+        "memory": safely(lambda: memory(run("vm_stat"), number(run("sysctl", "-n", "hw.memsize"))), {}),
+        "volumes": safely(lambda: volumes(run("df", "-k")), []),
+        "disks": safely(drives, []),
+        "battery": safely(lambda: battery(run_plist("ioreg", "-r", "-c", "AppleSmartBattery", "-a"))),
+        "network": safely(lambda: network(run("networksetup", "-listallhardwareports"), run("netstat", "-ibn")), []),
     }
+
+
+# ------------------------------------------------------------------ saying only what's new
+HIGH, A_LOT = 70, 10      # a number this high that has moved this much is worth saying at once
+FULL_EVERY = 3600         # everything is sent once an hour anyway, in case something was missed
+# These change all the time and never matter much, so they go along with the next message.
+CAN_WAIT = {"uptime_s", "charge_percent", "errors"}
+
+
+def readings(value, name: str = "") -> dict:
+    """Every reading in a report by itself: {"cpu.load_percent": 7, "volumes.0.mount": "Macintosh HD"}."""
+    if not isinstance(value, (dict, list)):
+        return {name: value}
+    inside = value.items() if isinstance(value, dict) else enumerate(value)
+    return {path: one for key, part in inside for path, one in readings(part, f"{name}.{key}".strip(".")).items()}
+
+
+def is_number(value) -> bool:
+    """True for a number. Python counts True and False as numbers, and they aren't here."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def worth_saying(before: dict, now: dict) -> bool:
+    """True if something has changed that Box Beacon should hear about at once.
+
+    Most numbers wobble all day long, and those can wait for the next sign of
+    life, a couple of minutes away at most. One that's high and has moved a lot
+    can't wait, and nor can anything that isn't a number: a drive's health, say.
+    """
+    before, now = readings(before), readings(now)
+    for name in {*before, *now}:
+        old, new = before.get(name), now.get(name)
+        if old == new or name.split(".")[-1] in CAN_WAIT:
+            continue
+        if is_number(old) and is_number(new):
+            if max(old, new) >= HIGH and abs(new - old) >= A_LOT:
+                return True
+        elif not (is_number(old) and new is None) and not (is_number(new) and old is None):  # a sensor may come and go
+            return True
+    return False
+
+
+def recall(folder: Path) -> dict:
+    """What Box Beacon already knows: its receipt for the last report, that report, and when it was last spoken to.
+    {} if there's nothing usable, and then everything is sent again."""
+    try:
+        known = json.loads((folder / "known.json").read_text(encoding="utf-8"))
+        for name in ("spoke", "full_at", "quiet"):
+            known[name] = float(known[name])
+        return known if isinstance(known["report"], dict) and known["receipt"] else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def news(known: dict, report: dict, now: float) -> dict | None:
+    """What to send now: everything, only what has changed, or None when there's nothing worth saying yet."""
+    if not known or not 0 <= now - known["full_at"] < FULL_EVERY:
+        return report
+    before, silent = known["report"], now - known["spoke"]
+    changes = {name: value for name, value in report.items() if value != before.get(name) and name != "uptime_s"}
+    # Box Beacon adds up the time since start-up by itself, so that's only news after a restart.
+    restarted = is_number(before.get("uptime_s")) and is_number(report["uptime_s"]) and report["uptime_s"] < before["uptime_s"] + silent - 120
+    if restarted:
+        changes["uptime_s"] = report["uptime_s"]
+    # A look takes a few seconds, so "nearly time" counts as time.
+    if 0 <= silent < known["quiet"] - 15 and not restarted and not worth_saying(before, report):
+        return None
+    return {"since": known["receipt"], "changes": changes}
 
 
 # ------------------------------------------------------------------ keys and certificates
@@ -234,7 +318,7 @@ def ask(url: str, body: dict | None = None, context: ssl.SSLContext | None = Non
             detail = json.loads(problem.read()).get("detail", "")
         except ValueError:
             detail = ""
-        raise AgentProblem(detail or f"Box Beacon answered with error {problem.code}.") from None
+        raise AgentProblem(detail or f"Box Beacon answered with error {problem.code}.", problem.code) from None
     except (OSError, ValueError) as problem:
         raise AgentProblem(f"Couldn't reach Box Beacon at {url.split('/api')[0].split('/v1')[0]} ({problem}). "
                            "Check this Mac is on the same network, and that the address is right.") from None
@@ -262,9 +346,24 @@ def secure_connection(folder: Path) -> ssl.SSLContext:
 
 
 def report(folder: Path) -> str:
-    """Send one report, and swap the certificate for a new one if Box Beacon says it's nearly run out."""
+    """Have a look, and tell Box Beacon what's new. Then do the two things it may ask for: swap a certificate
+    that has nearly run out for a new one, and fetch a newer version of this agent."""
     config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
-    answer = post(f"{config['report_url']}/v1/report", build_report(config["report_url"]), secure_connection(folder))
+    where, found, known, now = f"{config['report_url']}/v1/report", build_report(config["report_url"], folder), recall(folder), time.time()
+    message, answer = news(known, found, now), {}
+    if message is None:
+        return "nothing new"
+    connection = secure_connection(folder)
+    if message is not found:
+        try:
+            answer = post(where, message, connection)
+        except AgentProblem as problem:
+            if problem.code != 409:  # 409: it doesn't have the report these changes belong to
+                raise
+    if not answer.get("receipt"):  # an older Box Beacon doesn't give one: it wants everything, every time
+        answer, known = post(where, found, connection), {"full_at": now}
+    private_file(folder / "known.json", json.dumps({"report": found, "receipt": str(answer.get("receipt") or ""), "spoke": now,
+                                                    "full_at": known["full_at"], "quiet": min(3600, int(answer.get("quiet_s") or 0))}))
     if answer.get("renew"):
         request = make_key_and_request(folder, "new-key.pem")
         renewed = post(f"{config['report_url']}/v1/renew", {"csr": request}, secure_connection(folder))
@@ -273,7 +372,101 @@ def report(folder: Path) -> str:
         (folder / "new-key.pem").replace(folder / "key.pem")
         (folder / "new-certificate.pem").replace(folder / "certificate.pem")
         print("The certificate has been renewed.")
+    if wanted(folder, answer.get("update")):
+        install_update(folder, answer["update"])
     return str(answer.get("status", "?"))
+
+
+def private_file(path: Path, text: str) -> None:
+    """Write a file only root can read, all in one go, so a power cut can't leave half of one."""
+    working = path.with_name(path.name + ".new")
+    working.touch(mode=0o600)
+    working.write_text(text, encoding="utf-8")
+    working.replace(path)
+
+
+# ------------------------------------------------------------------ keeping itself up to date
+# Box Beacon's answer can say that a newer version is out. All it gives is the
+# version's number and the fingerprint the file must have. The file comes from
+# the official releases, at the address here, so not even someone who had taken
+# over your Box Beacon could make this Mac run a program of their own.
+OFFICIAL = "https://raw.githubusercontent.com/Demiwargod/BoxBeacon/refs/tags"
+TRY_AGAIN_AFTER = 86400
+
+
+def parts_of(version) -> tuple[int, ...]:
+    """"2.0.10" as (2, 0, 10), so versions compare as numbers. () if it isn't a version."""
+    return tuple(int(part) for part in version.split(".")) if re.fullmatch(r"\d{1,4}(\.\d{1,4}){2}", str(version)) else ()
+
+
+def update_problem(folder: Path) -> dict | None:
+    """What went wrong with the last new version, for a day. After that it may be tried again."""
+    try:
+        problem = json.loads((folder / "update-problem.json").read_text(encoding="utf-8"))
+        fresh = 0 <= time.time() - problem["at"] < TRY_AGAIN_AFTER and parts_of(problem["version"]) > parts_of(VERSION)
+        return {name: str(problem[name])[:300] for name in ("version", "step", "why")} if fresh else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def wanted(folder: Path, update) -> bool:
+    """True if what Box Beacon offers makes sense, is newer than this, and hasn't just failed here."""
+    if not isinstance(update, dict) or not parts_of(update.get("release")) or not re.fullmatch(r"[0-9a-f]{64}", str(update.get("sha256"))):
+        return False
+    failed = (update_problem(folder) or {}).get("version") == update.get("version")
+    return parts_of(update.get("version")) > parts_of(VERSION) and (update.get("again") is True or not failed)
+
+
+def fetch(release: str) -> bytes:
+    """This program, as it is in an official release. curl does it, because it always knows which websites a Mac trusts."""
+    for letter in "vV":  # releases have been named both ways
+        done = subprocess.run(["/usr/bin/curl", "-fsS", "--proto", "=https", "--max-time", "30", "--max-filesize", "2000000",
+                               f"{OFFICIAL}/{letter}{release}/agents/mac/boxbeacon_mac_agent.py"], capture_output=True, timeout=40)
+        if done.returncode == 0:
+            return done.stdout
+        if done.returncode != 22:  # 22: there's nothing at that address
+            raise AgentProblem(done.stderr.decode(errors="ignore").strip()[-150:] or "no answer")
+    raise AgentProblem(f"release {release} isn't there")
+
+
+def try_out(program: Path) -> str:
+    """Let a new version send a report. Returns "" if that worked, or why it didn't."""
+    why = ""
+    for _ in range(2):  # twice, in case the network hiccups at just the wrong moment
+        try:
+            tried = subprocess.run([sys.executable, str(program), "report"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            if tried.returncode == 0:
+                return ""
+            why = (tried.stdout.strip().splitlines() or ["it didn't say why"])[-1][:200]
+        except subprocess.TimeoutExpired:
+            why = "it never finished"
+        time.sleep(3)
+    return why
+
+
+def install_update(folder: Path, update: dict) -> None:
+    """Fetch a newer version, check it, try it, and only then put it in place of this one."""
+    new, step, version = folder / "new-version.py", "fetch", update["version"]
+    try:
+        try:
+            data = fetch(update["release"])
+        except (AgentProblem, OSError, subprocess.SubprocessError) as problem:
+            raise AgentProblem(f"Couldn't fetch {version} from GitHub ({problem}). Check this Mac can reach raw.githubusercontent.com.") from None
+        step = "check"
+        if hashlib.sha256(data).hexdigest() != update["sha256"] or f'\nVERSION = "{version}"\n'.encode() not in data:
+            raise AgentProblem("The file on GitHub isn't the one Box Beacon expects, so it wasn't used.")
+        step = "try"
+        new.write_bytes(data)
+        why = try_out(new)
+        if why:
+            raise AgentProblem(f"{version} was tried and didn't work here ({why}), so the old version was kept.")
+        new.replace(folder / "agent.py")
+        (folder / "update-problem.json").unlink(missing_ok=True)
+        print(f"{time.strftime('%d %b %H:%M')}  Updated from {VERSION} to {version}.")
+    except (AgentProblem, OSError) as problem:
+        new.unlink(missing_ok=True)
+        private_file(folder / "update-problem.json", json.dumps({"version": version, "step": step, "why": str(problem), "at": time.time()}))
+        print(f"{time.strftime('%d %b %H:%M')}  Not updated: {problem}")
 
 
 # ------------------------------------------------------------------ installing and removing
@@ -297,6 +490,7 @@ def install(server: str, code: str, fingerprint: str, folder: Path = FOLDER) -> 
     try:
         print("1 of 4  Making this Mac's own key")
         # The line runs this program straight from the network, so fetch a copy to keep before the code is used up.
+        # It's kept as agent.py: what the job below runs, and what a newer version takes the place of.
         (working / "agent.py").write_bytes(ask(f"{server}/api/enrol/mac", headers={"X-Enrol-Code": code}))
         request = make_key_and_request(working, "key.pem")
         print("2 of 4  Joining Box Beacon with the one-time code")

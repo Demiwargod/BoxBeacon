@@ -10,6 +10,13 @@ Checks:
   * errors in the HA log in the last N minutes
   * entities that are 'unavailable' (dead devices / integrations)
   * pending updates (Core, OS, add-ons, HACS... anything exposed as update.*)
+
+Where the log is depends on the kind of install. Home Assistant in a container
+writes a file, given at /api/error_log. Since version 2025.11, Home Assistant OS
+and Supervised no longer do: their Supervisor has the log instead.
+
+What uses it: app/collectors/__init__.py and app/main.py.
+What it needs: httpx.
 """
 
 from __future__ import annotations
@@ -30,6 +37,8 @@ from .base import Collector
 LOG_LINE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)? (ERROR|CRITICAL|WARNING) \(([^)]*)\) \[([^\]]+)\] (.*)$"
 )
+LOGS = ("/api/error_log", "/api/hassio/core/logs?lines=2000&no_colors")
+COLOURS = re.compile(r"\x1b\[[0-9;]*m")  # what makes errors red in a terminal
 
 
 def unavailable_summary(entities: list[dict]) -> str:
@@ -70,13 +79,25 @@ class HomeAssistantCollector(Collector):
         await self.client.aclose()
 
     async def _get(self, path: str):
+        """Ask Home Assistant for something it always has."""
         resp = await self.client.get(f"{self.url}{path}")
         if resp.status_code == 401:
             raise RuntimeError("token rejected (401) - make a new long-lived token and save it in Settings")
         resp.raise_for_status()
         return resp
 
+    async def _read_log(self) -> tuple[str | None, str]:
+        """Home Assistant's log, from whichever place this install keeps it. Or None, and why not."""
+        for path in LOGS:
+            resp = await self.client.get(f"{self.url}{path}")
+            if resp.status_code == 200:
+                return COLOURS.sub("", resp.text), ""
+            if resp.status_code in (401, 403):  # the token was good enough for everything else
+                return None, "Only an administrator's token can read the log"
+        return None, ""
+
     def _ignored(self, entity_id: str) -> bool:
+        """True for an entity that Settings says to leave out."""
         return any(fnmatch.fnmatch(entity_id, pattern) for pattern in self.ignore)
 
     async def collect(self) -> list[Device]:
@@ -102,7 +123,7 @@ class HomeAssistantCollector(Collector):
         updates = [s for s in states if s["entity_id"].startswith("update.") and s.get("state") == "on"]
         if updates:
             names = ", ".join(
-                f"{u['attributes'].get('friendly_name', u['entity_id'])} → {u['attributes'].get('latest_version', '?')}"
+                f"{(u.get('attributes') or {}).get('friendly_name', u['entity_id'])} → {(u.get('attributes') or {}).get('latest_version', '?')}"
                 for u in updates[:5]
             )
             dev.checks.append(
@@ -113,8 +134,8 @@ class HomeAssistantCollector(Collector):
 
         # ---- error log
         notes: list[str] = []
-        try:
-            log_text = (await self._get("/api/error_log")).text
+        log_text, why_not = await self._read_log()
+        if log_text is not None:
             errors = self._recent_errors(log_text, config.get("time_zone") or "UTC")
             total = sum(errors.values())
             dev.checks.append(
@@ -122,13 +143,11 @@ class HomeAssistantCollector(Collector):
             )
             for (logger, message), count in errors.most_common(10):
                 notes.append(f"{count}× [{logger}] {message}")
-        except httpx.HTTPStatusError as exc:
-            dev.checks.append(
-                Check("Log errors", Status.UNKNOWN, f"error log not readable (HTTP {exc.response.status_code}) - token needs an admin user")
-            )
+        elif why_not:
+            dev.checks.append(Check("Log errors", Status.UNKNOWN, why_not))
 
         for s in unavailable[:15]:
-            notes.append(f"Unavailable: {s['attributes'].get('friendly_name', s['entity_id'])} ({s['entity_id']})")
+            notes.append(f"Unavailable: {(s.get('attributes') or {}).get('friendly_name', s['entity_id'])} ({s['entity_id']})")
 
         dev.notes = notes
         dev.info = {
@@ -136,6 +155,7 @@ class HomeAssistantCollector(Collector):
             "Location": str(config.get("location_name", "")),
             "Entities": str(len(states)),
             "URL": self.url,
+            **({} if log_text is not None or why_not else {"Log": "This Home Assistant doesn't share its log"}),
         }
         return [dev]
 

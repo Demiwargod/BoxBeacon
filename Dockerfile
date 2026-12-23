@@ -1,6 +1,9 @@
 # Box Beacon - runs on Raspberry Pi (arm64) and normal PCs (amd64).
 FROM python:3.12-slim
 
+# So the updater can tell old versions of Box Beacon from anything else on the machine, and clear them away.
+LABEL com.demiwargods.boxbeacon=""
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BOXBEACON_CONFIG=/config/config.yaml \
