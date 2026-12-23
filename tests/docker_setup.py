@@ -9,8 +9,8 @@ What it checks:
     1. it builds, starts, and Docker calls it healthy;
     2. the dashboard wants a password, and opens with the right one;
     3. the agent that comes with it has put this machine on the dashboard,
-       with readings, knows it's kept up to date by Docker, and can read this
-       machine's own list of waiting updates from inside its container;
+       with readings, knows it's kept up to date by Docker, and from inside its
+       container finds the same updates waiting as this machine does itself;
     4. what's saved is still there after it's stopped and started again.
 What it needs: Docker, with its compose part.
 """
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -80,6 +81,7 @@ def main() -> None:
     shutil.copy(ROOT / "config" / "config.example.yaml", config)
     env.write_text(re.sub(r"(?m)^UI_PASSWORD=$", f"UI_PASSWORD={PASSWORD}", env.read_text()).replace("change-me-to-a-long-random-string", "a-token-only-for-this-test"))
 
+    subprocess.run(["sudo", "apt-get", "update", "-qq"], check=False)  # GitHub's machines start without the lists of what's new
     compose("up", "-d", "--build")
     until("Docker calls it healthy", lambda: "(healthy)" in compose("ps", "boxbeacon"), 120)
     if ask("GET", "/api/state", password="wrong")[0] != 401:
@@ -93,8 +95,10 @@ def main() -> None:
         sys.exit(f"WRONG its agent isn't the newest: {agent}")
     waiting = [r for r in ask("GET", "/api/patches")[1]["rows"] if r["device"] == page["id"]]
     print(json.dumps([[r["why"], r["title"], r["now"], r["names"][:5], r["source"]] for r in waiting]), flush=True)
-    if not any(r["source"] == "Its agent asked the system" for r in waiting):
-        sys.exit("WRONG its agent can't tell which updates this machine has waiting")
+    itself = subprocess.run(["apt", "list", "--upgradable"], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout.count("[upgradable from")
+    if sum(r["count"] for r in waiting if r["why"] in ("security", "update")) != itself:
+        sys.exit(f"WRONG its agent doesn't say what the machine does itself: {itself} waiting")
+    print(f"ok    it says {itself} updates are waiting, and so does the machine")
 
     ask("PUT", "/api/agents/updates", {"on": False})
     compose("down")

@@ -200,7 +200,7 @@ def reboot_required() -> list[dict]:
 
 UPDATES_EVERY = 6 * 3600   # it changes slowly, and working it out takes a small machine a few seconds
 MOST_NAMED = 30            # updates sent by name; the rest are only counted
-last_updates = {"at": None, "found": None}
+last_updates = {"at": None, "found": None, "changed": []}
 
 
 def apt_updates(output: str) -> list[dict]:
@@ -215,11 +215,13 @@ def updates_waiting() -> dict | None:
 
     This only reads the lists the machine already has. It never downloads or installs anything.
     """
-    lists = Path(host_path("/var/lib/apt/lists"))
+    lists, installed = Path(host_path("/var/lib/apt/lists")), Path(host_path("/var/lib/dpkg/status"))
     if not lists.is_dir() or not shutil.which("apt"):
         return None
-    if last_updates["at"] is None or time.monotonic() - last_updates["at"] >= UPDATES_EVERY:
-        last_updates["at"] = time.monotonic()
+    # Asking takes a second or two, so it's done four times a day, and whenever somebody has updated something.
+    changed = [p.stat().st_mtime for p in (lists, installed) if p.exists()]
+    if last_updates["at"] is None or time.monotonic() - last_updates["at"] >= UPDATES_EVERY or changed != last_updates["changed"]:
+        last_updates.update(at=time.monotonic(), changed=changed)
         # In Docker, ask about the machine underneath rather than the container. Its disk is read-only from here, so apt keeps no notes.
         about = ["-o", f"Dir={HOST_ROOT}", "-o", "Dir::Cache=/tmp", "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="] if HOST_ROOT else []
         try:
@@ -230,8 +232,10 @@ def updates_waiting() -> dict | None:
     found = last_updates["found"]
     if found is None:
         return None
-    looked = max(p.stat().st_mtime for p in (lists, lists / "partial") if p.exists())
-    return {"by": "apt", "looked": int(looked), "count": len(found), "security": sum(u["security"] for u in found), "names": found[:MOST_NAMED]}
+    # With no lists there, it has never looked (or they've been cleared out), and nothing waiting would mean nothing.
+    held = any(p.is_file() and p.name != "lock" for p in lists.iterdir())
+    looked = int(max(p.stat().st_mtime for p in (lists, lists / "partial") if p.exists())) if held else None
+    return {"by": "apt", "looked": looked, "count": len(found), "security": sum(u["security"] for u in found), "names": found[:MOST_NAMED]}
 
 
 def failed_systemd_units() -> list[dict]:

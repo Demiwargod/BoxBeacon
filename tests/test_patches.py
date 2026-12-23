@@ -4,6 +4,7 @@ and what each agent says is waiting.
 """
 
 import datetime
+import os
 import plistlib
 import sqlite3
 import time
@@ -173,7 +174,12 @@ WARNING: apt does not have a stable CLI interface.
 
 def test_the_linux_agent_reads_apts_list(monkeypatch, tmp_path):
     assert linux.apt_updates(APT)[0] == {"name": "curl", "security": True, "new": "8.5.0-2", "now": "8.5.0-1"} and [u["name"] for u in linux.apt_updates(APT)] == ["curl", "libssl3", "vim"]
-    (tmp_path / "var/lib/apt/lists/partial").mkdir(parents=True)
+    lists, installed = tmp_path / "var/lib/apt/lists", tmp_path / "var/lib/dpkg/status"
+    (lists / "partial").mkdir(parents=True)
+    installed.parent.mkdir(parents=True)
+    installed.write_text("")
+    (lists / "lock").write_text("")
+    (lists / "deb.debian.org_dists_trixie_InRelease").write_text("")
     asked = []
 
     def run(command, **_):
@@ -190,7 +196,13 @@ def test_the_linux_agent_reads_apts_list(monkeypatch, tmp_path):
     assert f"Dir={tmp_path}" in asked[0] and linux.updates_waiting() == found and len(asked) == 1  # asked again only after six hours
     monkeypatch.setitem(linux.last_updates, "at", time.monotonic() - 7 * 3600)
     linux.updates_waiting()
-    assert len(asked) == 2 and not any(word in " ".join(command) for command in asked for word in ("install", "upgrade ", "update "))
+    assert len(asked) == 2
+    os.utime(installed, (time.time() + 60, time.time() + 60))      # somebody has just installed something
+    linux.updates_waiting()
+    assert len(asked) == 3
+    (lists / "deb.debian.org_dists_trixie_InRelease").unlink()
+    assert linux.updates_waiting()["looked"] is None, "with no lists there, it has never looked"
+    assert not any(word in " ".join(command) for command in asked for word in ("install", "upgrade ", "update "))
 
 
 def test_a_machine_without_apt_says_nothing(monkeypatch):
