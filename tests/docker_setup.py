@@ -97,6 +97,11 @@ def main() -> None:
     print(json.dumps([[r["why"], r["title"], r["now"], r["names"][:5], r["source"]] for r in waiting]), flush=True)
     itself = subprocess.run(["apt", "list", "--upgradable"], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout.count("[upgradable from")
     if sum(r["count"] for r in waiting if r["why"] in ("security", "update")) != itself:
+        about = "-o Dir=/host/root -o Dir::Cache=/tmp -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache="
+        for command in ("apt --version; cat /etc/os-release | head -2", f"LC_ALL=C apt {about} list --upgradable 2>&1 | head -8", f"apt-cache {about} policy 2>&1 | head -70",
+                        "cat /host/root/etc/apt/sources.list /host/root/etc/apt/sources.list.d/ubuntu.sources /host/root/etc/apt/apt.conf.d/* 2>/dev/null | grep -v '^#' | head -80",
+                        "ls -la /host/root/var/lib/apt/lists | head -40", f"apt-get {about} indextargets --format '$(FILENAME) $(CREATED_BY)' 2>&1 | head -20"):
+            print(f"---- {command}\n{compose('exec', '-T', 'agent', 'sh', '-c', command)}", flush=True)
         sys.exit(f"WRONG its agent doesn't say what the machine does itself: {itself} waiting")
     print(f"ok    it says {itself} updates are waiting, and so does the machine")
 
