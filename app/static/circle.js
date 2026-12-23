@@ -12,10 +12,12 @@
 "use strict";
 
 // How each stage is shown: always an icon and a word as well as a colour.
-const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓" };
-const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down" };
-const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5 };
-const COLOUR = { ok: "#0aac23", warn: "#fbb315", crit: "#dc3c3d", unknown: "#6b6b6b", purple: "#8b3dff", down: "#dc3c3d" };
+const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓", offline: "○" };
+const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down", offline: "Offline" };
+// Offline is last and below OK: a PC or phone that's off isn't a problem. Keep it last, because
+// the 24-hour bars look the others up by their place in this list.
+const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5, offline: -1 };
+const COLOUR = { ok: "#0aac23", warn: "#fbb315", crit: "#dc3c3d", unknown: "#6b6b6b", purple: "#8b3dff", down: "#dc3c3d", offline: "#c3cad5" };
 
 /** Make text safe to put on the page: everything that came from a device goes through this. */
 const esc = (v) =>
@@ -113,9 +115,9 @@ function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", 
          <circle cx="${x}" cy="${y}" r="${r + 8}" fill="none" stroke="${colour}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 4"/>`
       : RANK[d.stage] >= RANK.warn ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="${colour}" fill-opacity=".16"/>` : "";
     // Every bubble big enough to read shows its short name (up to 5 characters, see Settings → Device types).
-    // Dark text on amber, white on the other colours, so it can always be read.
+    // Dark text on amber and on offline's light grey, white on the other colours, so it can always be read.
     const short = d.short || "";
-    const ink = d.stage === "warn" ? "#0b0b0b" : "#fff";
+    const ink = d.stage === "warn" ? "#0b0b0b" : d.stage === "offline" ? "#3a4556" : "#fff";
     let label = "";
     if (d.stage === "down") {
       label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>
@@ -131,7 +133,7 @@ function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", 
       const squeeze = 0.7 * size * short.length > 1.55 * r ? ` textLength="${(1.55 * r).toFixed(1)}" lengthAdjust="spacingAndGlyphs"` : "";
       label = `<text x="${x}" y="${y}" dy=".35em" text-anchor="middle" font-size="${size.toFixed(1)}" font-weight="700" fill="${ink}"${squeeze}>${esc(short)}</text>`;
     }
-    const problem = RANK[d.stage] >= RANK.warn;
+    const problem = RANK[d.stage] >= RANK.warn || d.stage === "offline";
     const words = `${d.name}: ${WORD[d.stage]}${d.since && problem ? ` for ${lasted(d.since)}` : ""}. ${describe(d)}`.trim();
     const pressable = buttons ? `data-device="${esc(idOf(d))}" role="button" tabindex="0" aria-label="${esc(words)}"` : "";
     parts.push(`<g class="b${dimmed(d) ? " dim" : ""}" ${pressable}>

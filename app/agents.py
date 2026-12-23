@@ -41,7 +41,7 @@ def build_device(agent_id: str, payload: dict, received: float, cfg: dict) -> De
         removable=True,
     )
 
-    # Heartbeat - if the agent goes quiet, the tile goes red.
+    # Heartbeat: if the agent goes quiet, a server turns red; a PC or laptop goes grey (app/timing.py).
     age = time.time() - received
     if age > stale_after:
         dev.checks.append(Check("Agent", Status.CRIT, f"No report for {human_uptime(age)}"))

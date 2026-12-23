@@ -6,6 +6,7 @@ small SQLite database so they survive a restart:
   * reports      - the last report from each agent
   * problems     - when each current problem started, so it can turn red,
                    then purple, the longer it lasts (see app/timing.py)
+  * offline      - when each PC, laptop, phone or tablet that is off went off
   * area_history - the worst colour in each area for every half hour, for the
                    24-hour bars on the Overview page
 """
@@ -18,6 +19,7 @@ import time
 from pathlib import Path
 
 from .models import Check, Device, Status
+from .timing import is_down
 
 
 class Store:
@@ -37,6 +39,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS problems (
                 device_id TEXT PRIMARY KEY, since REAL, crit_since REAL
             );
+            CREATE TABLE IF NOT EXISTS offline (
+                device_id TEXT PRIMARY KEY, since REAL
+            );
             CREATE TABLE IF NOT EXISTS area_history (
                 area TEXT, slot INTEGER, worst INTEGER, PRIMARY KEY (area, slot)
             );
@@ -48,17 +53,51 @@ class Store:
         self.problems: dict[str, list] = {
             row[0]: [row[1], row[2]] for row in self.db.execute("SELECT device_id, since, crit_since FROM problems")
         }
+        # device id -> when it went offline (only things people switch off; anything else is a problem)
+        self.offline: dict[str, float] = dict(self.db.execute("SELECT device_id, since FROM offline"))
+        # device id -> the word last used for it ("ok", "crit", "offline"...), to notice changes
+        self.states: dict[str, str] = {}
+        # Says whether a device is one people switch off. app/main.py sets this, because
+        # it depends on the types chosen in Settings.
+        self.may_be_off = lambda device: False
 
     # ---------------------------------------------------------------- devices
+    def state_of(self, device: Device) -> str:
+        """One word for how a device is: "offline" for a PC or phone that's off, else its worst check."""
+        return "offline" if is_down(device) and self.may_be_off(device) else device.status.label
+
     def upsert(self, device: Device) -> None:
+        """Store a device's latest reading, and note any change of state."""
         old = self.devices.get(device.id)
+        # Use the remembered word, not the old device: a collector may have changed that same device in place.
+        old_state = self.states.get(device.id) or (self.state_of(old) if old else None)
+        new_state = self.state_of(device)
         self.devices[device.id] = device
-        new_status = device.status
-        old_status = old.status if old else None
+        self.states[device.id] = new_state
         # Log a change, but don't log "nothing -> OK" on first sight (too noisy).
-        if old_status != new_status and not (old_status is None and new_status == Status.OK):
-            self._log_event(device, old_status, new_status)
-        self._track_problem(device.id, new_status)
+        if old_state != new_state and not (old_state is None and new_state == "ok"):
+            self._log_event(device, old_state, new_state)
+        self._track_offline(device, new_state == "offline")
+        if new_state != "offline":  # its last known problems wait, unchanged, until it's back
+            self._track_problem(device.id, device.status)
+
+    def _track_offline(self, device: Device, is_off: bool, now: float | None = None) -> None:
+        """Remember when a device went offline; forget it once it's back.
+
+        The last time it was heard from is used, not when Box Beacon noticed, so
+        "Offline for" is right for agents, which are only missed after a few minutes.
+        """
+        if is_off and device.id not in self.offline:
+            self.offline[device.id] = min(now or time.time(), device.last_seen)
+            self.db.execute("INSERT OR REPLACE INTO offline VALUES (?,?)", (device.id, self.offline[device.id]))
+            self.db.commit()
+        elif not is_off and self.offline.pop(device.id, None) is not None:
+            self.db.execute("DELETE FROM offline WHERE device_id = ?", (device.id,))
+            self.db.commit()
+
+    def offline_since(self, dev_id: str) -> float | None:
+        """When a PC, laptop, phone or tablet went offline, or None if it isn't."""
+        return self.offline.get(dev_id)
 
     def _track_problem(self, dev_id: str, status: Status, now: float | None = None) -> None:
         """Remember when a problem started and when it turned critical; forget both once it's fixed."""
@@ -90,6 +129,7 @@ class Store:
         new_ids = {d.id for d in devices}
         for dev_id in [i for i, d in self.devices.items() if d.source == source and i not in new_ids]:
             del self.devices[dev_id]
+            self.states.pop(dev_id, None)
         for dev in devices:
             self.upsert(dev)
 
@@ -106,12 +146,14 @@ class Store:
             dev = own[0]
             dev.checks = [Check("Connection", Status.CRIT, error)]
             self.devices.pop(f"{source}:collector", None)
+            self.states.pop(f"{source}:collector", None)
             self.upsert(dev)
             return
         for dev in list(self.devices.values()):
             if dev.source == source and dev.id != f"{source}:collector":
                 dev.checks = [Check("Data", Status.UNKNOWN, f"Collector failed: {error}")]
                 self.devices[dev.id] = dev
+                self.states[dev.id] = "unknown"  # so "Recent changes" shows it coming back
         self.upsert(
             Device(
                 id=f"{source}:collector",
@@ -125,6 +167,9 @@ class Store:
     def remove(self, dev_id: str) -> bool:
         dev = self.devices.pop(dev_id, None)
         if dev:
+            self.states.pop(dev_id, None)
+            self.offline.pop(dev_id, None)
+            self.db.execute("DELETE FROM offline WHERE device_id = ?", (dev_id,))
             self.db.execute("DELETE FROM reports WHERE id = ?", (dev_id,))
             self.problems.pop(dev_id, None)
             self.db.execute("DELETE FROM problems WHERE device_id = ?", (dev_id,))
@@ -152,14 +197,15 @@ class Store:
         return {area: [seen.get((area, slot)) for slot in range(last - slots + 1, last + 1)] for area in areas}
 
     # ---------------------------------------------------------------- events
-    def _log_event(self, device: Device, old: Status | None, new: Status) -> None:
+    def _log_event(self, device: Device, old: str | None, new: str) -> None:
+        """Add a line to "Recent changes": this device went from one state to another."""
         if old is None:
             # First sighting since start-up: skip if the last logged state is the same,
             # so a restart doesn't flood "Recent changes" with repeats.
             row = self.db.execute(
                 "SELECT new_status FROM events WHERE device_id = ? ORDER BY ts DESC LIMIT 1", (device.id,)
             ).fetchone()
-            if row and row[0] == new.label:
+            if row and row[0] == new:
                 return
         self.db.execute(
             "INSERT INTO events VALUES (?,?,?,?,?,?,?)",
@@ -168,8 +214,8 @@ class Store:
                 device.id,
                 device.name,
                 device.category,
-                old.label if old is not None else "new",
-                new.label,
+                old or "new",
+                new,
                 device.summary,
             ),
         )

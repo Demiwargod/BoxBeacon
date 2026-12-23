@@ -51,7 +51,9 @@ Each device gets a list of checks, and its tile shows the worst one:
 | ✕ Red | Needs attention now |
 | ? Grey | No data yet |
 
-A device that stops reporting for 5 minutes turns red, and every colour change is listed under **Recent changes**.
+| ○ Light grey | Offline: a PC, laptop, phone or tablet that's switched off or away |
+
+When something stops answering, or stops reporting for 5 minutes, what happens depends on what it is. Servers, Pis, storage, network kit and everything else that should always be on flash red. PCs, laptops, phones and tablets just go grey, because people switch them off. Every change is listed under **Recent changes**.
 
 ## What you need
 
@@ -186,7 +188,7 @@ The PC makes its own key, kept in its security chip (TPM) when it has one, and t
 
 | Column | Meaning |
 |---|---|
-| **Status** | ✓ Reporting, ✕ Not reporting (nothing for 5 minutes), ? Waiting for install, or ! Code ran out |
+| **Status** | ✓ Reporting, ○ Offline (a PC that's off or away), ✕ Not reporting (a server that's been quiet for 5 minutes), ? Waiting for install, or ! Code ran out |
 | **Connection** | 🔒 Encrypted, once the PC has its certificate |
 | **Certificate** | When the PC's certificate runs out. Each PC renews its own a month before. |
 
@@ -201,7 +203,7 @@ powershell -ExecutionPolicy Bypass -File "$env:ProgramData\BoxBeacon\SecureAgent
 **Good to know**
 
 - PCs report to port **8443** on Box Beacon's address. If something else uses 8443, set `BOXBEACON_AGENT_PORT` in `.env` and run `docker compose up -d`.
-- PCs report on your local network. A laptop away from the office shows as Not reporting until it's back.
+- PCs report on your local network. A laptop away from the office shows as Offline, in grey, until it's back.
 - Plain Windows doesn't report every temperature. If a PC's CPU temperature isn't available, its card says so instead of turning red. Graphics card temperatures and fan speeds aren't shown yet.
 - To see what a PC would send, run the agent with `-Print` in PowerShell as administrator.
 
@@ -228,7 +230,7 @@ The dashboard fits on a laptop screen (1366 × 768) without scrolling.
 | Area | Types inside it |
 |---|---|
 | Network | Routers, Firewalls, Switches, Wi-Fi |
-| Hardware | Storage, Computers, Servers, Cameras, Recorders, UPS, Phones, Printers |
+| Hardware | Storage, Computers, Servers, Cameras, Recorders, UPS, Mobiles, Desk phones, Printers |
 | Internet | Connection, Websites |
 | Software | Automation, Apps, Backups |
 | Other | Anything Box Beacon couldn't place |
@@ -238,7 +240,7 @@ Open an area and a second, smaller row appears below it with the types in that a
 **The Overview** has three parts:
 
 - **Needs attention** lists every problem, down first, then the longest-waiting. Each line says what's wrong and for how long.
-- **The circle** has a bubble for every device. Bubbles stay in the same place each time, so you learn where things are. The chips above it (Down, Over 8 h, Critical, Warning, OK) show only that kind; press **All** to see everything again.
+- **The circle** has a bubble for every device. Bubbles stay in the same place each time, so you learn where things are. The chips above it (Down, Over 8 h, Critical, Warning, OK, Offline) show only that kind; press **All** to see everything again.
 - **Last 24 hours** has a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK. **Recent changes** is below.
 
 **How long a problem has lasted** changes its bubble:
@@ -251,8 +253,13 @@ Open an area and a second, smaller row appears below it with the types in that a
 | ✕ Critical, after an hour | Red, growing from twice to three times the size by 8 hours |
 | ◆ Over 8 h | Purple, three times the size |
 | ↓ Down | Flashing red, twice the size, moved to the middle of the circle. It goes back to its own place when it comes back. |
+| ○ Offline | Light grey, normal size, in its own place |
 
-A device is **down** when it can't be reached at all (offline, not answering, or its agent has stopped reporting). The hours can be changed in `config/config.yaml`:
+A device is **down** when it can't be reached at all (not answering, or its agent has stopped reporting). If it's a PC, laptop, phone or tablet it is **offline** instead: it isn't listed under Needs attention, doesn't count against the 24-hour bars, and its card keeps the last readings it sent, in grey. A problem it had before it was switched off, such as a full disk, is still there when it comes back.
+
+**Which is which** goes by [device type](#device-types): **Computers** and **Mobiles** go grey, every other type flashes red. Windows Server, Raspberry Pis and Linux machines with the agent count as Servers. If a PC must stay on, such as one running a till or a door system, give it the type **Servers** in Settings; if a Pi or Linux machine is really someone's desktop, give it **Computers**.
+
+The hours can be changed in `config/config.yaml`:
 
 ```yaml
 timing:
@@ -272,17 +279,17 @@ timing:
 - **Settings** – the cog in the top right corner. It shows the version you are running, lets you control updates (see [Updating](#updating)), and is where you connect your [UniFi network](#unifi-network), [Home Assistant](#home-assistant) and [QNAP storage](#qnap-storage), add [Windows PCs](#windows-pcs), sort [device types](#device-types), switch on the [wall screen](#wall-screen) and set up [signing in with Microsoft](#signing-in-with-microsoft-on-site). Changes there take effect straight away; no files to edit. Each part has **Save**, and **Clear** to forget what was saved there (password, key or token included) and start over.
 - **Settings backup** – at the bottom of Settings, **Download settings backup** gives you a Markdown file with every setting: addresses, ports, usernames, choices and device types. Passwords, API keys and tokens are never in it, so it is safe to email or print. To rebuild, type the settings back in and add the secrets from where you keep them.
 
-Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ◆ Over 8 h, ↓ Down, ? Unknown), so nothing depends on colour alone. Flashing stops if your device is set to reduce motion. The dashboard updates itself every few seconds; there is no need to refresh the page.
+Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, ◆ Over 8 h, ↓ Down, ○ Offline, ? Unknown), so nothing depends on colour alone. Flashing stops if your device is set to reduce motion. The dashboard updates itself every few seconds; there is no need to refresh the page.
 
 ### Device types
 
-Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Automation, a PC agent is a Computer), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess.
+Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Automation, a PC agent is a Computer, a Pi is a Server), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess.
 
 Open **Settings → Device types** to check:
 
 - **Needs a type** lists the devices Box Beacon wasn't sure about, with its best guess already picked. Press **Use this**, or pick another type first. Your choice is remembered.
 - **Change any device** – type part of a name or address, pick a type and press **Save**. Choose **Automatic** to let Box Beacon sort it again.
-- **Your own rules** – for example *Name contains "cam" → Cameras*, or *Address starts with "192.168.20." → Phones*. Rules win over Box Beacon's own guesses; a type you choose for one device wins over both.
+- **Your own rules** – for example *Name contains "cam" → Cameras*, or *Address starts with "192.168.20." → Desk phones*. Rules win over Box Beacon's own guesses; a type you choose for one device wins over both.
 - **How Box Beacon recognises devices** shows the list of makers and models it knows.
 
 **Short names.** Each bubble on the Overview and the wall screen shows a short name of up to 5 characters, so you can tell what it is at a glance. Box Beacon makes one from the device's name: *Main office PC* becomes **MO PC**, *File server* becomes **FS**, and names that are short already, like *NAS1*, stay as they are. To choose your own, type it in the small box beside the device's type in **Settings → Device types** and press **Save** (letters, digits, spaces, dots and dashes; for example **BNAS1**). Empty the box and save to go back to Box Beacon's own, which is shown in grey. The full name is always shown when you hover over or tap a bubble.

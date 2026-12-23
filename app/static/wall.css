@@ -22,6 +22,7 @@
   --crit: #dc3c3d;
   --purple: #8b3dff;
   --unknown: #6b6b6b;
+  --offline: #c3cad5;
   /* One unit for everything, from the screen's height: 1080 high gives 10.8px. */
   --u: clamp(7px, 1vh, 16px);
   color-scheme: light;
@@ -68,6 +69,7 @@ body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; 
 .crit, .down { background: var(--crit); color: #fff; }
 .purple { background: var(--purple); color: #fff; }
 .unknown { background: var(--unknown); color: #fff; }
+.offline { background: var(--offline); color: #3a4556; }
 
 .area-row { display: grid; grid-template-columns: 9em minmax(0, 1fr) 8.5em; gap: calc(var(--u) * 1.2); align-items: center; font-size: calc(var(--u) * 1.8); padding: calc(var(--u) * 0.55) 0; }
 .area-now { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }

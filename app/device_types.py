@@ -47,7 +47,8 @@ TYPES: dict[str, tuple[str, str, str]] = {
     "camera": ("Cameras", "hardware", "camera"),
     "recorder": ("Recorders", "hardware", "recorder"),
     "ups": ("UPS", "hardware", "ups"),
-    "phone": ("Phones", "hardware", "phone"),
+    "mobile": ("Mobiles", "hardware", "mobile"),
+    "phone": ("Desk phones", "hardware", "phone"),
     "printer": ("Printers", "hardware", "printer"),
     "connection": ("Connection", "internet", "internet"),
     "website": ("Websites", "internet", "web"),
@@ -56,6 +57,11 @@ TYPES: dict[str, tuple[str, str, str]] = {
     "backup": ("Backups", "software", "backup"),
     "other": ("Other", "other", "other"),
 }
+
+# Types that people switch off, put to sleep or take home. When one of these stops
+# answering it shows as grey "Offline". Anything else is expected to be on all the
+# time, so when it stops answering it's a fault: flashing red "Down".
+COMES_AND_GOES = {"computer", "mobile"}
 
 # What your own rules can look at.
 RULE_FIELDS = {"name_contains": "Name contains", "address_starts": "Address starts with"}
@@ -100,8 +106,12 @@ CATALOGUE: list[dict] = [
      "pattern": r"\b(\w*cams?|cameras?|doorbell|ipc)\b", "sure": False},
     {"maker": "APC, Eaton, CyberPower, Victron", "examples": "UPS and battery backup", "type": "ups", "how": "Name",
      "pattern": r"\b(ups|apc|eaton|cyberpower|victron|cerbo)\b", "sure": False},
-    {"maker": "Yealink, Poly, Apple, Samsung", "examples": "Desk and mobile phones", "type": "phone", "how": "Name",
-     "pattern": r"\b(phone|iphone|yealink|poly|voip|sip)\b", "sure": False},
+    {"maker": "Apple, Samsung, Google", "examples": "iPhones, iPads, Android phones and tablets", "type": "mobile", "how": "Name",
+     "pattern": r"\b(iphone|ipad|ipod|ios|android|galaxy|pixel|tablet|mobile)\b", "sure": False},
+    {"maker": "Any", "examples": "PCs, laptops, Macs and workstations", "type": "computer", "how": "Name",
+     "pattern": r"\b(pc|laptop|desktop|workstation|notebook|macbook|imac|surface|thinkpad)\b", "sure": False},
+    {"maker": "Yealink, Poly, Grandstream", "examples": "Desk phones", "type": "phone", "how": "Name",
+     "pattern": r"\b(phone|yealink|poly|grandstream|voip|sip)\b", "sure": False},
     {"maker": "HP, Brother, Canon, Epson", "examples": "Printers", "type": "printer", "how": "Name",
      "pattern": r"\b(printer|brother|epson|canon|laserjet|officejet|hp)\b", "sure": False},
     {"maker": "Any", "examples": "DNS, VPN and other services", "type": "app", "how": "Name",
@@ -110,6 +120,8 @@ CATALOGUE: list[dict] = [
      "pattern": r"\b(backup|veeam|borg|restic)\b", "sure": False},
     {"maker": "Home Assistant, Hue, Hive", "examples": "Hubs and bridges", "type": "automation", "how": "Connection type or name",
      "pattern": r"\b(home assistant|hue|hive|zigbee|z-wave|lightwave|node-red)\b", "sure": False},
+    {"maker": "Any", "examples": "Servers and virtual machine hosts", "type": "server", "how": "Name",
+     "pattern": r"\b(\w*server|srv\d*|dc\d+|esxi|proxmox|hyper-v|raspberry|pi ?\d*)\b", "sure": False},
 ]
 _COMPILED = [(re.compile(entry["pattern"], re.IGNORECASE), entry) for entry in CATALOGUE]
 
@@ -147,7 +159,8 @@ def known_type(device: Device) -> Sorted | None:
     if category == "homeassistant":
         return Sorted("automation", "Home Assistant connection", True)
     if category == "pi":
-        return Sorted("computer", "Raspberry Pi agent", True)
+        # A Pi is nearly always left on to do a job, so it counts as a server.
+        return Sorted("server", "Raspberry Pi agent", True)
     if category == "windows":
         server = "server" in str(device.info.get("Windows", device.info.get("OS", ""))).casefold()
         return Sorted("server" if server else "computer", "Windows agent", True)
@@ -184,6 +197,11 @@ def sort_device(device: Device, choices: dict) -> Sorted:
         if rule.get("type") in TYPES and matches(rule, device):
             return Sorted(rule["type"], f'Your rule: {RULE_FIELDS.get(rule["field"], "")} "{rule["value"]}"', True)
     return built_in(device)
+
+
+def comes_and_goes(type_key: str) -> bool:
+    """True for things people switch off (PCs, laptops, phones, tablets): not answering is normal, not a fault."""
+    return type_key in COMES_AND_GOES
 
 
 def area_of(type_key: str) -> str:
