@@ -54,6 +54,10 @@ services:
       - /:/host/root:ro
       # Lets the agent flag unhealthy / restart-looping containers. Optional - delete to opt out.
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    tmpfs:
+      # Scratch space in memory, over the Pi's /tmp as the agent sees it. The Pi's own apt needs some
+      # to list the updates that are waiting. Nothing is written to the Pi itself.
+      - /host/root/tmp
 
   # Optional: remote access through Cloudflare without opening any ports.
   # In the Cloudflare dashboard point your tunnel's public hostname at http://boxbeacon:8080
