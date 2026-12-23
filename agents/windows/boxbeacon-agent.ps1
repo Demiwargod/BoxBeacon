@@ -27,7 +27,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '0.1.0'
+$Version = '0.1.1'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 # ---- settings from config.json if not passed in
@@ -66,9 +66,12 @@ $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Objec
     @{ mount = $_.DeviceID; percent = [math]::Round(100 * (1 - $_.FreeSpace / $_.Size), 1); total_bytes = [int64]$_.Size }
 })
 
-$ip = (Get-NetIPConfiguration -ErrorAction SilentlyContinue |
-       Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
-       Select-Object -First 1).IPv4Address.IPAddress
+# This PC's address, on the connection that leads out. It must never cost the rest of the report.
+$ip = $null
+try {
+    $way = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+    $ip = (Get-NetIPAddress -InterfaceIndex $way.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress
+} catch { }
 
 # ---- pending reboot
 $rebootKeys = @(

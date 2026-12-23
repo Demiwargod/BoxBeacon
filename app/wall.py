@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .port_listener import PortListener
@@ -75,7 +76,7 @@ def check_frame_host(text: str) -> str:
     """Tidy one "allowed to show the wall screen" entry, or raise ValueError saying what to type.
 
     Takes what people paste: a whole address such as
-    http://192.168.10.101:8123/lovelace/0 becomes 192.168.10.101:8123.
+    http://192.168.1.101:8123/lovelace/0 becomes 192.168.1.101:8123.
     """
     text = str(text or "").strip().lower()
     if "://" in text:
@@ -84,7 +85,7 @@ def check_frame_host(text: str) -> str:
     found = FRAME_HOST.match(text)
     if not found or (found.group(1) and not 0 < int(found.group(1)) < 65536):
         raise ValueError(f"\"{text or '(empty)'}\" isn't an address: type a name or IP address, "
-                         "with its port if it has one, e.g. 192.168.10.101:8123 or homeassistant.local:8123.")
+                         "with its port if it has one, e.g. 192.168.1.101:8123 or homeassistant.local:8123.")
     return text
 
 
@@ -213,6 +214,7 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
     `get_frame_hosts()` gives the pages allowed to show it inside themselves.
     """
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    api.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # a wall screen asks every 15 seconds, all day
 
     @api.middleware("http")
     async def local_only(request: Request, call_next):

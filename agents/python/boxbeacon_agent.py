@@ -2,8 +2,20 @@
 """
 Box Beacon agent for Raspberry Pi and Linux (also works on macOS and Windows).
 
-It collects CPU, memory, temperature, disk space and a few health checks,
-then POSTs them to your Box Beacon server every minute. Only needs `psutil`.
+What it does:
+    Once a minute it reads the processor, memory, temperature, disk space and a
+    few health checks. It sends everything to your Box Beacon once, and from
+    then on only speaks when something has changed, or every couple of minutes
+    to say it's still there. Whatever it doesn't mention is as it was.
+
+    It can't be told to do anything, with one exception: fetching a newer
+    version of itself, and then only from Box Beacon's official releases. See
+    "keeping itself up to date" below.
+
+What uses it: systemd, on a machine set up by app/pi_installer.py or
+install.sh, or Docker (docker-compose.yml). app/agents.py turns what it sends
+into the machine's page.
+What it needs: Python 3.7 or later, and psutil.
 
 Settings come from environment variables (or the matching --options):
 
@@ -12,7 +24,7 @@ Settings come from environment variables (or the matching --options):
     BOXBEACON_ID         unique id, default = hostname
     BOXBEACON_NAME       display name, default = hostname
     BOXBEACON_TYPE       pi | linux | windows | qnap      (auto-detected)
-    BOXBEACON_INTERVAL   seconds between reports, default 60
+    BOXBEACON_INTERVAL   seconds between looks, default 60
     BOXBEACON_DISKS      extra mount points to watch, comma separated
     BOXBEACON_INSECURE   1 = don't verify HTTPS certificate
 
@@ -24,21 +36,25 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import http.client
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import ssl
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
+from pathlib import Path
 
 import psutil
 
-VERSION = "0.2.0"
+VERSION = "2.0.0"
 
 HOST_PROC = os.environ.get("HOST_PROC", "")
 HOST_SYS = os.environ.get("HOST_SYS", "/sys")
@@ -52,6 +68,7 @@ REAL_FILESYSTEMS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "ntfs
 
 # ----------------------------------------------------------------------------- helpers
 def read_file(path: str) -> str | None:
+    """What's in a file, or None if it can't be read."""
     try:
         with open(path, encoding="utf-8", errors="ignore") as fh:
             return fh.read().strip().strip("\x00")
@@ -60,10 +77,12 @@ def read_file(path: str) -> str | None:
 
 
 def host_path(path: str) -> str:
+    """Where one of the machine's own files is, as seen from inside Docker."""
     return f"{HOST_ROOT}{path}" if HOST_ROOT else path
 
 
 def hostname() -> str:
+    """The machine's name."""
     if HOST_ROOT:
         name = read_file(host_path("/etc/hostname"))
         if name:
@@ -72,6 +91,7 @@ def hostname() -> str:
 
 
 def os_name() -> str:
+    """The system it runs, e.g. "Debian GNU/Linux 12 (bookworm)"."""
     release = read_file(host_path("/etc/os-release")) or ""
     for line in release.splitlines():
         if line.startswith("PRETTY_NAME="):
@@ -80,6 +100,7 @@ def os_name() -> str:
 
 
 def pi_model() -> str | None:
+    """Which Raspberry Pi this is, or None if it isn't one."""
     return read_file(f"{HOST_SYS}/firmware/devicetree/base/model")
 
 
@@ -95,6 +116,7 @@ def local_ip(server_url: str) -> str | None:
 
 
 def temperature() -> float | None:
+    """The processor's temperature, or the hottest there is."""
     raw = read_file(f"{HOST_SYS}/class/thermal/thermal_zone0/temp")
     if raw and raw.lstrip("-").isdigit():
         return int(raw) / 1000
@@ -108,18 +130,18 @@ def temperature() -> float | None:
 
 # ----------------------------------------------------------------------------- checks
 def disks() -> list[dict]:
+    """How full each disk is."""
     extra = [d.strip() for d in os.environ.get("BOXBEACON_DISKS", "").split(",") if d.strip()]
     mounts: list[str] = []
     if IN_CONTAINER:
         mounts = ["/", *extra]
     else:
-        for part in psutil.disk_partitions(all=False):
-            if part.fstype.lower() not in REAL_FILESYSTEMS:
-                continue
-            if part.mountpoint.startswith(("/boot", "/snap", "/var/lib/docker")):
-                continue
-            mounts.append(part.mountpoint)
-        mounts += [m for m in extra if m not in mounts]
+        real = [part for part in psutil.disk_partitions(all=False)
+                if part.fstype.lower() in REAL_FILESYSTEMS and not part.mountpoint.startswith(("/boot", "/snap", "/var/lib/docker"))]
+        # The same disk can be there several times: systemd gives this service a /tmp of its own, for one.
+        # Keep the shortest name of each, which for the main disk is "/".
+        once = {part.device: part.mountpoint for part in sorted(real, key=lambda part: -len(part.mountpoint))}
+        mounts = sorted(once.values(), key=len) + [m for m in extra if m not in once.values()]
 
     out = []
     for mount in dict.fromkeys(mounts):
@@ -168,6 +190,7 @@ def pi_throttling() -> list[dict]:
 
 
 def reboot_required() -> list[dict]:
+    """Whether updates are waiting for a restart."""
     for path in ("/run/reboot-required", "/var/run/reboot-required"):
         if os.path.exists(host_path(path)):
             return [{"name": "Reboot", "level": "warn", "detail": "Updates installed - reboot required"}]
@@ -175,6 +198,7 @@ def reboot_required() -> list[dict]:
 
 
 def failed_systemd_units() -> list[dict]:
+    """Services that have failed."""
     if IN_CONTAINER or not shutil.which("systemctl"):
         return []
     try:
@@ -191,11 +215,15 @@ def failed_systemd_units() -> list[dict]:
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
+    """An ordinary web request, sent to Docker through a file instead of the network."""
+
     def __init__(self, socket_path: str):
+        """`socket_path` is Docker's file."""
         super().__init__("localhost", timeout=5)
         self.socket_path = socket_path
 
     def connect(self):
+        """Open the connection."""
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(5)
         self.sock.connect(self.socket_path)
@@ -214,12 +242,15 @@ def docker_containers() -> tuple[list[dict], dict]:
     except (OSError, ValueError, http.client.HTTPException):
         return [], {}
 
+    if not isinstance(containers, list):  # Docker's way of saying something went wrong
+        return [], {}
     running = [c for c in containers if c.get("State") == "running"]
-    unhealthy = [c for c in running if "(unhealthy)" in c.get("Status", "")]
+    unhealthy = [c for c in running if "(unhealthy)" in (c.get("Status") or "")]
     restarting = [c for c in containers if c.get("State") == "restarting"]
 
     def names(items):
-        return ", ".join(c["Names"][0].lstrip("/") for c in items[:8])
+        """The first few names. One that's being removed may have none left, so it goes by its id."""
+        return ", ".join((c.get("Names") or [c.get("Id", "?")[:12]])[0].lstrip("/") for c in items[:8])
 
     issues = []
     if restarting:
@@ -246,6 +277,7 @@ def neighbours() -> list[dict]:
 
 # ----------------------------------------------------------------------------- report
 def detect_type(model: str | None) -> str:
+    """What kind of machine this is: "pi", "linux" or "windows", unless BOXBEACON_TYPE says."""
     if os.environ.get("BOXBEACON_TYPE"):
         return os.environ["BOXBEACON_TYPE"]
     if model and "raspberry pi" in model.lower():
@@ -256,6 +288,7 @@ def detect_type(model: str | None) -> str:
 
 
 def build_report(server_url: str) -> dict:
+    """Everything that's sent, and nothing else is."""
     model = pi_model()
     name = hostname()
     try:
@@ -277,6 +310,9 @@ def build_report(server_url: str) -> dict:
         "ip": local_ip(server_url),
         "uptime_s": int(time.time() - psutil.boot_time()),
         "agent_version": f"python {VERSION}",
+        "can_update": CAN_UPDATE,
+        "in_docker": IN_CONTAINER,
+        "update_problem": update_problem(),
         "metrics": {
             "cpu_percent": psutil.cpu_percent(interval=1),
             "mem_percent": psutil.virtual_memory().percent,
@@ -290,46 +326,253 @@ def build_report(server_url: str) -> dict:
     }
 
 
-def send(url: str, token: str, report: dict, insecure: bool) -> str:
+# ----------------------------------------------------------------------------- saying only what's new
+HIGH, A_LOT = 70, 10      # a number this high that has moved this much is worth saying at once
+FULL_EVERY = 3600         # everything is sent once an hour anyway, in case something was missed
+# These change all the time and never matter much, so they go along with the next message.
+CAN_WAIT = {"uptime_s", "load1", "neighbours"}
+
+
+def readings(value, name: str = "") -> dict:
+    """Every reading in a report by itself: {"metrics.cpu_percent": 7, "disks.0.mount": "/"}."""
+    if not isinstance(value, (dict, list)):
+        return {name: value}
+    inside = value.items() if isinstance(value, dict) else enumerate(value)
+    return {path: one for key, part in inside for path, one in readings(part, f"{name}.{key}".strip(".")).items()}
+
+
+def is_number(value) -> bool:
+    """True for a number. Python counts True and False as numbers, and they aren't here."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def worth_saying(before: dict, now: dict) -> bool:
+    """True if something has changed that Box Beacon should hear about at once.
+
+    Most numbers wobble all day long, and those can wait for the next sign of
+    life, a couple of minutes away at most. One that's high and has moved a lot
+    can't wait, and nor can anything that isn't a number: a failed service, say.
+    """
+    before, now = readings(before), readings(now)
+    for name in {*before, *now}:
+        old, new, parts = before.get(name), now.get(name), name.split(".")
+        if old == new or parts[0] in CAN_WAIT or parts[-1] in CAN_WAIT:
+            continue
+        if is_number(old) and is_number(new):
+            if max(old, new) >= HIGH and abs(new - old) >= A_LOT:
+                return True
+        elif not (is_number(old) and new is None) and not (is_number(new) and old is None):  # a sensor may come and go
+            return True
+    return False
+
+
+class Talk:
+    """What Box Beacon already knows, so that only the news is sent."""
+
+    def __init__(self):
+        """Nothing is known yet, so the first message is everything."""
+        self.known: dict = {}   # the last report it has, in full
+        self.receipt = ""       # what it gave for that report
+        self.spoke = self.full_at = 0.0
+        self.quiet = 0          # how long it said this agent may be silent
+        self.introduced = set()  # the other devices it has been told about
+
+    def message(self, report: dict, now: float) -> dict | None:
+        """What to send now: everything, only what has changed, or None when there's nothing worth saying yet."""
+        if not self.receipt or now - self.full_at >= FULL_EVERY:
+            return report
+        # A look takes a second or two, so "nearly time" counts as time.
+        if now - self.spoke < self.quiet - 15 and not worth_saying(self.known, report):
+            return None
+        changes = {name: value for name, value in report.items() if value != self.known.get(name) and name not in ("uptime_s", "neighbours")}
+        strangers = [n for n in report["neighbours"] if (n["ip"], n["mac"]) not in self.introduced]
+        if strangers:
+            changes["neighbours"] = strangers
+        return {"id": report["id"], "since": self.receipt, "changes": changes}
+
+    def tell(self, report: dict, now: float, post) -> dict | None:
+        """Send what's new with `post(message)`. Returns the answer, or None when there was nothing worth saying."""
+        message, answer = self.message(report, now), {}
+        if message is None:
+            return None
+        if message is not report:
+            try:
+                answer = post(message)
+            except urllib.error.HTTPError as problem:
+                if problem.code != 409:  # 409: it doesn't have the report these changes belong to
+                    raise
+        if not answer.get("receipt"):  # an older Box Beacon doesn't give one: it wants everything, every time
+            answer, self.full_at = post(report), now
+        self.known, self.receipt, self.spoke = report, str(answer.get("receipt") or ""), now
+        self.quiet = min(3600, int(answer.get("quiet_s") or 0))
+        self.introduced.update((n["ip"], n["mac"]) for n in report["neighbours"])
+        return answer
+
+
+def send(url: str, token: str, message: dict, insecure: bool) -> dict:
+    """Send a message to Box Beacon and return its answer."""
     req = urllib.request.Request(
         url.rstrip("/") + "/api/agent/report",
-        data=json.dumps(report).encode(),
+        data=json.dumps(message, separators=(",", ":")).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
                  "User-Agent": f"boxbeacon-agent/{VERSION}"},
         method="POST",
     )
     context = ssl._create_unverified_context() if insecure else None  # noqa: S323 - user opted in
     with urllib.request.urlopen(req, timeout=15, context=context) as resp:
-        return json.loads(resp.read()).get("status", "?")
+        answer = json.loads(resp.read())
+        return answer if isinstance(answer, dict) else {}
 
 
-def main() -> None:
+# ----------------------------------------------------------------------------- keeping itself up to date
+# Box Beacon's answer can say that a newer version is out. All it gives is the
+# version's number and the fingerprint the file must have. The file comes from
+# the official releases, at the address here, so not even someone who had taken
+# over your Box Beacon could make this machine run a program of their own.
+#
+# This program runs as a user that can't change its own files. So it leaves a
+# note and stops, and systemd starts it again. Just before that, systemd runs
+# `--update` with the rights to put the new version in place.
+OFFICIAL = "https://raw.githubusercontent.com/Demiwargod/BoxBeacon/refs/tags"
+CAN_UPDATE = os.environ.get("BOXBEACON_SELF_UPDATE") == "1" and not IN_CONTAINER  # set by the service the installer makes
+PROGRAM = Path(__file__).resolve()
+NOTE = Path("/run/boxbeacon-agent/update.json")      # which version to fetch
+PROBLEM = PROGRAM.with_name("update-problem.json")   # why the last one didn't work
+SERVICE_USER = "boxbeacon"
+TRY_AGAIN_AFTER = 86400
+
+
+def parts_of(version) -> tuple[int, ...]:
+    """"2.0.10" as (2, 0, 10), so versions compare as numbers. () if it isn't a version."""
+    return tuple(int(part) for part in version.split(".")) if re.fullmatch(r"\d{1,4}(\.\d{1,4}){2}", str(version)) else ()
+
+
+def update_problem(now: float | None = None) -> dict | None:
+    """What went wrong with the last new version, for a day. After that it may be tried again."""
+    try:
+        problem = json.loads(PROBLEM.read_text(encoding="utf-8"))
+        fresh = 0 <= (now or time.time()) - problem["at"] < TRY_AGAIN_AFTER and parts_of(problem["version"]) > parts_of(VERSION)
+        return {name: str(problem[name])[:300] for name in ("version", "step", "why")} if fresh else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def wanted(update) -> bool:
+    """True if what Box Beacon offers makes sense, is newer than this, and hasn't just failed here."""
+    if not isinstance(update, dict) or not parts_of(update.get("release")) or not re.fullmatch(r"[0-9a-f]{64}", str(update.get("sha256"))):
+        return False
+    failed = (update_problem() or {}).get("version") == update.get("version")
+    return parts_of(update.get("version")) > parts_of(VERSION) and (update.get("again") is True or not failed)
+
+
+def fetch(release: str) -> bytes:
+    """This program, as it is in an official release."""
+    for letter in "vV":  # releases have been named both ways
+        try:
+            with urllib.request.urlopen(f"{OFFICIAL}/{letter}{release}/agents/python/boxbeacon_agent.py", timeout=20) as answer:
+                return answer.read(2_000_000)
+        except urllib.error.HTTPError as problem:
+            if problem.code != 404:
+                raise
+    raise ValueError(f"release {release} isn't there")
+
+
+def try_out(program: Path) -> str:
+    """Let a new version send a report, as the user it will run as. Returns "" if that worked, or why it didn't."""
+    why = ""
+    for _ in range(2):  # twice, in case the network hiccups at just the wrong moment
+        try:
+            tried = subprocess.run(["runuser", "-u", SERVICE_USER, "--", sys.executable, str(program), "--once"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=50)
+            if tried.returncode == 0:
+                return ""
+            why = (tried.stdout.strip().splitlines() or ["it didn't say why"])[-1][:200]
+        except subprocess.TimeoutExpired:
+            why = "it never finished"
+        time.sleep(3)
+    return why
+
+
+def install_update() -> None:
+    """Fetch the version in the note, check it, try it, and only then put it in place. Run by systemd, as root."""
+    try:
+        update = json.loads(NOTE.read_text(encoding="utf-8"))
+        NOTE.unlink()
+    except (OSError, ValueError):
+        return  # no note: nothing to do, which is nearly always
+    if not wanted(update):
+        return
+    new, step = PROGRAM.with_name("new-version.py"), "fetch"
+    try:
+        try:
+            data = fetch(update["release"])
+        except (OSError, ValueError, http.client.HTTPException) as problem:
+            raise ValueError(f"Couldn't fetch {update['version']} from GitHub ({problem}). Check this machine can reach raw.githubusercontent.com.") from None
+        step = "check"
+        if hashlib.sha256(data).hexdigest() != update["sha256"] or f'\nVERSION = "{update["version"]}"\n'.encode() not in data:
+            raise ValueError("The file on GitHub isn't the one Box Beacon expects, so it wasn't used.")
+        step = "try"
+        new.write_bytes(data)
+        os.chmod(new, 0o644)
+        why = try_out(new)
+        if why:
+            raise ValueError(f"{update['version']} was tried and didn't work here ({why}), so the old version was kept.")
+        os.replace(new, PROGRAM)
+        if PROBLEM.exists():
+            PROBLEM.unlink()
+        print(f"Updated from {VERSION} to {update['version']}", flush=True)
+    except (OSError, ValueError) as problem:
+        if new.exists():
+            new.unlink()
+        PROBLEM.write_text(json.dumps({"version": update["version"], "step": step, "why": str(problem), "at": time.time()}), encoding="utf-8")
+        os.chmod(PROBLEM, 0o644)
+        print(f"Not updated: {problem}", flush=True)
+
+
+# ----------------------------------------------------------------------------- running
+def main() -> int:
+    """Work out what was asked for and do it. Returns 1 if a single report couldn't be sent."""
     parser = argparse.ArgumentParser(description="Box Beacon monitoring agent")
     parser.add_argument("--url", default=os.environ.get("BOXBEACON_URL"))
     parser.add_argument("--token", default=os.environ.get("BOXBEACON_TOKEN"))
-    parser.add_argument("--interval", type=int, default=int(os.environ.get("BOXBEACON_INTERVAL", 60)))
+    parser.add_argument("--interval", type=int, default=int(os.environ.get("BOXBEACON_INTERVAL") or 60))
     parser.add_argument("--once", action="store_true", help="send one report and exit")
     parser.add_argument("--print", action="store_true", help="print the report instead of sending it")
+    parser.add_argument("--update", action="store_true", help="install the version Box Beacon asked for, if any (systemd runs this)")
     args = parser.parse_args()
     insecure = os.environ.get("BOXBEACON_INSECURE", "") == "1"
 
+    if args.update:
+        install_update()
+        return 0
     if args.print:
         print(json.dumps(build_report(args.url or "http://127.0.0.1"), indent=2))
-        return
+        return 0
     if not args.url or not args.token:
         parser.error("BOXBEACON_URL and BOXBEACON_TOKEN (or --url / --token) are required")
 
-    print(f"Box Beacon agent {VERSION} -> {args.url} every {args.interval}s", flush=True)
+    if not args.once:
+        print(f"Box Beacon agent {VERSION} -> {args.url}, looking every {args.interval}s", flush=True)
+    talk, said = Talk(), ""
     while True:
+        worked = False
         try:
-            status = send(args.url, args.token, build_report(args.url), insecure)
-            print(f"{time.strftime('%H:%M:%S')} sent, status {status}", flush=True)
+            answer = talk.tell(build_report(args.url), time.monotonic(), lambda message: send(args.url, args.token, message, insecure))
+            worked = True
+            if answer and answer.get("status") != said:  # one line when something changes, not one a minute for ever
+                said = answer.get("status")
+                print(f"{time.strftime('%H:%M:%S')} reporting, status {said}", flush=True)
+            if answer and CAN_UPDATE and not args.once and wanted(answer.get("update")):
+                NOTE.write_text(json.dumps(answer["update"]), encoding="utf-8")
+                print(f"Version {answer['update']['version']} is out: starting again to install it", flush=True)
+                return 0
         except Exception as exc:  # keep running if the server is down for a bit
-            print(f"{time.strftime('%H:%M:%S')} failed: {exc}", flush=True)
+            said = ""
+            print(f"{time.strftime('%H:%M:%S')} failed: {exc}", file=sys.stderr, flush=True)
         if args.once:
-            break
+            return 0 if worked else 1
         time.sleep(max(10, args.interval))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

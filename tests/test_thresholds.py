@@ -35,6 +35,11 @@ def test_metric_explains_why_it_is_red():
     assert "red at 90" in check.detail
 
 
+def test_metric_never_says_minus_nothing():
+    assert metric("Temperature", -0.1, [70, 80], "°C")[1].detail == "0°C"  # what a virtual machine's pretend sensor gives
+    assert metric("Temperature", -4.6, [70, 80], "°C")[1].detail == "-5°C"
+
+
 def test_metric_without_value_has_no_gauge():
     gauge, check = metric("Temperature", None, [70, 80], "°C")
     assert gauge is None

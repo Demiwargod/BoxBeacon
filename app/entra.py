@@ -31,6 +31,7 @@ PyJWT to check Microsoft's signature.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import re
@@ -147,7 +148,8 @@ class EntraSignIn:
         if not code:
             raise SignInRefused("Microsoft didn't send a sign-in code. Start again from the Box Beacon page.")
         token = await self._swap(code, pending)
-        claims = self._check(token, pending.nonce)
+        # The first check fetches Microsoft's keys, so it gets its own thread and nobody else has to wait.
+        claims = await asyncio.to_thread(self._check, token, pending.nonce)
         email = str(claims.get("email") or claims.get("preferred_username") or "").lower()
         if not email:
             raise SignInRefused("Microsoft didn't say who you are. Ask your administrator to check the app "

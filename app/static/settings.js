@@ -14,7 +14,7 @@
 // Each page: its place in the address, its name, a line about it, the parts it's made of, and what fetches them.
 const SETTINGS = [
   ["connections", "Connections", "What Box Beacon watches by asking it directly.", ["unifi", "homeassistant", "qnap"], () => loadConnections()],
-  ["agents", "Agents", "Small programs that report from each Windows PC and Mac.", ["agents"], () => loadAgents()],
+  ["agents", "Agents", "Small programs that report from each Windows PC, Mac, Raspberry Pi and Linux machine.", ["agents"], () => loadAgents()],
   ["types", "Device types", "Which list each device goes in, and the short name in its bubble.", ["types"], () => loadTypes()],
   ["email", "Email alerts", "One email when something fails and one when it's back. Nothing in between.", ["email"], () => loadEmail()],
   ["users", "Users and roles", "Give each person their own sign-in, with only what they need.", ["users"], () => loadUsers()],
@@ -156,7 +156,7 @@ function drawEmail(message = "") {
         <button type="button" class="btn small" data-who-add style="align-self:flex-start">Add someone</button></fieldset>
       <label>Address of this Box Beacon<input type="text" name="link" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://192.168.1.50:8444" value="${esc(link)}"><small>So emails can link straight to the issue. Leave empty for no link.</small></label>
       <label class="toggle"><input type="checkbox" name="enabled" ${e.enabled ? "checked" : ""}> Send email alerts</label>
-      ${message}<div class="buttons"><button class="btn primary">Save</button>${saved ? `<select class="pick" id="test-to" aria-label="Send a test to" style="width:auto">${e.recipients.map((p) => `<option>${esc(p.email)}</option>`).join("")}</select><button type="button" class="btn" data-email-test>Send a test</button>` : ""}</div>${status}</form>
+      <div id="email-said">${message}</div><div class="buttons"><button class="btn primary">Save</button>${saved ? `<select class="pick" id="test-to" aria-label="Send a test to" style="width:auto">${e.recipients.map((p) => `<option>${esc(p.email)}</option>`).join("")}</select><button type="button" class="btn" data-email-test>Send a test</button>` : ""}</div>${status}</form>
     <h3>What they look like</h3>
     <div class="choices"><div class="mail"><b style="background:#fbe9e8;color:#a82722">Down: Core switch</b><p>Not answering since 14:02. 6 behind it can't be reached either: Backup NAS, File server, Main NAS, Office AP, Reception AP, Warehouse AP.</p></div>
       <div class="mail"><b style="background:#e3f2e9;color:#1d6439">Back: Core switch</b><p>Back to normal at 14:26, after 24 minutes. 6 behind it are back too.</p></div></div>
@@ -349,7 +349,7 @@ function unifiForm(u) {
     <form class="form" data-connection="unifi" autocomplete="off">
       <label>Address of your UniFi console or server
         <input type="text" name="url" inputmode="url" autocapitalize="off" spellcheck="false"
-               placeholder="https://192.168.10.5:11443" value="${esc(u.url)}"></label>
+               placeholder="https://192.168.1.5:11443" value="${esc(u.url)}"></label>
       <fieldset class="choice">
         <legend>Sign in with</legend>
         <label class="toggle"><input type="radio" name="method" value="key" ${byPassword ? "" : "checked"}> API key (recommended)</label>
@@ -387,8 +387,8 @@ function haForm(h) {
     <form class="form" data-connection="homeassistant" autocomplete="off">
       <label>Address of Home Assistant
         <input type="text" name="url" inputmode="url" autocapitalize="off" spellcheck="false"
-               placeholder="http://192.168.10.101:8123" value="${esc(h.url)}"></label>
-      <p class="note">Leave out <code>:8123</code> if you open Home Assistant without a port number, e.g. <code>http://192.168.10.101</code>.</p>
+               placeholder="http://192.168.1.101:8123" value="${esc(h.url)}"></label>
+      <p class="note">Leave out <code>:8123</code> if you open Home Assistant without a port number, e.g. <code>http://192.168.1.101</code>.</p>
       ${secretBox("Long-lived access token", "token", h.token_saved, "Paste the token from Home Assistant")}
       <p class="note">Signed in to Home Assistant as an <strong>administrator</strong>, ${profile} (click your name at the bottom of the sidebar). Scroll to the bottom to <strong>Long-lived access tokens</strong>; on some versions it's on the <strong>Security</strong> tab. Choose <strong>Create token</strong>, name it Box Beacon, and copy it straight away.</p>
       <fieldset class="problems">
@@ -446,7 +446,7 @@ function qnapRow(device = {}) {
   return `<div class="nas-row">
       <input type="text" class="nas-name" placeholder="Name (optional)" aria-label="NAS name (optional)"
              maxlength="60" value="${esc(device.name || "")}">
-      <input type="text" class="nas-address" placeholder="IP address, e.g. 192.168.10.20" aria-label="NAS IP address"
+      <input type="text" class="nas-address" placeholder="IP address, e.g. 192.168.1.20" aria-label="NAS IP address"
              inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(device.address || "")}">
       <button type="button" class="btn icon" data-remove-nas aria-label="Remove this NAS" title="Remove">✕</button>
     </div>`;
@@ -469,7 +469,7 @@ function qnapForm(q) {
         <legend>NAS addresses</legend>
         <div id="nas-rows">${rows}</div>
         <button type="button" class="btn" id="add-nas">+ Add another NAS</button>
-        <p class="note">If your NAS web page uses another port, add it after a colon, e.g. <code>192.168.10.20:8080</code>.</p>
+        <p class="note">If your NAS web page uses another port, add it after a colon, e.g. <code>192.168.1.20:8080</code>.</p>
       </fieldset>
       ${fromConfig}${clashes}
       <div class="buttons">
@@ -546,7 +546,7 @@ async function loadAgents() {
   }
 }
 
-/** Do something to the secure agents, then redraw. `done` is the message to show when it worked. */
+/** Do something to the secure agents, then redraw. `done` is the message to show when it worked. Says whether it did. */
 async function agentAction(method, url, body, done) {
   const result = document.querySelector('[data-result="agents"]');
   if (result) result.textContent = "Working…";
@@ -557,8 +557,10 @@ async function agentAction(method, url, body, done) {
     addedPc = answer.added || null;
     drawAgents(done);
     refresh();
+    return true;
   } catch (err) {
     if (result) result.innerHTML = `${pill("crit", "Not done")} ${esc(err.message)}`;
+    return false;
   }
 }
 
@@ -566,7 +568,7 @@ async function agentAction(method, url, body, done) {
 function drawAgents(message) {
   const section = document.getElementById("settings-agents");
   if (!section || !agents) return;
-  section.innerHTML = recoveryCode ? recoveryPanel() : agents.set_up ? agentsOn(agents) : agentsOff();
+  section.innerHTML = recoveryCode ? recoveryPanel() : (agents.set_up ? agentsOn(agents) : agentsOff()) + agentUpdates(agents);
   const result = section.querySelector('[data-result="agents"]');
   if (result && message) result.innerHTML = message;
 }
@@ -621,18 +623,61 @@ function pcStatus(pc, now) {
 /** A date such as 14 Dec 2027. */
 const day = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
+// How up to date an agent is (app/agent_updates.py decides): the colour and the word for each.
+const AGENT_STATES = {
+  newest: ["ok", "Up to date"], updating: ["unknown", "Updating"], waiting: ["unknown", "Waiting"],
+  failed: ["warn", "Not updated"], off: ["off", "Update ready"], "by hand": ["warn", "Update by hand"],
+};
+
+/** An agent's version, and what happens next if it isn't the newest. */
+function agentCell(a) {
+  if (!a) return "–";
+  const [look, word] = AGENT_STATES[a.state];
+  // The panel under the list says how to update by hand, so it needn't be said on every row.
+  const more = a.state === "newest" || a.state === "by hand" ? "" : `. ${a.words}`;
+  return `<span>${pill(look, word)}<span class="sub">Version ${esc(a.version || "not known")}${esc(more)}</span></span>`;
+}
+
+/** A button to have another go at a version that didn't work. */
+const againButton = (id, a) => a?.state === "failed" ? `<button type="button" class="btn" data-agent-again="${esc(id)}">Try again</button>` : "";
+
+/** Under the lists: the switch for updates, the agents that need one last update by hand, and the Pis and Linux machines. */
+function agentUpdates(a) {
+  const old = [...a.pcs, ...a.linux].filter((one) => one.agent?.state === "by hand");
+  const names = old.map((one) => esc(one.name)), few = names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(names.length === 2 ? " and " : ", ");
+  const steps = a.pcs.some((pc) => pc.agent?.state === "by hand") ? `<div>
+      <p>On a Windows PC, open <strong>Terminal as administrator</strong> (right-click the Start button) and paste this:</p>
+      <div class="code" id="by-hand-line">${esc(a.updates.by_hand)}</div>
+      <div class="buttons" style="margin-top:8px"><button type="button" class="btn" data-agents="copy-by-hand">Copy the line</button></div></div>` : "";
+  const pis = a.linux.some((pi) => pi.agent.state === "by hand")
+    ? `<p>On a Raspberry Pi or Linux machine, add it again from <a href="#new">New devices</a> and paste the line it gives you there. If its agent runs in Docker, update that instead.</p>` : "";
+  const byHand = old.length ? `<div class="install">
+      <h3>${old.length === 1 ? `${few} needs` : `${old.length} agents need`} one last update by hand</h3>
+      <p class="note">${old.length === 1 ? "Its agent was" : `${few}. Their agents were`} installed before agents could update themselves. Do this once on each and it's the last time: names, history and certificates all stay. Until then ${old.length === 1 ? "it carries" : "they carry"} on as ${old.length === 1 ? "it is" : "they are"}.</p>
+      ${steps}${pis}</div>` : "";
+  const table = a.linux.length ? `<h3 style="margin-top:8px">Raspberry Pis and Linux machines</h3>
+    <table class="pc-table"><thead><tr><th>Machine</th><th>Agent</th><th>Last heard from</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${a.linux.map((pi) => `<tr>
+      <td data-label="Machine"><strong><a href="#device/${encodeURIComponent(pi.id)}">${esc(pi.name)}</a></strong><span class="sub">${esc([pi.os, pi.ip].filter(Boolean).join(" · "))}</span></td>
+      <td data-label="Agent">${agentCell(pi.agent)}</td><td data-label="Last heard from">${esc(ago(pi.last_report))}</td>
+      <td class="actions">${againButton(pi.id, pi.agent)}</td></tr>`).join("")}</tbody></table>` : "";
+  return `${table}${byHand}
+    <h3 style="margin-top:8px">Keeping agents up to date</h3>
+    <label class="toggle"><input type="checkbox" id="agent-updates" ${a.updates.on ? "checked" : ""}> Let agents update themselves</label>
+    <p class="note">After Box Beacon updates, one agent of each kind tries its new version first. The others follow once it works there, and if it doesn't, everything stays as it was and it says so here. Each agent fetches its new version from Box Beacon's official releases, so it needs to reach raw.githubusercontent.com.</p>`;
+}
+
 /** One row of the PC list (shown as a card on a phone). */
 function pcRow(pc, now) {
   const about = [pc.os.replace(/ \(.*\)$/, ""), pc.ip].filter(Boolean).join(" · ") || (pc.status === "waiting" ? "Not installed yet" : "");
   const certificate = pc.cert_expires
-    ? `<span>Valid to ${esc(day(pc.cert_expires))}<span class="sub">${pc.renew_due ? "renewing now" : "renews itself"}</span></span>` : "–";
+    ? `<span>To ${esc(day(pc.cert_expires))}<span class="sub">${pc.renew_due ? "Renewing now" : "Renews itself"}</span></span>` : "–";
   return `<tr>
       <td data-label="PC"><strong>${esc(pc.name)}</strong><span class="sub">${esc(about)}${pc.came_back ? " · came back after a restore" : ""}</span></td>
-      <td data-label="Status">${pcStatus(pc, now)}</td>
-      <td data-label="Connection">${pc.status === "active" ? `${pill("lock", "Encrypted")}` : "–"}</td>
+      <td data-label="Status"><span>${pcStatus(pc, now)}${pc.last_report ? `<span class="sub">Heard from ${esc(ago(pc.last_report))}</span>` : ""}</span></td>
+      <td data-label="Agent">${agentCell(pc.agent)}</td>
       <td data-label="Certificate">${certificate}</td>
-      <td data-label="Last report">${pc.last_report ? esc(ago(pc.last_report)) : "–"}</td>
       <td class="actions">
+        ${againButton(`pc:${pc.id}`, pc.agent)}
         ${pc.status === "waiting" ? `<button type="button" class="btn" data-pc-code="${esc(pc.id)}">New code</button>` : ""}
         <button type="button" class="btn" data-pc-rename="${esc(pc.id)}">Rename</button>
         <button type="button" class="btn danger" data-pc-remove="${esc(pc.id)}">Remove</button>
@@ -670,7 +715,7 @@ function agentsOn(a) {
   // A sensible first guess for the address: the one this page was opened with, when it's a plain IP address.
   const guess = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.host : "";
   const list = a.pcs.length
-    ? `<table class="pc-table"><thead><tr><th>Computer</th><th>Status</th><th>Connection</th><th>Certificate</th><th>Last report</th><th><span class="sr">Actions</span></th></tr></thead>
+    ? `<table class="pc-table"><thead><tr><th>Computer</th><th>Status</th><th>Agent</th><th>Certificate</th><th><span class="sr">Actions</span></th></tr></thead>
         <tbody>${[...a.pcs].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" })).map((pc) => pcRow(pc, now)).join("")}</tbody></table>`
     : `<p class="note">None yet. Add one above.</p>`;
   return `<h3 id="agents-title">Computers with the agent ${pill("ok", "On")}</h3>
@@ -680,7 +725,7 @@ function agentsOn(a) {
       <form class="form" data-agents-form="address" autocomplete="off">
         <label>Address computers use to reach Box Beacon
           <span class="row"><input type="text" name="address" inputmode="url" autocapitalize="off" spellcheck="false"
-                 placeholder="192.168.10.117:8090" value="${esc(a.address || guess)}">
+                 placeholder="192.168.1.50:8080" value="${esc(a.address || guess)}">
           <button type="submit" class="btn">Save</button></span></label>
         <p class="note">The IP address of the machine Box Beacon runs on, with the dashboard's port. Not the Cloudflare address.</p>
       </form>
@@ -721,8 +766,8 @@ async function agentButton(button) {
   const result = document.querySelector('[data-result="agents"]');
   if (what === "setup") {
     agentAction("POST", "/api/agents/setup");
-  } else if (what === "copy-code" || what === "copy-line") {
-    const text = what === "copy-code" ? recoveryCode : addedPc.install_line;
+  } else if (what.startsWith("copy-")) {
+    const text = what === "copy-code" ? recoveryCode : what === "copy-line" ? addedPc.install_line : agents.updates.by_hand;
     const copied = await copyText(text);
     if (result) result.innerHTML = copied ? `${pill("ok", "Copied")}` : `${pill("warn", "Not copied")} Select the text and copy it yourself.`;
   } else if (what === "download-code") {
@@ -902,9 +947,9 @@ function wallFramesPart() {
   return `<b class="wall-sub">Show it inside another page</b>
     <p class="note">Other pages can't show the wall screen inside themselves unless you name them here, for example a
       Home Assistant dashboard with a <b>Webpage</b> card. One per line: an address with its port, such as
-      <code>192.168.10.101:8123</code>. ${list.length ? "" : "None yet."}</p>
+      <code>192.168.1.101:8123</code>. ${list.length ? "" : "None yet."}</p>
     <div class="form"><label>Pages allowed to show the wall screen
-      <textarea id="wall-frames" rows="3" spellcheck="false" placeholder="192.168.10.101:8123">${esc(list.join("\n"))}</textarea></label></div>
+      <textarea id="wall-frames" rows="3" spellcheck="false" placeholder="192.168.1.101:8123">${esc(list.join("\n"))}</textarea></label></div>
     ${https}
     <p class="note result" role="status" data-result="wall-frames"></p>
     <div class="buttons">${suggest}<button type="button" class="btn primary" data-wall-frames>Save pages</button></div>`;
@@ -1047,7 +1092,7 @@ function drawSignin(message, where) {
       ${https.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(https.problem)}</p>` : ""}
       <form class="form" id="https-form" autocomplete="off">
         <label>Addresses people use to reach Box Beacon on site
-          <textarea name="addresses" rows="2" placeholder="192.168.10.50&#10;boxbeacon.local">${esc(addresses)}</textarea>
+          <textarea name="addresses" rows="2" placeholder="192.168.1.50&#10;boxbeacon.local">${esc(addresses)}</textarea>
           <span class="note">One per line: its IP address, and any name your network gives it. No port.</span></label>
         <div class="buttons">
           <button type="submit" class="btn primary">${https.enabled ? "Save" : "Save and switch on"}</button>
@@ -1216,6 +1261,11 @@ document.getElementById("main").addEventListener("click", (ev) => {
   if (ruleRemove) typeAction("DELETE", `/api/device-types/rules/${ruleRemove.dataset.ruleRemove}`, null, `${pill("ok", "Removed")}`);
   const agentsButton = ev.target.closest("[data-agents]");
   if (agentsButton) agentButton(agentsButton);
+  const again = ev.target.closest("[data-agent-again]");
+  if (again) {
+    agentAction("POST", "/api/agents/updates/again", { id: again.dataset.agentAgain })
+      .then((worked) => say(worked ? "It has another go the next time it reports." : "That didn't work. Reload the page and try again.", !worked));
+  }
   const signinPressed = ev.target.closest("[data-signin]");
   if (signinPressed?.dataset.signin === "https-off" && confirm("Switch off the HTTPS address? Microsoft sign-in stops working until it's back on.")) {
     signinAction("PUT", "/api/signin/https", { enabled: false }, "https", `${pill("ok", "Switched off")} Its port is closed.`);
@@ -1237,6 +1287,13 @@ document.getElementById("main").addEventListener("click", (ev) => {
 document.getElementById("main").addEventListener("change", (ev) => {
   // The recovery code's Continue button only works once its box is ticked.
   if (ev.target.id === "saved-code") document.querySelector('[data-agents="code-saved"]').disabled = !ev.target.checked;
+  if (ev.target.id === "agent-updates") {
+    const on = ev.target.checked;
+    agentAction("PUT", "/api/agents/updates", { on }).then((worked) => {
+      if (!worked) ev.target.checked = !on;
+      say(!worked ? "Not saved. Reload the page and try again." : on ? "Agents keep themselves up to date." : "Agents stay on the version they have.", !worked);
+    });
+  }
   if (ev.target.id === "auto-update") changeSettings("PUT", "/api/settings", { auto_update: ev.target.checked });
 });
 // Finding a device in Device types redraws the matches as you type.
@@ -1256,11 +1313,16 @@ document.addEventListener("click", async (ev) => {
   }
   const test = on("email-test");
   if (test) {
-    const to = document.getElementById("test-to").value;
+    // Only the answer is put on the page, so anything typed but not saved yet stays as it is.
+    const to = document.getElementById("test-to").value, said = document.getElementById("email-said");
     test.disabled = true;
     test.textContent = "Sending…";
-    try { await ask("POST", "/api/settings/email/test", { to }); drawEmail(`<p class="good" role="status">Sent to ${esc(to)}. If it isn't there in a minute, look in their junk folder.</p>`); }
-    catch (err) { drawEmail(`<p class="wrong" role="alert">${esc(err.message)}</p>`); }
+    try {
+      await ask("POST", "/api/settings/email/test", { to });
+      said.innerHTML = `<p class="good" role="status">Sent to ${esc(to)}. If it isn't there in a minute, look in their junk folder.</p>`;
+    } catch (err) { said.innerHTML = `<p class="wrong" role="alert">${esc(err.message)}</p>`; }
+    test.disabled = false;
+    test.textContent = "Send a test";
     return;
   }
   const person = on("person");

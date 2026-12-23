@@ -17,7 +17,7 @@
 */
 "use strict";
 
-// The stages' words, colours and order, esc(), lasted(), clock() and the circle come from circle.js.
+// The stages' words, colours and order, esc(), lasted(), clock(), until() and the circle come from circle.js.
 
 // Simple line pictures for the menu, the areas and the types (drawn here, no brand logos).
 const PICTURES = {
@@ -205,9 +205,9 @@ const codeLine = (text) => `<span class="line-of-code"><code>${esc(text)}</code>
 
 /** The Mute button and its little window. `kind` and `id` say what it mutes; `quiet` is why it's quiet now, if it is. */
 function muteButton(kind, id, quiet) {
-  if (!can.change) return quiet ? pill("info", `Quiet until ${clock(quiet.until)}`) : "";
-  if (quiet?.how === "maintenance") return `<a class="btn" href="#maintenance">${picture("maintenance", 16)}In maintenance until ${clock(quiet.until)}</a>`;
-  if (quiet) return `<button type="button" class="btn" aria-pressed="true" data-unmute="${quiet.id}">${picture("mute", 16)}Muted until ${clock(quiet.until)}. Unmute</button>`;
+  if (!can.change) return quiet ? pill("info", `Quiet until ${until(quiet.until)}`) : "";
+  if (quiet?.how === "maintenance") return `<a class="btn" href="#maintenance">${picture("maintenance", 16)}In maintenance until ${until(quiet.until)}</a>`;
+  if (quiet) return `<button type="button" class="btn" aria-pressed="true" data-unmute="${quiet.id}">${picture("mute", 16)}Muted until ${until(quiet.until)}. Unmute</button>`;
   const key = `${kind}:${id}`, open = popOpen === key;
   const sheet = open ? `<div class="sheet" data-key="${esc(key)}"><h3>Mute alerts for</h3>
       <div class="hours">${[1, 2, 4, 8].map((h) => `<button type="button" class="btn" data-mute-hours="${h}" data-kind="${esc(kind)}" data-id="${esc(id)}">${h} h</button>`).join("")}</div>
@@ -244,10 +244,14 @@ function dayBar(slots, label) {
 }
 
 // ------------------------------------------------------------------ getting around
+/** Part of an address as plain text. One that was cut short when it was copied is used as it is. */
+function plain(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
 /** The parts of the address after #, e.g. ["hardware", "server"]. */
 function parts() {
   const [first, ...rest] = location.hash.replace(/^#\/?/, "").split("/");
-  return [first || "overview", rest.map(decodeURIComponent).join("/")];
+  return [first || "overview", rest.map(plain).join("/")];
 }
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
@@ -284,8 +288,10 @@ function drawMenu() {
   const user = state.user || {};
   // Only people with a password kept in Box Beacon can change it here; the main admin's is in the .env file.
   const own = user.via === "password" && user.id !== "main";
-  document.getElementById("who").innerHTML = `<span title="${esc(user.name)}">${esc(user.name)}</span>
+  const who = document.getElementById("who"), about = `<span title="${esc(user.name)}">${esc(user.name)}</span>
     ${own ? '<button type="button" data-window="password">Password</button>' : ""}<a href="/auth/signout">Sign out</a>`;
+  // Only when it's different, or every refresh would take the keyboard off these two.
+  if (who.dataset.html !== about) { who.innerHTML = about; who.dataset.html = about; }
 }
 
 /** Redraw something without losing the button or box the keyboard is on. */
@@ -332,9 +338,10 @@ async function loadPage(quietly = false) {
   }
 }
 
-/** Fetch the latest state, redraw, then wait and do it again. */
+/** Fetch the latest state, redraw, then wait and do it again. A page nobody can see waits until it's looked at. */
 async function refresh() {
   clearTimeout(timer);
+  if (document.hidden && state) return;
   const lost = document.getElementById("lost");
   try {
     const [s, e] = await Promise.all([fetch("/api/state"), fetch("/api/events?limit=25")]);
@@ -405,7 +412,7 @@ PAGES.overview = {
     const most = wanted || searchText || showAll ? show.length : 9; // as many as sit beside the circle; the rest are in Issues
     const rows = show.slice(0, most).map((d) => `<tr class="opens${d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
         <th scope="row" class="c-name"><a href="${deviceLink(d.id)}">${esc(d.name)}</a><span class="s">${esc(oneOf(d.type_label))}</span></th>
-        <td class="c-status">${pill(d.stage)}</td><td class="c-what">${esc(d.summary)}${d.quiet ? `<span class="s">Quiet until ${clock(d.quiet.until)}</span>` : ""}</td>
+        <td class="c-status">${pill(d.stage)}</td><td class="c-what">${esc(d.summary)}${d.quiet ? `<span class="s">Quiet until ${until(d.quiet.until)}</span>` : ""}</td>
         <td class="r nowrap c-for">${d.since ? lasted(d.since) : ""}</td></tr>`).join("");
     const list = show.length
       ? `<div class="scroll"><table class="list-table"><thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">What's happening</th><th scope="col" class="r">For</th></tr></thead><tbody>${rows}</tbody></table></div>${show.length > most ? `<p class="foot-note">And ${show.length - most} more. <button type="button" class="text" data-all>Show them all</button></p>` : ""}`
@@ -528,7 +535,7 @@ PAGES.device = {
       .sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${esc(x.id)}"${x.id === d.behind && d.behind !== d.link_found ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
     const facts = [["Type", esc(oneOf(d.type_label))], ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...Object.entries(d.info).map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
     const watched = d.id.startsWith("watched:");
-    const remove = can.admin && (d.removable || (watched && !d.info.URL)) ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
+    const remove = can.admin && d.removable ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
     return `<div class="device"><aside class="side" aria-label="Every device">${circle(id, true)}
         <div class="title"><h2>Needs attention</h2><span>${problems.length} of ${state.devices.length}</span></div><div>${items || '<p class="note" style="padding:0 10px">Nothing else needs attention.</p>'}</div></aside>
       <div class="main"><div><a class="back" href="#${esc(d.area)}">${picture("back", 15)}${esc(area?.label || "Back")}</a>
@@ -627,7 +634,7 @@ document.addEventListener("click", async (ev) => {
   if (mute) {
     const hours = Number(mute.dataset.muteHours);
     popOpen = "";
-    await tryTo("POST", "/api/mutes", { kind: mute.dataset.kind, id: mute.dataset.id, hours }, `Muted until ${clock(Date.now() / 1000 + hours * 3600)}`);
+    await tryTo("POST", "/api/mutes", { kind: mute.dataset.kind, id: mute.dataset.id, hours }, `Muted until ${until(Date.now() / 1000 + hours * 3600)}`);
     refresh();
     return;
   }

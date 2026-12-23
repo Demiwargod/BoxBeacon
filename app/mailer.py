@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import re
 import smtplib
+import socket
 import sqlite3
 import ssl
 import time
@@ -98,7 +99,8 @@ def write(alerts: list[Alert], behind, link: str, now: float) -> tuple[str, str,
     groups = group_behind(sorted(alerts, key=lambda a: -LEVELS[a.issue["level"]]), behind)
     first = groups[0][0]
     others = len(alerts) - 1
-    subject = f"{heading(first)}: {first.issue['device_name']}" + (f" and {others} more" if others else "")
+    # A subject has to be one line, and a device's name can hold anything.
+    subject = " ".join(f"{heading(first)}: {first.issue['device_name']}".split()) + (f" and {others} more" if others else "")
     text, blocks = [], []
     for alert, below in groups:
         issue, back = alert.issue, alert.kind == "back"
@@ -214,21 +216,43 @@ def send_smtp(conf: dict, to: str, subject: str, text: str, html: str, connect=N
             if port != 465:
                 server.starttls(context=safe)
             if conf["username"]:
-                server.login(conf["username"], conf["password"])
+                try:
+                    server.login(conf["username"], conf["password"])
+                except smtplib.SMTPNotSupportedError:
+                    raise MailProblem(f"{conf['host']} doesn't take a username and password on port {port}. "
+                                      "Leave both empty, or try another port.", False) from None
             server.send_message(message)
     except smtplib.SMTPNotSupportedError:
         raise MailProblem(f"{conf['host']} doesn't offer encryption on port {port}, so nothing was sent. "
                           "Try port 587 or 465.", False) from None
     except smtplib.SMTPAuthenticationError:
         raise MailProblem("The mail server refused the username or password. Check both with your mail provider.", False) from None
-    except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused):
-        raise MailProblem(f"The mail server won't send from {conf['from']} to {to}. "
+    except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused) as problem:
+        code, words = (problem.smtp_code, problem.smtp_error) if isinstance(problem, smtplib.SMTPSenderRefused) else next(iter(problem.recipients.values()))
+        raise MailProblem(f"The mail server won't send from {conf['from']} to {to}. {_said(code, words)}. "
                           "Most providers ask you to confirm the Send from address with them first.", False) from None
     except ssl.SSLError:
         raise MailProblem(f"Couldn't make a secure connection to {conf['host']}. Check the server name and port.", False) from None
+    except smtplib.SMTPResponseException as problem:
+        raise MailProblem(f"{conf['host']} didn't take the email. {_said(problem.smtp_code, problem.smtp_error)}") from None
     except (OSError, smtplib.SMTPException) as problem:
-        raise MailProblem(f"Couldn't reach {conf['host']} on port {port} ({type(problem).__name__}). "
+        raise MailProblem(f"Couldn't send through {conf['host']} on port {port}: {_why(problem)}. "
                           "Check the name and port, and that the internet is working.") from None
+
+
+def _said(code: int, words: bytes | str) -> str:
+    """What a mail server gave as its reason, on one line. It usually says exactly what to put right."""
+    words = words.decode(errors="replace") if isinstance(words, bytes) else str(words)
+    return f"It said: {code} {' '.join(words.split())[:200].rstrip('.')}"
+
+
+def _why(problem: Exception) -> str:
+    """Why a mail server couldn't be used, in a few plain words."""
+    for kind, words in ((smtplib.SMTPServerDisconnected, "it hung up"), (TimeoutError, "it didn't answer in time"),
+                        (ConnectionRefusedError, "it refused the connection"), (socket.gaierror, "no server has that name")):
+        if isinstance(problem, kind):
+            return words
+    return "nothing answered"
 
 
 async def send(conf: dict, to: str, subject: str, text: str, html: str) -> None:
@@ -268,18 +292,26 @@ class Outbox:
         conf = self.get_settings()
         if not conf["enabled"]:
             return 0
+        # Old news (alerts were switched off, or Box Beacon was) would only worry people about things long over.
+        self.db.execute("UPDATE outbox SET next_try = NULL WHERE sent IS NULL AND next_try IS NOT NULL AND made < ?", (now - GIVE_UP_SECONDS,))
+        self.db.commit()
         due = self.db.execute("SELECT id, made, address, subject, body, html, tries FROM outbox "
                               "WHERE sent IS NULL AND next_try IS NOT NULL AND next_try <= ? ORDER BY id LIMIT 50", (now,)).fetchall()
         for number, made, address, subject, body, html, tries in due:
             try:
                 await self.sender(conf, address, subject, body, html)
-            except MailProblem as problem:
+            except Exception as problem:
+                expected = isinstance(problem, MailProblem)
+                words = str(problem) if expected else f"This email couldn't be sent ({type(problem).__name__})."
                 again = now + WAITS[min(tries, len(WAITS) - 1)]
                 # Give up after a day. A wrong setting is tried again too, in case someone puts it right.
                 self.db.execute("UPDATE outbox SET tries = ?, next_try = ?, problem = ? WHERE id = ?",
-                                (tries + 1, again if again - made < GIVE_UP_SECONDS else None, str(problem), number))
+                                (tries + 1, again if again - made < GIVE_UP_SECONDS else None, words, number))
                 self.db.commit()
-                break  # the rest would fail the same way: leave them for the next look
+                if expected:
+                    break  # the rest would fail the same way: leave them for the next look
+                print(f"[email] {type(problem).__name__}: {problem}")
+                continue  # something odd about this one email: it mustn't hold up the others
             self.db.execute("UPDATE outbox SET sent = ?, body = '', html = '', problem = '' WHERE id = ?", (now, number))
             self.db.commit()
             went += 1
@@ -290,9 +322,10 @@ class Outbox:
         return went
 
     def status(self) -> dict:
-        """For Settings: the last email that went, how many are waiting, and what's stopping them."""
+        """For Settings: the last email that went, how many are waiting, and what's stopping them (nothing, once a later one has gone)."""
         last = self.db.execute("SELECT sent, address, subject FROM outbox WHERE sent IS NOT NULL ORDER BY sent DESC LIMIT 1").fetchone()
         waiting = self.db.execute("SELECT COUNT(*) FROM outbox WHERE sent IS NULL AND next_try IS NOT NULL").fetchone()[0]
-        stuck = self.db.execute("SELECT problem FROM outbox WHERE sent IS NULL AND problem != '' ORDER BY id DESC LIMIT 1").fetchone()
+        stuck = self.db.execute("SELECT problem FROM outbox WHERE sent IS NULL AND problem != '' AND (next_try IS NOT NULL OR "
+                                "id > (SELECT COALESCE(MAX(id), 0) FROM outbox WHERE sent IS NOT NULL)) ORDER BY id DESC LIMIT 1").fetchone()
         return {"last": dict(zip(("sent", "address", "subject"), last)) if last else None, "waiting": waiting,
                 "problem": stuck[0] if stuck else ""}

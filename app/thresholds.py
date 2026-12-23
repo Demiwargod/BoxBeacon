@@ -1,8 +1,36 @@
-"""Helpers that turn a number into green / amber / red."""
+"""
+Helpers for readings: is this really a number, and is it green, amber or red?
+
+What uses it: app/agents.py, app/hardware.py and the collectors.
+What it needs: app/models.py.
+"""
 
 from __future__ import annotations
 
+import math
+
 from .models import Check, Gauge, Status
+
+
+def number(value) -> float | None:
+    """A reading as a number, or None if it's missing or isn't one.
+
+    Computers have two numbers that aren't: "infinity" and "not a number", from
+    sums such as dividing by nothing. One of those on a page would stop the whole
+    page loading, so they count as no reading.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        found = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return found if math.isfinite(found) else None
+
+
+def objects(value, most: int) -> list[dict]:
+    """Up to `most` items of a list from a report, leaving out anything that isn't an object."""
+    return [item for item in (value if isinstance(value, list) else [])[:most] if isinstance(item, dict)]
 
 
 def level(value: float | None, limits: list[float] | tuple[float, float]) -> Status:
@@ -29,7 +57,7 @@ def metric(
     if value is None:
         return None, Check(name, Status.UNKNOWN, "no reading")
     gauge = Gauge(name, float(value), unit, max_value, status, tuple(limits))
-    detail = f"{value:.0f}{unit}"
+    detail = f"{value:z.0f}{unit}"  # the z writes -0.1 as 0 rather than -0
     if status == Status.CRIT:
         detail += f" (red at {limits[1]}{unit})"
     elif status == Status.WARN:

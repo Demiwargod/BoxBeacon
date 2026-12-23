@@ -19,6 +19,8 @@ What it needs: app/cloud.py and app/settings.py.
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Request
 
 from .cloud import Cloud
@@ -26,9 +28,20 @@ from .cloud_aws import POLICY
 from .settings import Settings
 
 
+PATIENCE = 45  # seconds a page waits for a cloud; Cloudflare gives up on a page after 100
+
+
 def routes(settings: Settings, cloud: Cloud, read_json, close_issues) -> APIRouter:
     """The routes. `close_issues(id)` closes any open issues about a connection that's being removed."""
     api = APIRouter()
+    carrying_on: set[asyncio.Task] = set()  # questions still being asked after their page stopped waiting
+
+    async def ask(**what) -> None:
+        """Ask the clouds, and wait for the answer for a while. A long one carries on by itself, and the page says so."""
+        task = asyncio.create_task(cloud.check(**what))
+        carrying_on.add(task)
+        task.add_done_callback(carrying_on.discard)
+        await asyncio.wait({task}, timeout=PATIENCE)
 
     @api.get("/api/cloud/storage")
     async def storage():
@@ -52,7 +65,7 @@ def routes(settings: Settings, cloud: Cloud, read_json, close_issues) -> APIRout
     @api.post("/api/cloud/check")
     async def check_now():
         """Ask for sizes now. Costs aren't included: they only change once a day, and AWS charges for each question."""
-        await cloud.check(storage_now=True)
+        await ask(storage_now=True)
         return cloud.storage_view()
 
     def settings_view() -> dict:
@@ -69,13 +82,18 @@ def routes(settings: Settings, cloud: Cloud, read_json, close_issues) -> APIRout
     @api.put("/api/settings/cloud")
     async def save_connection(request: Request):
         """Save a connection and try it, so a wrong key or missing role shows at once."""
+        given = await read_json(request)
+        whose = lambda c: [c.get(name) for name in ("tenant", "client_id", "access_key")]  # noqa: E731 - whose account it opens
+        before = next((whose(c) for c in settings.values["cloud"]["connections"] if c["id"] == given.get("id")), None)
         try:
-            saved = settings.save_cloud(await read_json(request))
+            saved = settings.save_cloud(given)
         except ValueError as why:
             raise HTTPException(400, str(why))
+        if before and before != whose(saved):
+            cloud.forget(saved["id"])  # a different account: the old one's sizes and costs must not be mixed in
         # Costs are only asked for if they haven't been read today, or saving twice would cost AWS customers twice.
         about = cloud.about(saved["id"])
-        await cloud.check(only=saved["id"], storage_now=True, costs_now=not about["costs_ok"] or bool(about["costs_problem"]))
+        await ask(only=saved["id"], storage_now=True, costs_now=not about["costs_ok"] or bool(about["costs_problem"]))
         return {**settings_view(), "saved": saved["id"]}
 
     @api.delete("/api/settings/cloud/{connection_id}")

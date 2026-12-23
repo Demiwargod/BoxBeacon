@@ -6,6 +6,12 @@ Each target can be:
   host only          -> ICMP ping
   host + port        -> TCP connect (e.g. port 53 for DNS, 22 for SSH)
   url                -> HTTP(S) GET, must answer with a status below 400
+
+One slow or odd target never holds up the rest: each gets 15 seconds at most.
+
+What uses it: app/collectors/__init__.py for the ones in config.yaml, and
+app/collectors/watched.py for the ones added on the dashboard.
+What it needs: the ping program for pings, and httpx for web pages.
 """
 
 from __future__ import annotations
@@ -19,8 +25,9 @@ import httpx
 
 from ..models import CATEGORIES, Check, Device, Status
 from ..thresholds import metric
-from .base import Collector
+from .base import Collector, friendly_error
 
+LONGEST = 15  # seconds that any one check may take
 PING_TIME = re.compile(r"time[=<]([\d.]+)\s*ms")
 
 
@@ -41,6 +48,7 @@ class PingCollector(Collector):
         return list(await asyncio.gather(*(self._check(t) for t in self.targets)))
 
     async def _check(self, target: dict) -> Device:
+        """One target's card: whether it answered, and how quickly."""
         name = target.get("name") or target.get("host") or target.get("url")
         category = target.get("category", "service")
         if category not in CATEGORIES:
@@ -50,16 +58,17 @@ class PingCollector(Collector):
         ok, latency, detail = False, None, ""
         try:
             if target.get("url"):
-                ok, latency, detail = await self._http(target["url"], target.get("any_answer", False))
                 dev.info["URL"] = target["url"]
+                look = self._http(target["url"], target.get("any_answer", False))
             elif target.get("port"):
-                ok, latency, detail = await self._tcp(target["host"], int(target["port"]))
                 dev.info["Address"] = f"{target['host']}:{target['port']}"
+                look = self._tcp(target["host"], int(target["port"]))
             else:
-                ok, latency, detail = await self._icmp(target["host"])
                 dev.info["Address"] = target["host"]
+                look = self._icmp(target["host"])
+            ok, latency, detail = await asyncio.wait_for(look, timeout=LONGEST)
         except Exception as exc:  # one bad target shouldn't break the rest
-            detail = str(exc) or exc.__class__.__name__
+            detail = friendly_error(exc)
 
         dev.checks.append(Check("Reachable", Status.OK if ok else Status.CRIT, detail))
         if ok and latency is not None:
@@ -75,7 +84,11 @@ class PingCollector(Collector):
             "ping", "-c", "1", "-W", "2", host,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+        except asyncio.TimeoutError:
+            proc.kill()  # still looking up the name, usually
+            return False, None, "No reply"
         match = PING_TIME.search(out.decode(errors="ignore"))
         if proc.returncode == 0:
             ms = float(match.group(1)) if match else None
@@ -93,8 +106,12 @@ class PingCollector(Collector):
         return True, ms, f"Port {port} open ({ms:.0f} ms)"
 
     async def _http(self, url: str, any_answer: bool = False):
-        """Load a web page. `any_answer` accepts "sign in first" pages too, which still show the site is up."""
+        """Ask for a web page. `any_answer` accepts "sign in first" pages too, which still show the site is up.
+
+        Only the start of the answer is read: that says whether it's up, and a
+        camera's live picture would never come to an end.
+        """
         start = time.perf_counter()
-        resp = await self.http.get(url)
-        ms = (time.perf_counter() - start) * 1000
-        return resp.status_code < (500 if any_answer else 400), ms, f"HTTP {resp.status_code} ({ms:.0f} ms)"
+        async with self.http.stream("GET", url) as answer:
+            ms = (time.perf_counter() - start) * 1000
+            return answer.status_code < (500 if any_answer else 400), ms, f"HTTP {answer.status_code} ({ms:.0f} ms)"

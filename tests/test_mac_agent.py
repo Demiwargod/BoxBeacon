@@ -144,8 +144,8 @@ def test_a_mac_joins_reports_and_renews(ready):
     client, auth, folder = ready
     code, fingerprint = add(client, auth, "Design iMac")
     mac.install("http://127.0.0.1:8080/", code, fingerprint, folder)
-    assert {p.name for p in folder.iterdir()} == {"agent.py", "key.pem", "certificate.pem", "box-beacon.pem", "config.json"}
-    assert (folder / "key.pem").stat().st_mode & 0o777 == 0o600
+    assert {p.name for p in folder.iterdir()} == {"agent.py", "key.pem", "certificate.pem", "box-beacon.pem", "config.json", "known.json"}
+    assert (folder / "key.pem").stat().st_mode & 0o777 == (folder / "known.json").stat().st_mode & 0o777 == 0o600
     assert (folder / "agent.py").read_text() == Path(mac.__file__).read_text()
     device = next(d for d in client.get("/api/state", headers=auth).json()["devices"] if d["name"] == "Design iMac")
     assert device["type"] == "computer" and device["info"]["System"] == "macOS 26.1"
@@ -153,12 +153,39 @@ def test_a_mac_joins_reports_and_renews(ready):
     from app.main import secure
     pc = next(p for p in secure.pcs().values() if p["name"] == "Design iMac")
     before, pc["cert_expires"] = (folder / "certificate.pem").read_text(), 1.0
-    mac.report(folder)
+    assert mac.report(folder) == "nothing new"  # a minute later nothing has changed, so not a word is sent
+    minutes_later(folder)
+    assert mac.report(folder) != "nothing new"
     assert (folder / "certificate.pem").read_text() != before and not (folder / "new-key.pem").exists()
+    minutes_later(folder)
     mac.report(folder)
     client.delete(f"/api/agents/pcs/{pc['id']}", headers=auth)
-    with pytest.raises(mac.AgentProblem):
-        mac.report(folder)  # removed: refused at once
+    minutes_later(folder)
+    with pytest.raises(mac.AgentProblem, match="removed from Box Beacon"):
+        mac.report(folder)
+
+
+def minutes_later(folder):
+    """Put back the time the Mac last spoke, so it's due to say something."""
+    kept = json.loads((folder / "known.json").read_text())
+    (folder / "known.json").write_text(json.dumps({**kept, "spoke": kept["spoke"] - 300}))
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")
+def test_a_mac_sends_only_the_news_and_starts_again_if_asked(ready, monkeypatch):
+    client, auth, folder = ready
+    code, fingerprint = add(client, auth, "Studio Mac")
+    mac.install("http://127.0.0.1:8080", code, fingerprint, folder)
+    sent, straight = [], mac.post
+    monkeypatch.setattr(mac, "post", lambda url, body, context=None: sent.append(body) or straight(url, body, context))
+    minutes_later(folder)
+    mac.report(folder)
+    assert list(sent[0]) == ["since", "changes"] and sent[0]["changes"] == {}
+    from app.main import pc_reports, secure
+    pc_reports.pop(next(p["id"] for p in secure.pcs().values() if p["name"] == "Studio Mac"))  # Box Beacon has lost it
+    minutes_later(folder)
+    mac.report(folder)
+    assert "since" in sent[1] and sent[2]["os"] == "macOS 26.1"
 
 
 @pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")

@@ -30,7 +30,7 @@ ORDER = {1: "First", 2: "Second", 3: "Third", 4: "Fourth", 5: "Last"}
 CLOCK = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
-def check_window(given: dict, areas: dict) -> dict:
+def check_window(given: dict, areas: dict, now: float | None = None) -> dict:
     """Check a window from the Maintenance screen and return it tidied, or raise ValueError saying what to fix."""
     name = str(given.get("name") or "").strip()
     if not 1 <= len(name) <= 60:
@@ -41,8 +41,8 @@ def check_window(given: dict, areas: dict) -> dict:
     if start == end:
         raise ValueError("The start and end are the same time. Make the window at least a few minutes long.")
 
-    targets = []
-    for target in given.get("targets") or []:
+    targets, wanted = [], given.get("targets")
+    for target in [t for t in wanted if isinstance(t, dict)] if isinstance(wanted, list) else []:
         kind, ident = str(target.get("kind") or ""), str(target.get("id") or "")[:200]
         if kind == "all":
             targets = [{"kind": "all", "id": ""}]
@@ -62,6 +62,11 @@ def check_window(given: dict, areas: dict) -> dict:
             window["date"] = date.fromisoformat(str(given.get("date") or "")).isoformat()
         except ValueError:
             raise ValueError("Choose the date it happens.") from None
+        if not 2000 <= int(window["date"][:4]) <= 2100:
+            raise ValueError("Check the year of the date it happens.")
+        # Easy to do just after midnight: "tonight at 1" is tomorrow's date.
+        if _span(window, date.fromisoformat(window["date"]))[1] <= (now or time.time()):
+            raise ValueError("That has already gone by. Choose a later date. For the early hours of tonight, that's tomorrow's date.")
     elif window["repeat"] == "weekly":
         days = sorted({int(day) for day in given.get("days") or [] if str(day).isdigit() and 0 <= int(day) <= 6})
         if not days:
@@ -101,6 +106,12 @@ def _moment(day: date, clock: str) -> float:
     return time.mktime(datetime(day.year, day.month, day.day, int(hours), int(minutes)).timetuple())
 
 
+def _span(window: dict, day: date) -> tuple[float, float]:
+    """When the window that begins on this day starts and ends. An end before the start means the next morning, e.g. 22:00 to 02:00."""
+    return (_moment(day, window["start"]),
+            _moment(day if window["end"] > window["start"] else day + timedelta(days=1), window["end"]))
+
+
 def times(window: dict, since: float, until: float) -> list[tuple[float, float]]:
     """Every (start, end) of the window that touches the time between `since` and `until`."""
     found = []
@@ -108,9 +119,7 @@ def times(window: dict, since: float, until: float) -> list[tuple[float, float]]
     last = datetime.fromtimestamp(until).date()
     while day <= last:
         if _happens_on(window, day):
-            start = _moment(day, window["start"])
-            # An end before the start means the next morning, e.g. 22:00 to 02:00.
-            end = _moment(day if window["end"] > window["start"] else day + timedelta(days=1), window["end"])
+            start, end = _span(window, day)
             if end > since and start < until:
                 found.append((start, end))
         day += timedelta(days=1)

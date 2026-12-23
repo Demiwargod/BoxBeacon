@@ -39,6 +39,9 @@ class PortListener:
         self.server: asyncio.base_events.Server | None = None
         self.state = ServerState()
         self.problem = ""
+        # One change at a time. If two people saved Settings together, the second would find the
+        # port in use, by the first, and lose track of it: open, with nothing able to close it.
+        self.turn = asyncio.Lock()
 
     @property
     def running(self) -> bool:
@@ -47,7 +50,17 @@ class PortListener:
 
     async def start(self, tls: ssl.SSLContext | None = None) -> None:
         """Open the port (again), with HTTPS when `tls` is given. Problems are kept for Settings, not raised."""
-        await self.stop()
+        async with self.turn:
+            await self._close()
+            await self._open(tls)
+
+    async def stop(self) -> None:
+        """Close the port and anything connected to it."""
+        async with self.turn:
+            await self._close()
+
+    async def _open(self, tls: ssl.SSLContext | None) -> None:
+        """The opening itself."""
         try:
             # Each visitor's own address must be used: never take one from a header.
             config = uvicorn.Config(self.app, lifespan="off", log_level="warning", proxy_headers=False,
@@ -65,8 +78,8 @@ class PortListener:
                             f"Another program may be using it: change {self.env_hint} in .env.")
             print(f"[{self.name}] {self.problem}")
 
-    async def stop(self) -> None:
-        """Close the port and anything connected to it."""
+    async def _close(self) -> None:
+        """The closing itself."""
         if self.server is None:
             return
         self.server.close()

@@ -33,7 +33,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from .cloud_common import CloudProblem, Costs, Place, day_of, day_starts, json_of
+from .cloud_common import CloudProblem, Costs, Place, all_of, day_of, day_starts, json_of, some_of
 
 AT_ONCE = 5
 MAX_PLACES = 500
@@ -163,19 +163,34 @@ class Aws:
         places = await self.buckets()
         by_name = {place.key: place for place in places}
         kinds: list[tuple[Place, str, str]] = []  # (bucket, measurement, storage type)
-        for region in sorted({place.where for place in places}):
-            for measure in ("BucketSizeBytes", "NumberOfObjects"):
-                more = ""
-                while True:
-                    page = await self.cloudwatch(region, "ListMetrics", {"Namespace": "AWS/S3", "MetricName": measure, **({"NextToken": more} if more else {})})
-                    for metric in page.findall(".//Metrics/member"):
-                        about = {d.findtext("Name"): d.findtext("Value") for d in metric.findall("./Dimensions/member")}
-                        place = by_name.get(about.get("BucketName") or "")
-                        if place and place.where == region and about.get("StorageType"):
-                            kinds.append((place, measure, about["StorageType"]))
-                    more = page.findtext(".//NextToken") or ""
-                    if not more:
-                        break
+        regions, closed, refused = sorted({place.where for place in places}), [], None
+
+        async def look(region: str, measure: str) -> None:
+            """Find what's measured about the buckets in one region."""
+            more = ""
+            while True:
+                page = await self.cloudwatch(region, "ListMetrics", {"Namespace": "AWS/S3", "MetricName": measure, **({"NextToken": more} if more else {})})
+                for metric in page.findall(".//Metrics/member"):
+                    about = {d.findtext("Name"): d.findtext("Value") for d in metric.findall("./Dimensions/member")}
+                    place = by_name.get(about.get("BucketName") or "")
+                    if place and place.where == region and about.get("StorageType"):
+                        kinds.append((place, measure, about["StorageType"]))
+                more = page.findtext(".//NextToken") or ""
+                if not more:
+                    return
+
+        for region in regions:
+            try:
+                for measure in ("BucketSizeBytes", "NumberOfObjects"):
+                    await look(region, measure)
+            except CloudProblem as problem:
+                if not problem.refused:
+                    raise
+                closed.append(region)
+                refused = problem
+        # A company may close off some regions. That mustn't hide the buckets in the others.
+        if refused and len(closed) == len(regions):
+            raise refused
         stamp = lambda ts: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))  # noqa: E731
 
         async def fill(place: Place, measure: str, kind: str) -> None:
@@ -193,11 +208,12 @@ class Aws:
                 elif amount > 0:
                     day["tiers"][class_name(kind)] = day["tiers"].get(class_name(kind), 0) + amount
 
-        await asyncio.gather(*(fill(*kind) for kind in kinds))
-        waiting = [place.name for place in places if not place.days]
-        note = (f"No size yet for {', '.join(waiting[:3])}{' and more' if len(waiting) > 3 else ''}: AWS measures buckets once a day, "
-                "and leaves out empty ones.") if waiting else ""
-        return places, note
+        await all_of(fill(*kind) for kind in kinds)
+        waiting = [place.name for place in places if not place.days and place.where not in closed]
+        notes = [f"No size yet for {some_of(waiting)}: AWS measures buckets once a day, and leaves out empty ones."] if waiting else []
+        if closed:
+            notes.append(f"The key isn't allowed to read sizes in {some_of(closed)}, so buckets there have none.")
+        return places, " ".join(notes)
 
     # ------------------------------------------------------------------ costs
     async def costs(self, since: str, until: str) -> Costs:

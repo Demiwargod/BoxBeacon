@@ -15,6 +15,7 @@
 let last = null; // the last answer from Box Beacon, kept on screen if it goes quiet
 let lastHeard = 0; // when that answer arrived (seconds since 1970)
 let timer = null;
+let wallVersion = null; // the version this page came from
 
 const isProblem = (d) => RANK[d.stage] >= RANK.warn;
 const worstOf = (devices) => devices.reduce((w, d) => (RANK[d.stage] > RANK[w] ? d.stage : w), "ok");
@@ -97,15 +98,19 @@ function gone() {
   document.body.insertBefore(note, document.querySelector(".w-foot"));
 }
 
-/** Ask Box Beacon for the latest, redraw, and ask again in a few seconds. */
+/** Ask Box Beacon for the latest, redraw, and ask again in a few seconds. A screen nobody can see waits until it's looked at. */
 async function refresh() {
   clearTimeout(timer);
+  if (document.hidden && last) return;
   const banner = document.getElementById("banner");
   try {
     const answer = await fetch("state", { cache: "no-store" });
     if (answer.status === 404) { gone(); return; }
     if (!answer.ok) throw new Error(`answer ${answer.status}`);
     last = await answer.json();
+    // After an update, load the page again so the new version's look appears. Nobody is there to do it.
+    wallVersion ??= last.version;
+    if (last.version !== wallVersion) { location.reload(); return; }
     lastHeard = Date.now() / 1000;
     banner.hidden = true;
     document.getElementById("wall").classList.remove("stale");
@@ -132,4 +137,5 @@ setInterval(tick, 5000);
 // A screen turned round or resized fits a different number of lines.
 let resizing = null;
 window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(draw, 200); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();

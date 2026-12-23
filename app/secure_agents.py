@@ -16,7 +16,7 @@ What it does:
     fingerprint of it, so nobody can view it again.
 
 What uses it: app/main.py (the Settings API and enrolment) and app/agent_listener.py (reports).
-What it needs: app/pki.py, and a data folder it can write to.
+What it needs: app/pki.py and app/files.py, and a data folder it can write to.
 """
 
 from __future__ import annotations
@@ -34,11 +34,13 @@ from pathlib import Path
 from cryptography import x509
 
 from . import pki
+from .files import read_json, write_private
 
 CODE_LIFETIME = 60 * 60          # a one-time code works for an hour
 MAX_WRONG_CODES = 10             # after this many wrong codes in WRONG_CODE_WINDOW, enrolment pauses
 WRONG_CODE_WINDOW = 10 * 60
 MAX_PCS = 500
+SAVE_EVERY = 10 * 60             # how often to write down when PCs last reported, if nothing else has changed
 SYSTEMS = {"windows": "Windows PC", "mac": "Mac"}
 NAME = re.compile(r"^[^\x00-\x1f<>]{1,60}$")
 # Something PCs can reach Box Beacon at: an IP address or a name, optionally with the dashboard's port.
@@ -75,12 +77,8 @@ class SecureAgents:
         self.wrong_codes: list[float] = []   # when wrong one-time codes were tried, to slow down guessing
         self.state = {"set_up_at": None, "code_fingerprint": "", "fingerprint": "", "address": "",
                       "restored_at": None, "pcs": {}, "revoked": {}}
-        try:
-            saved = json.loads(self.state_file.read_text(encoding="utf-8"))
-            if isinstance(saved, dict):
-                self.state.update(saved)
-        except (OSError, ValueError):
-            pass
+        self.state.update(read_json(self.state_file)[0])
+        self.saved_at = 0.0  # when the state was last written
         self._key = None   # the agent key, read from disk when first needed
 
     # ------------------------------------------------------------------ saving
@@ -88,17 +86,15 @@ class SecureAgents:
         return self.folder / name
 
     def _write(self, name: str, text: str) -> None:
-        """Write one file so only Box Beacon can read it, via a temporary file so it's never half-written."""
+        """Write one file so only Box Beacon can read it, in a folder only Box Beacon can open."""
         self.folder.mkdir(parents=True, exist_ok=True)
         os.chmod(self.folder, 0o700)
-        temporary = self._file(name + ".tmp")
-        temporary.write_text(text, encoding="utf-8")
-        os.chmod(temporary, 0o600)
-        temporary.replace(self._file(name))
+        write_private(self._file(name), text)
 
     def save(self) -> None:
         """Save the list of PCs and the rest of the state."""
         self._write("agents.json", json.dumps(self.state, indent=2))
+        self.saved_at = time.time()
 
     # ------------------------------------------------------------------ the agent key
     @property
@@ -175,32 +171,35 @@ class SecureAgents:
         # The agent key's certificate goes after Box Beacon's, so a PC gets the whole chain.
         self._write("server-cert.pem", pki.pem(cert) + pki.pem(self.ca_cert()))
 
+    def certificate_due(self) -> bool:
+        """True when Box Beacon's own certificate is missing, or runs out within 30 days."""
+        try:
+            cert = pki.load_cert(self._file("server-cert.pem").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return True
+        return pki.expires(cert) - time.time() < pki.RENEW_WITHIN_DAYS * 86400
+
     def server_certificate_files(self) -> tuple[Path, Path, Path]:
         """Box Beacon's certificate, its key and the agent key's certificate, renewed first if needed."""
-        cert_file = self._file("server-cert.pem")
-        try:
-            due = pki.expires(pki.load_cert(cert_file.read_text(encoding="utf-8"))) - time.time() < pki.RENEW_WITHIN_DAYS * 86400
-        except (OSError, ValueError):
-            due = True
-        if due:
+        if self.certificate_due():
             self.make_server_certificate()
-        return cert_file, self._file("server-key.pem"), self._file("agent-ca.pem")
+        return self._file("server-cert.pem"), self._file("server-key.pem"), self._file("agent-ca.pem")
 
     # ------------------------------------------------------------------ the address PCs use
     def address_parts(self) -> tuple[str, int | None]:
-        """The saved address split into host and dashboard port, e.g. ('192.168.10.117', 8090)."""
+        """The saved address split into host and dashboard port, e.g. ('192.168.1.50', 8080)."""
         match = ADDRESS.match(self.state.get("address") or "")
         if not match:
             return "", None
         return match.group(1), int(match.group(2)) if match.group(2) else None
 
     def set_address(self, text: str) -> None:
-        """Save the address PCs use to reach Box Beacon on your network, e.g. 192.168.10.117:8090."""
+        """Save the address PCs use to reach Box Beacon on your network, e.g. 192.168.1.50:8080."""
         text = str(text or "").strip().removeprefix("http://").removeprefix("https://").rstrip("/")
         match = ADDRESS.match(text)
         if not match or (match.group(2) and not 1 <= int(match.group(2)) <= 65535):
             raise AgentError(f"'{text}' isn't an address. Use the IP address of the machine Box Beacon runs on, "
-                             "with the dashboard's port if it isn't 80, e.g. 192.168.10.117:8090.")
+                             "with the dashboard's port if it isn't 80, e.g. 192.168.1.50:8080.")
         self.state["address"] = text
         self.save()
         if self.is_set_up:
@@ -245,7 +244,7 @@ class SecureAgents:
         if system not in SYSTEMS:
             raise AgentError("Choose a Windows PC or a Mac.")
         if not self.state.get("address"):
-            raise AgentError("First save the address PCs use to reach Box Beacon, e.g. 192.168.10.117:8090.")
+            raise AgentError("First save the address PCs use to reach Box Beacon, e.g. 192.168.1.50:8080.")
         if len(self.pcs()) >= MAX_PCS:
             raise AgentError(f"Box Beacon can watch up to {MAX_PCS} PCs. Remove one you no longer use first.")
         pc = {"id": "pc-" + secrets.token_hex(6), "name": self._check_name(name), "system": system, "status": "waiting",
@@ -372,7 +371,12 @@ class SecureAgents:
         return pc
 
     def record_report(self, pc: dict, payload: dict, received: float) -> None:
-        """Remember when a PC last reported and what it is, for the list in Settings."""
+        """Remember when a PC last reported and what it is, for the list in Settings.
+
+        Every PC says hello every minute or two, and writing wears an SD card out, so
+        the file is only written when something else has changed or every 10 minutes.
+        """
+        about = {name: value for name, value in pc.items() if name != "last_report"}
         pc["last_report"] = received
         pc["hostname"] = str(payload.get("hostname") or pc.get("hostname") or "")[:64]
         pc["os"] = str(payload.get("os") or "")[:80]
@@ -381,7 +385,8 @@ class SecureAgents:
         pc["ip"] = str(payload.get("ip") or "")[:45]
         if pc.get("came_back") and pc["name"] == pc["id"] and pc["hostname"]:
             pc["name"] = pc["hostname"]  # a PC back after a restore takes its computer name until renamed
-        self.save()
+        if about != {name: value for name, value in pc.items() if name != "last_report"} or time.time() - self.saved_at >= SAVE_EVERY:
+            self.save()
 
     def renew_due(self, pc: dict, now: float | None = None) -> bool:
         """True when a PC's certificate runs out within 30 days, so it should ask for a new one."""

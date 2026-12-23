@@ -3,7 +3,8 @@ What the two cloud readers share: the shape of their answers, and how a problem 
 
 What it does: Place is one storage account or bucket with its sizes, Costs is
 what was spent, and CloudProblem is anything that went wrong, in words that say
-what to do next. day_of() names a day by the clock the clouds use (UTC).
+what to do next. day_of() names a day by the clock the clouds use (UTC), and
+all_of() asks several things at once.
 
 What uses it: app/cloud_azure.py, app/cloud_aws.py and app/cloud.py.
 What it needs: nothing beyond Python and httpx.
@@ -11,6 +12,7 @@ What it needs: nothing beyond Python and httpx.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from calendar import timegm
 from dataclasses import dataclass, field
@@ -64,6 +66,24 @@ def day_of(ts: float) -> int:
 def day_starts(day: int) -> int:
     """The moment a day number begins, by UTC."""
     return timegm(time.strptime(str(day), "%Y%m%d"))
+
+
+async def all_of(jobs) -> list:
+    """Do several things at once and give their answers in order. If one fails the rest are stopped,
+    so none is left asking a cloud things after the answer has been given up on."""
+    tasks = [asyncio.ensure_future(job) for job in jobs]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+def some_of(names: list[str]) -> str:
+    """The first few of some names, for a note: "a, b, c and more"."""
+    return ", ".join(names[:3]) + (" and more" if len(names) > 3 else "")
 
 
 def json_of(answer: httpx.Response) -> dict:

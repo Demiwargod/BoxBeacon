@@ -1,21 +1,29 @@
-# systemd unit for running the agent directly on a Pi / Linux box (no Docker).
-# Install:  see agents/python/install.sh  (it fills this in for you)
+# What systemd needs to know to run the agent on a Raspberry Pi or Linux machine without Docker.
+# install.sh puts it in place. The one-line installer (app/pi_installer.py) writes the same thing itself.
 [Unit]
-Description=Box Beacon monitoring agent
+Description=Box Beacon agent
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-EnvironmentFile=/etc/boxbeacon-agent.env
-ExecStart=/opt/boxbeacon-agent/venv/bin/python /opt/boxbeacon-agent/boxbeacon_agent.py
-Restart=always
-RestartSec=30
 User=boxbeacon
-# docker group lets the agent see container health; remove if you don't use Docker
+# The docker group lets the agent see whether containers are healthy. Remove this line if you don't use Docker.
 SupplementaryGroups=docker
+EnvironmentFile=/etc/boxbeacon-agent.env
+# When Box Beacon says a newer version is out, the agent leaves a note in /run/boxbeacon-agent and stops. This starts
+# it again, and the line with the + first puts the new version in place, which the agent itself has no right to do.
+Environment=BOXBEACON_SELF_UPDATE=1
+RuntimeDirectory=boxbeacon-agent
+RuntimeDirectoryPreserve=restart
+ExecStartPre=-+/opt/boxbeacon-agent/venv/bin/python /opt/boxbeacon-agent/boxbeacon_agent.py --update
+ExecStart=/opt/boxbeacon-agent/venv/bin/python /opt/boxbeacon-agent/boxbeacon_agent.py
+TimeoutStartSec=180
+Restart=always
+RestartSec=15
 NoNewPrivileges=true
 ProtectSystem=strict
-ProtectHome=true
+ProtectHome=read-only
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

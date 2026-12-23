@@ -281,3 +281,99 @@ def test_the_whole_way_through_the_web_server(client, auth, monkeypatch):
     main.look_for_issues(time.time() + 300)
     assert not [i for i in client.get("/api/issues", headers=auth).json()["issues"] if i["status"] == "open" and i["device_id"].startswith("cloud:")]
     assert client.get("/api/cloud/storage", headers=auth).json()["connected"] is False
+
+
+# ------------------------------------------------------------------ one that says no mustn't spoil the rest
+@pytest.mark.parametrize("switch, name", [("locked_account", "hr-files"), ("locked_sub", "Payroll")])
+def test_one_locked_door_in_azure_does_not_hide_the_rest(setup, switch, name):
+    fake, settings, cloud = setup
+    setattr(fake, switch, True)
+    settings.save_cloud(AZURE)
+    check(cloud)
+    seen = cloud.storage_view(NOW)
+    assert next(row for row in seen["rows"] if row["name"] == "companybackups")["bytes"] > 1000 * GB
+    assert [n["bad"] for n in seen["notes"]] == [False] and f"isn't allowed to read {name}" in seen["notes"][0]["text"]
+
+
+def test_one_closed_region_in_aws_does_not_hide_the_rest(setup):
+    fake, settings, cloud = setup
+    fake.locked_region = "us-east-1"
+    settings.save_cloud(AWS)
+    check(cloud)
+    seen = cloud.storage_view(NOW)
+    assert seen["rows"][0]["name"] == "site-media" and seen["rows"][0]["bytes"] > 40 * GB
+    assert "us-east-1" in seen["notes"][0]["text"] and "empty-one" not in seen["notes"][0]["text"]
+    fake.locked_region = "eu-west-2"  # now the one with the bucket in it, and the other has only an empty one
+    settings.values["cloud"]["connections"][0] = dict(settings.values["cloud"]["connections"][0])
+    check(cloud, NOW + 1, storage_now=True)
+    assert "eu-west-2" in cloud.storage_view(NOW)["notes"][0]["text"]
+
+
+def test_an_answer_that_comes_too_late_is_not_kept(setup):
+    """Someone removes or changes a connection while it's being asked."""
+    fake, settings, cloud = setup
+    saved = settings.save_cloud(AZURE)
+    straight = fake.handle
+
+    def slow(request):
+        """The connection goes while the question is on its way."""
+        if request.url.path.endswith("/metrics") and settings.values["cloud"]["connections"]:
+            settings.remove_cloud(saved["id"])
+            cloud.forget(saved["id"])
+        return straight(request)
+
+    fake.handle = slow
+    cloud.http = fake.client()
+    check(cloud)
+    assert [cloud.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("cloud_state", "cloud_places", "cloud_sizes", "cloud_costs")] == [0] * 4
+
+
+def test_costs_missed_while_the_key_had_run_out_are_filled_in(setup):
+    fake, settings, cloud = setup
+    settings.save_cloud(AZURE)
+    check(cloud)
+    cloud.db.execute("DELETE FROM cloud_costs WHERE day > 20261010")  # nothing since the middle of October
+    check(cloud, NOW + 1, costs_now=True)
+    days = {day for day, in cloud.db.execute("SELECT DISTINCT day FROM cloud_costs")}
+    assert {20261011, 20261101, 20261222} <= days
+
+
+def test_another_account_in_the_same_connection_starts_afresh(client, auth, monkeypatch):
+    """Changing the tenant used to mix the new company's sizes in with the old one's."""
+    from app import main
+    asked = []
+
+    async def pretend(**how):
+        """Don't ask anyone."""
+        asked.append(how)
+
+    monkeypatch.setattr(main.cloud, "check", pretend)
+    saved = client.put("/api/settings/cloud", headers=auth, json=AZURE).json()["saved"]
+    main.cloud.db.execute("INSERT INTO cloud_costs VALUES (?,?,?,?)", (saved, 20261201, "Storage", 5.0))
+    count = lambda: main.cloud.db.execute("SELECT COUNT(*) FROM cloud_costs WHERE conn = ?", (saved,)).fetchone()[0]  # noqa: E731
+    client.put("/api/settings/cloud", headers=auth, json={**AZURE, "id": saved, "name": "Renamed"})
+    assert count() == 1
+    client.put("/api/settings/cloud", headers=auth, json={**AZURE, "id": saved, "tenant": TENANT.replace("1a", "1b")})
+    assert count() == 0 and len(asked) == 3
+    client.delete(f"/api/settings/cloud/{saved}", headers=auth)
+
+
+def test_a_slow_cloud_does_not_keep_the_page_waiting(client, auth, monkeypatch):
+    from app import api_cloud, main
+    done = []
+
+    async def slow(**_):
+        """Takes a while."""
+        await asyncio.sleep(0.5)
+        done.append(1)
+
+    monkeypatch.setattr(api_cloud, "PATIENCE", 0.05)
+    monkeypatch.setattr(main.cloud, "check", slow)
+    assert client.post("/api/cloud/check", headers=auth).status_code == 200 and not done
+    for _ in range(20):  # and it still gets there
+        client.get("/healthz")
+        if done:
+            break
+        import time
+        time.sleep(0.1)
+    assert done

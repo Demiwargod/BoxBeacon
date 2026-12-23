@@ -47,13 +47,13 @@ RENEW_THEMSELVES = ("let's encrypt", "google trust", "zerossl", "cloudflare", "b
 def check_site(text: str) -> tuple[str, int]:
     """Turn what someone typed (a name or a whole web address) into a host and port, or raise ValueError."""
     text = str(text or "").strip().lower()
-    parts = urlsplit(text if "://" in text else f"https://{text}")
-    try:
-        host, port = parts.hostname or "", parts.port or 443
-    except ValueError:
-        host, port = "", 0
-    if parts.scheme == "http":
+    if text.startswith("http://"):
         raise ValueError("That address starts with http://, which has no certificate. Use the https:// one.")
+    try:
+        parts = urlsplit(text if "://" in text else f"https://{text}")
+        host, port = parts.hostname or "", parts.port or 443
+    except ValueError:  # a port that isn't a number, or brackets with no address in them
+        host, port = "", 0
     if not HOST.match(host) or not 1 <= port <= 65535:
         raise ValueError(f"'{text}' isn't a website. Use its name, e.g. www.example.com, with a port if it needs one.")
     return host, port
@@ -122,7 +122,8 @@ def judge(site: dict, found: dict | None, amber: int, red: int, now: float) -> t
         return ("crit" if site["added"] else "unknown"), found["problem"]
     left = int((found["expires"] - now) // 86400)
     if left < 0:
-        return "crit", f"The certificate ran out {-left} day{'' if left == -1 else 's'} ago"
+        gone = round((now - found["expires"]) / 86400) if left < -1 else 0
+        return "crit", f"The certificate ran out {gone} day{'' if gone == 1 else 's'} ago" if gone else "The certificate has run out"
     words = f"The certificate runs out in {left} day{'' if left == 1 else 's'}" if left else "The certificate runs out today"
     if left <= red:
         return "crit", words
@@ -150,15 +151,19 @@ class Certificates:
                 out.append({**site, "where": where})
         return out
 
-    async def check(self, only: str = "", now: float | None = None) -> None:
-        """Check every certificate that's due, or just the one at `only` straight away."""
+    async def check(self, only: str = "", now: float | None = None, everything: bool = False) -> None:
+        """Check every certificate that's due, or just the one at `only`, or `everything`, straight away.
+
+        What was found last time stays until there's something newer, so a device never looks unknown in between.
+        """
         now = now or time.time()
+
         def is_due(where: str) -> bool:
             """True if this one hasn't been read for long enough."""
             last = self.found.get(where) or {}
             return now - last.get("checked", 0) >= (TRY_AGAIN if last.get("problem") else CHECK_EVERY)
 
-        due = [s for s in self.sites() if (s["where"] == only if only else is_due(s["where"]))]
+        due = [s for s in self.sites() if (s["where"] == only if only else everything or is_due(s["where"]))]
         # A few at a time: enough to be quick, not so many that a small machine notices.
         for start in range(0, len(due), 8):
             batch = due[start:start + 8]

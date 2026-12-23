@@ -1,0 +1,5 @@
+# Files are the same everywhere, whatever system they're copied to. Agents check that a new
+# version of themselves is exactly the file Box Beacon has, down to the way lines end.
+* text=auto eol=lf
+*.png binary
+*.woff2 binary
