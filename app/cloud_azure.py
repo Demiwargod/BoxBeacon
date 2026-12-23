@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .cloud_common import CloudProblem, Costs, Place, all_of, day_of, json_of, some_of
+from .cloud_common import CloudProblem, Costs, Place, all_of, asked_too_often, day_of, json_of, some_of
 
 LOGIN = "https://login.microsoftonline.com"
 AZURE = "https://management.azure.com"
@@ -36,6 +36,9 @@ MAX_PLACES = 500          # storage accounts read for one connection
 AT_ONCE = 5               # how many questions to have open together: quick, without annoying Azure
 NO_BLOBS = {"FileStorage"}  # storage accounts that only hold file shares
 # Azure's name for a tier -> the name shown. Old accounts and disks have no tier.
+# Azure keeps an allowance of questions about costs for each program that gives its name.
+# Those that don't all share one, with every other customer's, and it's often used up.
+WHO = {"ClientType": "BoxBeacon", "x-ms-command-name": "BoxBeacon"}
 TIERS = {"hot": "Hot", "cool": "Cool", "cold": "Cold", "archive": "Archive", "premium": "Premium",
          "standard": "No tier", "untiered": "No tier"}
 
@@ -72,7 +75,7 @@ class Azure:
 
     async def ask(self, method: str, url: str, role: str, body: dict | None = None) -> dict:
         """Ask Azure one thing. `role` is the role to suggest if it says no."""
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers, waits = {"Authorization": f"Bearer {self.token}", **WHO}, []
         for again in (True, False):
             try:
                 async with self.gate:
@@ -81,17 +84,18 @@ class Azure:
                 raise CloudProblem(f"Couldn't reach Azure ({type(problem).__name__}). It will be tried again.") from None
             if answer.status_code == 200:
                 return json_of(answer)
-            if answer.status_code == 429 and again:  # asked too often: Azure says how many seconds to wait
+            if answer.status_code == 429:  # asked too often: Azure says how many seconds to wait
                 waits = [int(v) for k, v in answer.headers.items() if k.lower().endswith("retry-after") and v.isdigit()]
-                await asyncio.sleep(min(max(waits, default=20), 60))
-                continue
+                if again:
+                    await asyncio.sleep(min(max(waits, default=20), 60))
+                    continue
             break
         error = json_of(answer).get("error")
         code = str((error or {}).get("code") if isinstance(error, dict) else error or answer.status_code)[:60]
         if answer.status_code in (401, 403):
             raise CloudProblem(f"Azure said no ({code}). {self.GIVE_A_ROLE.format(roles=f'the {role} role')}", refused=True)
         if answer.status_code == 429:
-            raise CloudProblem("Azure is asking us to slow down. It will be tried again.")
+            raise asked_too_often("Azure", max(waits, default=0))
         raise CloudProblem(f"Azure couldn't answer ({code}). It will be tried again.", code=code)
 
     async def pages(self, url: str, role: str) -> list[dict]:

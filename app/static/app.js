@@ -262,22 +262,33 @@ function pageFor(first) {
   return PAGES[first] || PAGES.overview;
 }
 
+/**
+ * What's under an area in the menu, as [key, name, how many have problems, how bad]: everything in it, then each
+ * type. With only one type, "All" would be the same list again, so it's left out. Other has no types to choose from.
+ */
+function insideArea(area) {
+  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key)]);
+  return types.length > 1 ? [["all", "All", 0, ""], ...types] : types;
+}
+/** How many of these devices have a problem, and the colour for the worst: [2, "crit"]. */
+function problemsIn(which) {
+  const bad = state.devices.filter((d) => which(d) && isProblem(d));
+  return [bad.length, worstOf(bad) === "warn" ? "warn" : "crit"];
+}
+
 /** The menu: areas with how many have problems, then the pages for dealing with them. */
 function drawMenu() {
-  const [first, second] = parts();
-  const on = first === "device" ? state.devices.find((d) => d.id === second)?.area : first;
   const m = state.menu;
+  const badge = (count, kind, words) => (count ? `<b class="${kind}" title="${esc(words)}">${count}<span class="sr"> ${esc(words)}</span></b>` : "");
   const entry = (key, label, icon, count = "", kind = "", words = "") =>
-    `<a class="nav" href="#${key}"${on === key ? ' aria-current="page"' : ""}>${picture(icon)}<span class="t">${esc(label)}</span>${
-      count ? `<b class="${kind}" title="${esc(words)}">${count}<span class="sr"> ${esc(words)}</span></b>` : ""}</a>`;
-  const areas = state.areas.map((a) => {
-    const bad = state.devices.filter((d) => d.area === a.key && isProblem(d)), worst = worstOf(bad);
-    return entry(a.key, a.label, a.icon, bad.length || "", worst === "warn" ? "warn" : "crit", "with problems");
-  });
-  // Cloud's own two pages show under it while it's open. Without a cloud connected, only admins see it: they can connect one.
-  const under = (key, label) => `<a class="nav sub" href="#cloud/${key}"${(second || "storage") === key ? ' aria-current="page"' : ""}><span class="t">${label}</span></a>`;
-  const cloud = !m.cloud_on && !can.admin ? "" : `<a class="nav" href="#cloud"${first === "cloud" ? ' aria-expanded="true"' : ""}>${picture("cloud")}<span class="t">Cloud</span>${
-    m.cloud ? `<b class="warn" title="needs attention">${m.cloud}<span class="sr"> needs attention</span></b>` : ""}</a>${first === "cloud" ? under("storage", "Storage") + under("costs", "Costs") : ""}`;
+    `<a class="nav" href="#${key}">${picture(icon)}<span class="t">${esc(label)}</span>${badge(count, kind, words)}</a>`;
+  // An entry with pages of its own. They're always there, folded away until it's open.
+  const group = (key, label, icon, pages, count, kind, words) => (!pages.length ? entry(key, label, icon, count, kind, words)
+    : `<div class="part" data-part="${key}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map(([page, name, bad, worst]) =>
+      `<a class="nav sub" href="#${key}/${page}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`).join("")}</div></div></div>`);
+  const areas = state.areas.map((a) => group(a.key, a.label, a.icon, insideArea(a), ...problemsIn((d) => d.area === a.key), "with problems"));
+  // Without a cloud connected, only admins see Cloud: they can connect one.
+  const cloud = !m.cloud_on && !can.admin ? "" : group("cloud", "Cloud", "cloud", [["storage", "Storage"], ["costs", "Costs"]], m.cloud, "warn", "needs attention");
   const html = [entry("overview", "Overview", "overview"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
     entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), entry("maintenance", "Maintenance", "maintenance"),
     entry("new", "New devices", "new", m.new_devices || "", "", "found"),
@@ -285,6 +296,7 @@ function drawMenu() {
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
   const menu = document.getElementById("menu");
   if (menu.dataset.html !== html) { keepFocus(menu, () => { menu.innerHTML = html; }); menu.dataset.html = html; }
+  markMenu(menu);
   const user = state.user || {};
   // Only people with a password kept in Box Beacon can change it here; the main admin's is in the .env file.
   const own = user.via === "password" && user.id !== "main";
@@ -292,6 +304,26 @@ function drawMenu() {
     ${own ? '<button type="button" data-window="password">Password</button>' : ""}<a href="/auth/signout">Sign out</a>`;
   // Only when it's different, or every refresh would take the keyboard off these two.
   if (who.dataset.html !== about) { who.innerHTML = about; who.dataset.html = about; }
+}
+
+/** Mark the open page in the menu, and unfold the entry it's in. Nothing is redrawn, so one list slides open as the other slides shut. */
+function markMenu(menu) {
+  const [first, second] = parts();
+  const device = first === "device" ? state.devices.find((d) => d.id === second) : null; // its area opens, at its type
+  const on = device ? device.area : first, inside = device ? device.type : second;
+  let now = menu.querySelector(`:scope > a[href="#${CSS.escape(on)}"]`);
+  menu.querySelectorAll(".part").forEach((part) => {
+    const open = part.dataset.part === on, pages = [...part.querySelectorAll(".sub")];
+    part.classList.toggle("open", open);
+    part.firstElementChild.setAttribute("aria-expanded", open);
+    if (open) now = pages.find((page) => page.getAttribute("href") === `#${on}/${inside}`) || pages[0]; // the first, unless another is chosen
+  });
+  menu.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  now?.setAttribute("aria-current", "page");
+}
+/** Bring the open page's name into view: on a phone the menu is a strip that slides sideways. */
+function showInMenu() {
+  document.querySelector("#menu [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
 }
 
 /** Redraw something without losing the button or box the keyboard is on. */
@@ -400,7 +432,7 @@ PAGES.overview = {
     const down = state.devices.filter((d) => d.stage === "down"), muted = state.devices.filter((d) => isProblem(d) && d.quiet).length;
     const longest = Math.min(...down.map((d) => d.since || Infinity));
     const tiles = [
-      tile("down", "Down", down.length ? `Longest ${lasted(longest)}` : "Nothing is down"),
+      tile("down", "Down", down.length ? `Longest ${lasted(longest).replaceAll(" ", "\u00a0")}` : "Nothing is down"), // spaces that don't split the time over two lines
       tile("crit", "Critical", state.stages.purple ? `${state.stages.purple} for over ${state.timing.purple_hours} h` : "None over 8 h"),
       tile("warn", "Warnings", muted ? `${muted} muted` : "None muted"),
       tile("ok", "OK", state.stages.unknown ? `${state.stages.unknown} not known` : "No action needed"),
@@ -449,18 +481,16 @@ const reading = (g) => `${Math.round(g.value)}${g.unit.trim() === "%" ? "%" : ` 
 const share = (g) => `${Math.max(2, Math.min(100, (g.value / (g.max || 100)) * 100)).toFixed(0)}%`;
 
 PAGES.area = {
-  /** One list of everything in an area, worst first, with a tab for each type in it. */
+  /** One list, worst first: everything in an area, or only the type chosen in the menu. */
   draw(typeKey, areaKey) {
     const area = state.areas.find((a) => a.key === areaKey), type = area.types.find((t) => t.key === typeKey);
-    const here = state.devices.filter((d) => d.area === area.key), inType = here.filter((d) => !type || d.type === type.key);
+    const here = state.devices.filter((d) => d.area === area.key && (!type || d.type === type.key));
     const bad = here.filter(isProblem).length;
     const wanted = { all: () => true, problems: isProblem, offline: (d) => d.stage === "offline" }[areaShow];
-    const show = inType.filter((d) => wanted(d) && matchesSearch(d)).sort((a, b) => byWorst(a, b) * (isProblem(a) || isProblem(b) ? 1 : 0) || RANK[b.stage] - RANK[a.stage]);
-    const tab = (key, label, count) => `<a href="#${esc(area.key)}${key ? `/${esc(key)}` : ""}"${(type?.key || "") === key ? ' aria-current="page"' : ""}>${esc(label)} <span class="muted">${count}</span></a>`;
-    const tabs = [tab("", "All", here.length), ...area.types.map((t) => tab(t.key, t.label, t.count))].join("");
+    const show = here.filter((d) => wanted(d) && matchesSearch(d)).sort((a, b) => byWorst(a, b) * (isProblem(a) || isProblem(b) ? 1 : 0) || RANK[b.stage] - RANK[a.stage]);
     const button = (key, label) => `<button type="button" class="btn small" data-show="${key}" aria-pressed="${areaShow === key}">${label}</button>`;
     // The three readings most of these devices have, in their usual order.
-    const having = (c) => inType.filter((d) => c.of(d)).length;
+    const having = (c) => here.filter((d) => c.of(d)).length;
     const columns = [...COLUMNS].filter(having).sort((a, b) => having(b) - having(a)).slice(0, 3).sort((a, b) => COLUMNS.indexOf(a) - COLUMNS.indexOf(b));
     const cell = (d, c) => {
       const g = d.stage === "offline" || d.stage === "down" ? null : c.of(d); // an old reading would look like a live one
@@ -475,9 +505,8 @@ PAGES.area = {
       ? `<div class="scroll"><table class="list-table"><thead><tr><th scope="col">Status</th><th scope="col">Device</th><th scope="col">What's happening</th><th scope="col">For</th>
           ${columns.map((c) => `<th scope="col" class="r">${c.label}</th>`).join("")}<th scope="col">Last 24 hours</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty">${searchText || areaShow !== "all" || type ? "Nothing here matches." : esc(HELP[area.key] || "Nothing here yet.")}</div>`;
-    return `<header class="head"><div><h1>${esc(area.label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${searchBox("Name, address or problem")}</header>
-      <section class="box"><nav class="tabs" aria-label="Types">${tabs}</nav>
-        <div class="bar-row" role="group" aria-label="Show">${button("all", "Everything")}${button("problems", "Problems only")}${button("offline", "Offline only")}<span class="note">Worst first. Press a device to open it.</span></div>
+    return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${searchBox("Name, address or problem")}</header>
+      <section class="box"><div class="bar-row" role="group" aria-label="Show">${button("all", "Everything")}${button("problems", "Problems only")}${button("offline", "Offline only")}<span class="note">Worst first. Press a device to open it.</span></div>
         ${list}</section>`;
   },
 };
@@ -745,9 +774,10 @@ window.addEventListener("hashchange", () => {
   render();
   loadPage();
   window.scrollTo(0, 0);
-  // On a phone the menu is a strip: bring the open page's name into view.
-  document.querySelector("#menu [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  showInMenu();
 });
+// Once more when a list has finished sliding open, because until then its names have no size.
+document.getElementById("menu").addEventListener("transitionend", (ev) => { if (ev.target.matches(".open > .under")) showInMenu(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 let resizing = null;
 window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(drawGraph, 150); });

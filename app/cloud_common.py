@@ -21,11 +21,21 @@ import httpx
 
 
 class CloudProblem(Exception):
-    """Something a cloud wouldn't or couldn't do. `refused` means it needs a permission; `code` is the cloud's own word for it."""
+    """Something a cloud wouldn't or couldn't do.
 
-    def __init__(self, message: str, refused: bool = False, code: str = ""):
+    `refused` means it needs a permission, and `code` is the cloud's own word
+    for it. `wait` is for a cloud that has been asked too often: the seconds it
+    wants to be left alone. Nothing is wrong then, and nobody has to do anything.
+    """
+
+    def __init__(self, message: str, refused: bool = False, code: str = "", wait: float = 0):
         super().__init__(message)
-        self.refused, self.code = refused, code
+        self.refused, self.code, self.wait = refused, code, wait
+
+
+def asked_too_often(cloud: str, wait: float = 0) -> CloudProblem:
+    """The problem to raise when a cloud says to slow down."""
+    return CloudProblem(f"{cloud} limits how often it can be asked, so this is waiting its turn. There's nothing for you to do.", wait=max(wait, 1))
 
 
 @dataclass

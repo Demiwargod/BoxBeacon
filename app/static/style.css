@@ -1,16 +1,20 @@
 /*
   Box Beacon dashboard - the look of every page.
 
-  What it does: a dark menu down the side and light pages beside it. Status is
+  What it does: a dark purple menu down the side and light pages beside it. Status is
   always shown with an icon and a word as well as its colour: green OK, amber
   warning, red critical, purple over 8 hours, flashing red down, light grey
   offline, darker grey unknown. On a phone the menu becomes a strip along the
   top, and wide lists become cards.
   What uses it: app/static/index.html.
-  What it needs: fonts/public-sans.woff2. Nothing comes from the internet, so
-  it works on a network with no way out.
+  What it needs: the Chakra Petch files in fonts/. Nothing comes from the
+  internet, so it works on a network with no way out.
 */
-@font-face { font-family: "Public Sans"; src: url("fonts/public-sans.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+/* Drawn 4% larger than asked: its small letters are shorter than most, and would look small beside other typefaces. */
+@font-face { font-family: "Chakra Petch"; src: url("fonts/chakra-petch-400.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: "Chakra Petch"; src: url("fonts/chakra-petch-500.woff2") format("woff2"); font-weight: 500; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: "Chakra Petch"; src: url("fonts/chakra-petch-600.woff2") format("woff2"); font-weight: 600; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: "Chakra Petch"; src: url("fonts/chakra-petch-700.woff2") format("woff2"); font-weight: 700; font-display: swap; size-adjust: 104%; }
 :root {
   --page: #f3f5f8;
   --card: #ffffff;
@@ -24,6 +28,10 @@
   --pick: #eaf0fb;
   --navy: #0e1a2b;
   --gold: #f5b400;
+  /* the menu: dark purple, a little lighter towards the bottom right */
+  --menu-dark: #26103f;
+  --menu-light: #4a2c70;
+  --menu-text: #d9d0e8;
 
   /* status colours - fixed, always paired with an icon and a word; circle.js has the same ones */
   --ok: #28824c;
@@ -33,13 +41,14 @@
   --unknown: #6b7686;
   --offline: #d3dae3;
   color-scheme: light;
-  font-family: "Public Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "Chakra Petch", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { background: var(--page); color: var(--text); }
-body { margin: 0; min-height: 100vh; display: flex; background: var(--page); font-size: 14px; line-height: 1.45; }
+/* Every number is the same width, so columns line up, addresses are easy to read and live readings don't shuffle about. */
+body { margin: 0; min-height: 100vh; display: flex; background: var(--page); font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--link); text-decoration: none; }
@@ -54,29 +63,37 @@ main:focus { outline: none; }
 
 /* ---------- the menu */
 .rail {
-  flex: 0 0 221px; position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--navy); color: #fff; padding: 18px 14px;
-  display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: #33465f transparent;
+  flex: 0 0 221px; position: sticky; top: 0; height: 100vh; overflow-y: auto; color: #fff; padding: 18px 14px;
+  background: linear-gradient(to bottom right, var(--menu-dark), var(--menu-light));
+  display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .24) transparent;
 }
 .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 700; font-size: 17px; padding: 0 8px 18px; }
 .brand:hover { color: #fff; }
-.brand img { border-radius: 7px; border: 1px solid #33465f; }
+.brand img { border-radius: 7px; border: 1px solid rgba(255, 255, 255, .24); }
 #menu { flex: 1; display: flex; flex-direction: column; gap: 3px; }
 .nav {
   display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 12px; border-radius: 8px;
-  color: #c4cedc; font-weight: 500; white-space: nowrap; flex: none;
+  color: var(--menu-text); font-weight: 500; white-space: nowrap; flex: none;
 }
 .nav:hover { color: #fff; }
-.nav[aria-current] { background: #22334b; color: #fff; }
+.nav[aria-current] { background: rgba(255, 255, 255, .13); color: #fff; }
 .nav .t { flex: 1; }
-.nav b { font-size: 12px; font-weight: 700; border-radius: 5px; padding: 1px 7px; background: #3a4f6d; color: #fff; }
+.nav b { font-size: 12px; font-weight: 700; border-radius: 5px; padding: 1px 7px; background: rgba(255, 255, 255, .2); color: #fff; }
 .nav b.crit { background: var(--crit); } .nav b.warn { background: var(--warn); color: var(--text); }
-.nav[aria-expanded] { color: #fff; }
+.nav[aria-expanded="true"] { color: #fff; }
+/* What's inside an entry is folded away until it's open. Going from none of its height to all of it makes it slide. */
+.part { flex: none; }
+.under { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .25s ease, grid-template-columns .25s ease, visibility .25s; }
+.open > .under { grid-template-rows: 1fr; visibility: visible; }
+.under > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; min-height: 0; overflow: hidden; }
 .nav.sub { min-height: 36px; padding-left: 42px; }
-.gap { height: 1px; background: #2a3b54; margin: 9px 12px; flex: none; }
+.nav.sub:first-child { margin-top: 3px; }
+.nav.sub:focus-visible { outline-offset: -2px; }
+.gap { height: 1px; background: rgba(255, 255, 255, .17); margin: 9px 12px; flex: none; }
 #menu .fill { flex: 1; min-height: 12px; }
-.who { padding: 12px 12px 2px; margin-top: 8px; border-top: 1px solid #2a3b54; font-size: 13px; color: #c4cedc; display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+.who { padding: 12px 12px 2px; margin-top: 8px; border-top: 1px solid rgba(255, 255, 255, .17); font-size: 13px; color: var(--menu-text); display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.who button, .who a { color: #c4cedc; background: none; border: 0; padding: 0; min-height: 24px; }
+.who button, .who a { color: var(--menu-text); background: none; border: 0; padding: 0; min-height: 24px; }
 .who button:hover, .who a:hover { color: #fff; }
 
 /* ---------- a page */
@@ -84,7 +101,7 @@ main:focus { outline: none; }
 main { flex: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 1560px; width: 100%; }
 footer { padding: 22px 0 0; font-size: 12.5px; color: var(--muted); }
 .lost { margin: 0 0 14px; background: #fdf3d9; color: #7a5300; border-radius: 8px; padding: 10px 14px; font-weight: 500; }
-h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.3px; line-height: 1.25; }
+h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.25; }
 h2 { margin: 0; font-size: 15px; font-weight: 600; }
 h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .head { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
@@ -126,7 +143,7 @@ code { font: 0.92em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace
 /* A label has words in it, so it only dims a little: it can always be read. */
 @keyframes flash-label { 0%, 49% { background: #fbe9e8; } 50%, 100% { background: #f3bcb9; } }
 .pill.flash { animation: flash-label 1s infinite; }
-@media (prefers-reduced-motion: reduce) { .flash, .pulse, .bar.big > i, .waiting i { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .flash, .pulse, .bar.big > i, .waiting i { animation: none !important; } .under { transition: none; } }
 
 /* ---------- buttons and boxes to type in */
 .btn {
@@ -179,7 +196,7 @@ input::placeholder, textarea::placeholder { color: #7f8a9c; }
 /* ---------- lists */
 /* position: relative keeps words meant only for screen readers inside it, or they'd widen the whole page */
 .scroll { overflow-x: auto; position: relative; }
-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13.5px; }
 th, td { text-align: left; padding: 10px 16px; border-top: 1px solid var(--hair); font-weight: 400; vertical-align: middle; }
 thead th { font-size: 12.5px; color: var(--muted); background: var(--sub); padding: 8px 16px; font-weight: 500; white-space: nowrap; }
 tbody th { font-weight: 600; }
@@ -205,7 +222,7 @@ button.tile:hover { border-color: var(--field); }
 .tile[aria-pressed="true"] { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); }
 .tile .k { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
 .tile .k i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
-.tile strong { font-size: 28px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.25; }
+.tile strong { font-size: 28px; font-weight: 600; line-height: 1.25; }
 .over { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .over > div { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .circle { padding: 4px 16px 14px; display: grid; place-items: center; }
@@ -224,11 +241,7 @@ button.tile:hover { border-color: var(--field); }
 .changes i { width: 9px; height: 9px; border-radius: 3px; }
 .changes span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---------- an area: tabs of types above one list */
-.tabs { display: flex; gap: 22px; padding: 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.tabs a { padding: 14px 2px 11px; border-bottom: 3px solid transparent; color: var(--text); font-weight: 500; white-space: nowrap; }
-.tabs a[aria-current] { border-color: var(--gold); font-weight: 600; }
-.tabs a:focus-visible { outline-offset: -3px; }
+/* ---------- an area: one list, with buttons above it */
 .bar-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; }
 .bar-row .note { margin-left: auto; }
 
@@ -253,7 +266,7 @@ button.tile:hover { border-color: var(--field); }
 .reading:hover { background: var(--page); }
 .reading[aria-pressed="true"] { background: var(--pick); }
 .reading .k { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reading strong { font-size: 23px; font-weight: 600; letter-spacing: -0.5px; line-height: 1.2; }
+.reading strong { font-size: 23px; font-weight: 600; line-height: 1.2; }
 .reading i { display: block; height: 6px; border-radius: 3px; background: #e4e9ef; overflow: hidden; }
 .reading i::before { content: ""; display: block; height: 100%; width: var(--v); background: #5b7fa6; border-radius: 3px; }
 .reading.warn i::before { background: var(--warn); } .reading.crit i::before { background: var(--crit); }
@@ -337,7 +350,7 @@ dl.row dt { color: var(--muted); } dl.row dd { margin: 2px 0 0; font-weight: 600
 tr[aria-current] > * { background: var(--pick) !important; }
 .place { scroll-margin-top: 76px; display: flex; flex-direction: column; gap: 18px; }
 .figures { display: flex; flex-wrap: wrap; gap: 12px 30px; }
-.figures strong { font-size: 26px; font-weight: 600; letter-spacing: -0.5px; }
+.figures strong { font-size: 26px; font-weight: 600; }
 .graph.short { min-height: 158px; margin-top: 8px; } .graph.days { min-height: 216px; }
 table.tight th, table.tight td { padding: 8px 0; } table.tight tbody tr:first-child > * { border-top: 0; }
 .amount { display: block; height: 8px; border-radius: 4px; background: var(--link); }
@@ -466,13 +479,17 @@ input.copy, #wall-link, #wall-link-https { font-family: ui-monospace, SFMono-Reg
   .who { flex: none; border: 0; margin: 0; padding: 0 8px; flex-wrap: nowrap; white-space: nowrap; }
   .page { padding: 16px 14px 14px; }
   .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-  .tile { grid-column: span 2; padding: 11px 12px; } .tile:nth-child(n+4) { grid-column: span 3; }
+  .tile { grid-column: span 2; padding: 11px 10px; } .tile:nth-child(n+4) { grid-column: span 3; }
   .tile strong { font-size: 24px; } .tile .s { font-size: 12px; }
-  .nav.sub { min-height: 42px; padding: 0 11px; }
+  .part { display: flex; }
+  .under { grid-template-rows: none; grid-template-columns: 0fr; } .open > .under { grid-template-rows: none; grid-template-columns: 1fr; }
+  .under > div { flex-direction: row; gap: 0; background: rgba(255, 255, 255, .07); border-radius: 8px; }
+  .nav.sub { min-height: 42px; padding: 0 11px; } .nav.sub:first-child { margin: 0; }
   .tiles.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tiles.three .tile { grid-column: auto; } .tiles.three .tile:last-child { grid-column: 1 / -1; } .tiles.three strong { font-size: 21px; }
   .wide-only { display: none; }
   .find { flex: 1 1 100%; }
   .bar-row .note { margin: 0; flex: 1 1 100%; }
+  .bar-row .btn.small { padding: 0 9px; }
   /* Lists of devices become cards: status and name first, then what's wrong, then the readings. */
   .list-table, .list-table tbody { display: block; } .list-table thead { display: none; }
   .list-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px; border-top: 1px solid var(--hair); }

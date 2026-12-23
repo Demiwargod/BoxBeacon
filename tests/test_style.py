@@ -40,7 +40,7 @@ def test_every_picture_that_is_asked_for_is_drawn():
     wanted = {icon for _, _, icon in TYPES.values()} | {icon for _, icon in AREAS.values()}
     for name in SCRIPTS:
         wanted |= set(re.findall(r'picture\("([a-z]+)"', read(name)))
-    wanted |= set(re.findall(r'entry\("[a-z]+", "[^"]+", "([a-z]+)"', script))
+    wanted |= set(re.findall(r'(?:entry|group)\("[a-z]+", "[^"]+", "([a-z]+)"', script))
     assert len(wanted) > 20
     for icon in wanted:
         assert f"  {icon}: '" in script, f"app.js has no picture called '{icon}'"
@@ -64,12 +64,42 @@ def test_status_labels_are_easy_to_read():
     assert contrast(ink["muted"], ink["page"]) >= 4.5 and contrast(ink["link"], ink["card"]) >= 4.5
 
 
+def test_the_menus_words_show_up_on_its_purple_and_the_logo_stays_blue():
+    css = read("style.css")
+    menu = dict(re.findall(r"--menu-(\w+): (#[0-9a-f]{6});", css))
+    assert "linear-gradient(to bottom right, var(--menu-dark), var(--menu-light))" in css
+    # The lightest corner is where pale words are hardest to read.
+    assert brightness(menu["dark"]) < brightness(menu["light"]) and contrast(menu["light"], menu["text"]) >= 7
+    assert read("logo.svg").count('<rect width="64" height="64" rx="14" fill="#0E1A2B"/>') == 1
+
+
+def test_the_typeface_comes_with_box_beacon_and_with_its_licence():
+    fonts = STATIC / "fonts"
+    asked_for = set(re.findall(r'url\("fonts/([^"]+)"\)', read("style.css")))
+    assert asked_for == {f.name for f in fonts.glob("*.woff2")} and len(asked_for) == 4
+    assert asked_for == set(re.findall(r'rel="preload" href="/static/fonts/([^"]+)"', read("index.html")))
+    for name in asked_for:
+        assert (fonts / name).read_bytes()[:4] == b"wOF2", name  # how every file of this kind starts
+    licence = (fonts / "OFL.txt").read_text(encoding="utf-8")
+    assert "Chakra Petch" in licence and "SIL OPEN FONT LICENSE Version 1.1" in licence
+
+
 def test_every_entry_in_the_menu_opens_a_page():
     pages = set(re.findall(r"^PAGES\.(\w+) = ", "\n".join(read(name) for name in SCRIPTS), re.M)) | set(AREAS)
     linked = {link.split("/")[0] for name in SCRIPTS for link in re.findall(r'href="#([a-z]+(?:/[a-z]+)?)"', read(name))}
-    linked |= set(re.findall(r'entry\("([a-z]+)"', read("app.js")))
+    linked |= set(re.findall(r'(?:entry|group)\("([a-z]+)"', read("app.js")))
     assert {"overview", "issues", "maintenance", "new", "certificates", "cloud", "settings"} <= linked
     assert linked <= pages, linked - pages
+
+
+def test_the_menu_folds_every_area_the_same_way():
+    script, css = read("app.js"), read("style.css")
+    assert "state.areas.map((a) => group(" in script and 'group("cloud"' in script  # areas and Cloud are made by the same few lines
+    assert 'class="tabs"' not in script  # an area's types are in the menu, and only there
+    # Folded away has to mean out of reach too, or the keyboard would stop at things nobody can see.
+    folded = re.search(r"^\.under \{(.*?)\}", css, re.M)[1]
+    assert "visibility: hidden" in folded and "0fr" in folded and "transition" in folded
+    assert re.search(r"prefers-reduced-motion: reduce\) \{.*\.under \{ transition: none", css)
 
 
 def test_every_form_does_something_when_it_is_sent():

@@ -7,6 +7,7 @@ answers the local network and never Cloudflare, its address has a secret part
 that can be replaced, and it shows names and colours only.
 """
 
+import re
 import socket
 
 import httpx
@@ -76,6 +77,18 @@ def test_wall_page_opens_with_the_right_address_on_site():
         assert wall.get("/wall/s3cret-part/wall.js").status_code == 200
         assert wall.get("/wall/s3cret-part/circle.js").status_code == 200
         assert wall.get("/wall/s3cret-part/logo.svg").status_code == 200
+
+
+def test_everything_the_wall_page_asks_for_is_there_and_nothing_else_is():
+    with wall_client() as wall:
+        page, style = wall.get("/wall/s3cret-part/").text, wall.get("/wall/s3cret-part/wall.css").text
+        wanted = set(re.findall(r'(?:src|href)="([^"]+)"', page)) | set(re.findall(r'url\("([^"]+)"\)', style))
+        assert {"wall.js", "circle.js", "wall.css", "logo.svg", "chakra-petch-400.woff2", "chakra-petch-700.woff2"} == wanted
+        for name in wanted:
+            assert wall.get(f"/wall/s3cret-part/{name}").status_code == 200, name
+            assert wall.get(f"/wall/wrong/{name}").status_code == 404, name
+        for name in ("app.js", "style.css", "OFL.txt", "fonts/OFL.txt", "chakra-petch-500.woff2"):
+            assert wall.get(f"/wall/s3cret-part/{name}").status_code == 404, name
 
 
 def test_wrong_address_or_off_finds_nothing():

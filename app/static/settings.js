@@ -428,11 +428,11 @@ async function changeConnection(kind, method, url, body) {
       return;
     }
     lastSettings = answer;
-    const tab = kind === "unifi" ? "Network" : "Software";
+    const area = kind === "unifi" ? "Network" : "Software";
     const done = method === "DELETE"
       ? `${pill("ok", "Cleared")} Everything saved here, key included, has been forgotten.${
           answer[kind].from_config.length ? " The config.yaml settings are being used again." : ""}`
-      : `${pill("ok", "Saved")} Watching it now. It appears in ${tab} within a minute; a wrong address or key shows there in red.`;
+      : `${pill("ok", "Saved")} Watching it now. It appears in ${area} within a minute; a wrong address or key shows there in red.`;
     showConnection(kind, answer, done);
     refresh();
   } catch (err) {

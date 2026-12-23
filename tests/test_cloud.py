@@ -128,6 +128,38 @@ def test_older_agreements_and_a_busy_azure(setup):
     assert cloud.costs_view("", "", NOW)["total"] == pytest.approx(22 * 6.5)
 
 
+def test_an_azure_that_is_asked_too_often_is_left_alone(setup):
+    fake, settings, cloud = setup
+    conn = settings.save_cloud(AZURE)
+    asked = lambda: sum("CostManagement" in path for _, path, _ in fake.asked)  # noqa: E731
+    fake.costs_busy = True
+    check(cloud)
+    note, = cloud.costs_view("", "", NOW)["notes"]
+    assert "nothing for you to do" in note["text"] and not note["bad"] and note["again"] == NOW + 300
+    assert cloud.status(conn)["costs_waiting"] == NOW + 300 and cloud.storage_view(NOW)["rows"], "the sizes came all the same"
+    # Pressing the button again doesn't ask again: that would only make it worse.
+    so_far = asked()
+    check(cloud, NOW + 60, costs_now=True)
+    check(cloud, NOW + 299)
+    assert asked() == so_far
+    check(cloud, NOW + 300)
+    assert asked() > so_far and cloud.status(conn)["costs_waiting"] == NOW + 300 + 600  # longer each time
+    # Three hours of it is worth telling someone about.
+    assert cloud.problems(NOW + HOUR)[0] == [] and "limits how often" in cloud.problems(NOW + 3 * HOUR)[0][0][3]
+    fake.costs_busy = False
+    check(cloud, NOW + 900)
+    assert cloud.status(conn)["costs_waiting"] == 0 and cloud.costs_view("", "", NOW + 900)["notes"] == []
+    assert cloud.costs_view("", "", NOW + 900)["total"] == pytest.approx(22 * 6.5)
+
+
+def test_a_failure_kept_by_an_older_version_is_tried_again_at_once(setup):
+    fake, settings, cloud = setup
+    conn = settings.save_cloud({**AZURE, "storage": False})
+    cloud._remember(conn["id"], {"costs_tried": NOW - 60, "costs_problem": "Azure is asking us to slow down. It will be tried again.", "costs_since": NOW - 60})
+    check(cloud)
+    assert cloud.status(conn)["costs_problem"] == "" and cloud.status(conn)["costs_ok"] == NOW
+
+
 # ------------------------------------------------------------------ AWS
 def test_aws_sizes_and_costs(setup):
     fake, settings, cloud = setup

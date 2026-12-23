@@ -300,7 +300,7 @@ Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *
 
 ## Using the dashboard
 
-The menu down the left has the **Overview**, a page for each area, **Cloud**, and the pages for dealing with problems. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
+The menu down the left has the **Overview**, a page for each area, **Cloud**, and the pages for dealing with problems. Press an area and the types you have slide open under it, with **All** at the top. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
 
 | Area | Types inside it |
 |---|---|
@@ -318,7 +318,7 @@ The menu down the left has the **Overview**, a page for each area, **Cloud**, an
 - **Last 24 hours**: a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK.
 - **Recent changes**.
 
-**An area** is one list, worst first, with a tab for each type you have. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem.
+**An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem.
 
 **A device's page** opens when you press it anywhere. It has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone.
 
@@ -441,6 +441,8 @@ Cloud storage and costs are part of the paid edition.
 3. In **Settings → Cloud**, press **Azure**, paste the tenant ID, application ID and secret, and press **Save and check**. It says straight away if a role is missing. A new role can take 10 minutes to start working.
 
 Sizes are for blobs. File shares, queues and tables aren't counted.
+
+**Costs: waiting?** Azure only answers a few questions about costs a minute. If it says it has had enough, Box Beacon leaves it alone and asks again by itself, after 5 minutes at first and an hour at most. Settings shows when. Pressing **Save and check** doesn't hurry it.
 
 ### AWS
 
@@ -647,7 +649,7 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.0.0        # the version you want
+git checkout v2.1.0        # the version you want
 docker compose up -d --build
 ```
 

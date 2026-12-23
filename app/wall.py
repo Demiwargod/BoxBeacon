@@ -27,7 +27,8 @@ What it does:
     Routes on this port (nothing else is served here):
         GET /wall/<secret>/         the page (without the last / it is sent there)
         GET /wall/<secret>/state    what the page shows (JSON, names and colours only)
-        GET /wall/<secret>/circle.js, wall.js, wall.css, logo.svg   the page's own files
+        GET /wall/<secret>/circle.js, wall.js, wall.css, logo.svg   the page's own files,
+                                                                    and its typeface
 
 What uses it: app/main.py starts and stops it, and gives it what to show.
 What it needs: app/port_listener.py to open its port.
@@ -50,7 +51,15 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from .port_listener import PortListener
 
 STATIC = Path(__file__).parent / "static"
-FILES = {"circle.js": "text/javascript", "wall.js": "text/javascript", "wall.css": "text/css", "logo.svg": "image/svg+xml"}
+# The only files this port ever serves: the name asked for, where it is, and what kind of file it is.
+FILES = {
+    "circle.js": ("circle.js", "text/javascript"),
+    "wall.js": ("wall.js", "text/javascript"),
+    "wall.css": ("wall.css", "text/css"),
+    "logo.svg": ("logo.svg", "image/svg+xml"),
+    "chakra-petch-400.woff2": ("fonts/chakra-petch-400.woff2", "font/woff2"),
+    "chakra-petch-700.woff2": ("fonts/chakra-petch-700.woff2", "font/woff2"),
+}
 SCREENS_KEPT_SECONDS = 24 * 3600  # Settings lists the screens seen in the last day
 MAX_SCREENS = 50
 MAX_FRAME_HOSTS = 10
@@ -256,10 +265,11 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
 
     @api.get("/wall/{secret}/{name}")
     async def file(secret: str, name: str):
-        """The page's own script, styles and logo."""
+        """The page's own script, styles, logo and typeface."""
         if not allowed(secret) or name not in FILES:
             return Response(status_code=404)
-        return FileResponse(STATIC / name, media_type=FILES[name])
+        path, kind = FILES[name]
+        return FileResponse(STATIC / path, media_type=kind)
 
     return api
 

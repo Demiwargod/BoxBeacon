@@ -36,6 +36,8 @@ KINDS = {"azure": Azure, "aws": Aws}
 KIND_NAMES = {"azure": "Azure", "aws": "AWS"}
 STORAGE_EVERY = 3600       # ask for sizes once an hour
 AFTER_A_FAILURE = 900      # and a quarter of an hour after one that failed
+COSTS_AFTER_A_FAILURE = 3600
+BUSY_WAITS = (300, 600, 1200, 2400, 3600)  # when a cloud says it's asked too often: longer each time, the last is repeated
 AWS_NEXT_DAY = 20 * 3600   # once AWS has given a new day's sizes, the next is at least this far off
 COSTS_AT = 2               # the hour costs are read, by the clock where Box Beacon runs
 TELL_AFTER = 3 * 3600      # how long a cloud may be silent before it's a problem worth an alert
@@ -104,8 +106,9 @@ class Cloud:
     def about(self, conn_id: str) -> dict:
         """What's remembered about a connection: when each part was last read, and any problem."""
         row = self.db.execute("SELECT about FROM cloud_state WHERE conn = ?", (conn_id,)).fetchone()
-        blank = {"storage_tried": 0, "storage_ok": 0, "storage_problem": "", "storage_since": 0, "storage_note": "", "storage_new": 0,
-                 "costs_tried": 0, "costs_ok": 0, "costs_problem": "", "costs_since": 0, "costs_note": "", "currency": "", "place_costs": {}}
+        # After a failure, `again` is when to have another go, and `busy` how many times running the cloud said it was asked too often.
+        blank = {"storage_new": 0, "currency": "", "place_costs": {}, **{f"{part}_{name}": nothing for part in ("storage", "costs") for name, nothing in
+                 (("tried", 0), ("ok", 0), ("problem", ""), ("since", 0), ("note", ""), ("again", 0), ("busy", 0))}}
         return {**blank, **(json.loads(row[0]) if row else {})}
 
     def _remember(self, conn_id: str, about: dict) -> None:
@@ -126,15 +129,27 @@ class Cloud:
             return False
         about = self.about(conn["id"])
         if about["storage_problem"]:
-            return now - about["storage_tried"] >= AFTER_A_FAILURE
+            return now >= about["storage_again"]
         if conn["kind"] == "aws" and now - about["storage_new"] < AWS_NEXT_DAY:
             return False
         return now - about["storage_tried"] >= STORAGE_EVERY - 30  # the loop looks once a minute, so don't miss by seconds
 
     def costs_due(self, conn: dict, now: float) -> bool:
-        """Is it time to ask for costs? Once a day, and if that failed, again an hour later."""
+        """Is it time to ask for costs? Once a day, and if that failed, again an hour later, or sooner if the cloud was only busy."""
         about = self.about(conn["id"])
-        return bool(conn["costs"]) and about["costs_ok"] < last_reading_time(now) and now - about["costs_tried"] >= 3600
+        return bool(conn["costs"]) and about["costs_ok"] < last_reading_time(now) and now >= about["costs_again"]
+
+    def _must_wait(self, conn: dict, part: str, now: float) -> bool:
+        """True while a cloud wants to be left alone. Asking anyway, because someone pressed a button, would only make it longer."""
+        about = self.about(conn["id"])
+        return bool(about[f"{part}_busy"]) and now < about[f"{part}_again"]
+
+    @staticmethod
+    def _failed(about: dict, part: str, words: str, now: float, wait: float = 0) -> None:
+        """Note that sizes or costs couldn't be read, and when to have another go. `wait` is what a busy cloud asked for."""
+        busy = about[f"{part}_busy"] + 1 if wait else 0
+        pause = max(wait, BUSY_WAITS[min(busy, len(BUSY_WAITS)) - 1]) if wait else AFTER_A_FAILURE if part == "storage" else COSTS_AFTER_A_FAILURE
+        about.update({f"{part}_problem": words, f"{part}_since": about[f"{part}_since"] or now, f"{part}_again": now + pause, f"{part}_busy": busy})
 
     async def check(self, now: float | None = None, only: str = "", storage_now: bool = False, costs_now: bool = False) -> None:
         """Ask every connection for whatever is due. `only` picks one; the last two ask whether it's due or not."""
@@ -142,8 +157,8 @@ class Cloud:
         for conn in list(self.connections()):  # a copy: one may be added or removed while another is being asked
             if (only and conn["id"] != only) or conn["id"] in self.busy or not self._still_there(conn):
                 continue
-            storage = conn["storage"] and (storage_now or self.storage_due(conn, at))
-            costs = conn["costs"] and (costs_now or self.costs_due(conn, at))
+            storage = conn["storage"] and (storage_now and not self._must_wait(conn, "storage", at) or self.storage_due(conn, at))
+            costs = conn["costs"] and (costs_now and not self._must_wait(conn, "costs", at) or self.costs_due(conn, at))
             if not storage and not costs:
                 continue
             self.busy.add(conn["id"])
@@ -173,14 +188,14 @@ class Cloud:
             if not self._still_there(conn):
                 return
         except CloudProblem as problem:
-            about.update(storage_problem=str(problem), storage_since=about["storage_since"] or now)
+            self._failed(about, "storage", str(problem), now, problem.wait)
         except Exception as problem:  # an answer in a shape nobody expected mustn't stop the other connections
             print(f"[cloud] {conn['name']}: {type(problem).__name__}: {problem}")
-            about.update(storage_problem=f"{KIND_NAMES[conn['kind']]} gave an answer Box Beacon didn't understand.", storage_since=about["storage_since"] or now)
+            self._failed(about, "storage", f"{KIND_NAMES[conn['kind']]} gave an answer Box Beacon didn't understand.", now)
         else:
             if self._keep_places(conn["id"], places):
                 about["storage_new"] = now
-            about.update(storage_ok=now, storage_problem="", storage_since=0, storage_note=note)
+            about.update(storage_ok=now, storage_problem="", storage_since=0, storage_busy=0, storage_note=note)
         if self._still_there(conn):
             self._remember(conn["id"], about)
 
@@ -213,13 +228,13 @@ class Cloud:
             if not self._still_there(conn):
                 return
         except CloudProblem as problem:
-            about.update(costs_problem=str(problem), costs_since=about["costs_since"] or now)
+            self._failed(about, "costs", str(problem), now, problem.wait)
         except Exception as problem:
             print(f"[cloud] {conn['name']}: {type(problem).__name__}: {problem}")
-            about.update(costs_problem=f"{KIND_NAMES[conn['kind']]} gave an answer Box Beacon didn't understand.", costs_since=about["costs_since"] or now)
+            self._failed(about, "costs", f"{KIND_NAMES[conn['kind']]} gave an answer Box Beacon didn't understand.", now)
         else:
             self._keep_costs(conn["id"], costs, int(month.replace("-", "")) * 100 + 1)
-            about.update(costs_ok=now, costs_problem="", costs_since=0, costs_note=costs.note, currency=costs.currency or about["currency"],
+            about.update(costs_ok=now, costs_problem="", costs_since=0, costs_busy=0, costs_again=0, costs_note=costs.note, currency=costs.currency or about["currency"],
                          place_costs=costs.places)
         if self._still_there(conn):
             self._remember(conn["id"], about)
@@ -249,13 +264,11 @@ class Cloud:
                 continue
             about = self.about(conn["id"])
             asked.append(about["storage_ok"])
-            later = [about["storage_tried"] + (AFTER_A_FAILURE if about["storage_problem"] else STORAGE_EVERY)]
+            later = [about["storage_again"] if about["storage_problem"] else about["storage_tried"] + STORAGE_EVERY]
             if conn["kind"] == "aws" and not about["storage_problem"]:
                 later.append(about["storage_new"] + AWS_NEXT_DAY)
             following.append(max(later))
-            for text, bad in ((about["storage_problem"], True), (about["storage_note"], False)):
-                if text:
-                    notes.append({"name": conn["name"], "text": text, "bad": bad})
+            notes += self._notes(conn, about, "storage")
             history: dict[str, list] = {}
             for key, day, size, tiers, files in self.db.execute(
                     "SELECT key, day, bytes, tiers, files FROM cloud_sizes WHERE conn = ? AND day >= ? ORDER BY day", (conn["id"], day_of(now - 30 * DAY))):
@@ -330,8 +343,18 @@ class Cloud:
             "finished": ahead["finished"] % 100 if month_of(ahead["finished"]) == month else 0,
             "total": totals.get(first // 100, 0), "heading": ahead["heading"] if month == this_month else None, "services": services,
             "budget": sum(budgets) if budgets and all(budgets) else None, "updated": read_at or None, "next": next_reading_time(now), "busy": bool(self.busy),
-            "notes": [{"name": conn["name"], "text": about[key], "bad": key == "costs_problem"} for conn, about in used
-                      for key in ("costs_problem", "costs_note") if about[key]]}
+            "notes": [note for conn, about in used for note in self._notes(conn, about, "costs")]}
+
+    @staticmethod
+    def _waiting(about: dict, part: str) -> float:
+        """When a cloud that was only busy is asked again. 0 if that isn't what's happening."""
+        return about[f"{part}_again"] if about[f"{part}_problem"] and about[f"{part}_busy"] else 0
+
+    def _notes(self, conn: dict, about: dict, part: str) -> list[dict]:
+        """What people should know about how reading sizes or costs is going. A cloud that's only busy isn't bad news."""
+        waiting = self._waiting(about, part)
+        return [{"name": conn["name"], "text": about[f"{part}_{kind}"], "bad": kind == "problem" and not waiting, "again": waiting if kind == "problem" else 0}
+                for kind in ("problem", "note") if about[f"{part}_{kind}"]]
 
     # ------------------------------------------------------------------ Settings, and problems
     def status(self, conn: dict) -> dict:
@@ -339,6 +362,7 @@ class Cloud:
         about = self.about(conn["id"])
         places = self.db.execute("SELECT COUNT(*) FROM cloud_places WHERE conn = ?", (conn["id"],)).fetchone()[0]
         return {"places": places, "busy": conn["id"] in self.busy, "currency": about["currency"],
+                "storage_waiting": self._waiting(about, "storage"), "costs_waiting": self._waiting(about, "costs"),
                 **{name: about[name] for name in ("storage_ok", "storage_problem", "storage_note", "costs_ok", "costs_problem", "costs_note")}}
 
     def problems(self, now: float | None = None) -> tuple[list[tuple], set[str]]:

@@ -33,7 +33,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from .cloud_common import CloudProblem, Costs, Place, all_of, day_of, day_starts, json_of, some_of
+from .cloud_common import CloudProblem, Costs, Place, all_of, asked_too_often, day_of, day_starts, json_of, some_of
 
 AT_ONCE = 5
 MAX_PLACES = 500
@@ -128,7 +128,7 @@ class Aws:
             extra = " Also check Account → IAM user and role access to Billing information is switched on." if service == "ce" else ""
             raise CloudProblem(f"AWS said no ({code}). Add {permission} to the user's policy in IAM.{extra}", refused=True)
         if answer.status_code == 429 or "Throttl" in code or code == "LimitExceededException":
-            raise CloudProblem("AWS is asking us to slow down. It will be tried again.")
+            raise asked_too_often("AWS")
         raise CloudProblem(f"AWS couldn't answer ({code}). It will be tried again.")
 
     async def cloudwatch(self, region: str, action: str, values: dict) -> ElementTree.Element:
