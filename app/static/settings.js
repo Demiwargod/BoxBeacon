@@ -160,7 +160,7 @@ function drawEmail(message = "") {
     <h3>What they look like</h3>
     <div class="choices"><div class="mail"><b style="background:#fbe9e8;color:#a82722">Down: Core switch</b><p>Not answering since 14:02. 6 behind it can't be reached either: Backup NAS, File server, Main NAS, Office AP, Reception AP, Warehouse AP.</p></div>
       <div class="mail"><b style="background:#e3f2e9;color:#1d6439">Back: Core switch</b><p>Back to normal at 14:26, after 24 minutes. 6 behind it are back too.</p></div></div>
-    <p class="note">When a switch or router fails, everything behind it goes in the same email. UniFi says what's connected to what; for anything else, choose Connected through on the device's page.</p>`;
+    <p class="note">When a switch or router fails, everything behind it goes in the same email. The <a href="#map">Map</a> knows what's plugged into what. If it has something wrong, move it there.</p>`;
 }
 /** What's typed in the form now, for saving or for switching between the two ways of sending. */
 function emailTyped(form) {
@@ -177,7 +177,7 @@ FORMS.email = async (form) => {
 // ------------------------------------------------------------------ Users and roles
 let folk = null; // the latest answer from /api/users
 const ROLE_CAN = [["See every page, graph and issue", 1, 1, 1], ["Comment on issues, take them and resolve them", 1, 1, 0], ["Mute alerts, up to 8 hours", 1, 1, 0],
-  ["Plan maintenance", 1, 1, 0], ["Add or remove devices and websites", 1, 0, 0], ["Settings, users, email and history", 1, 0, 0]];
+  ["Plan downtime, and skip updates", 1, 1, 0], ["Add or remove devices and websites", 1, 0, 0], ["Settings, users, email and history", 1, 0, 0]];
 
 /** Fetch and draw the list of people. */
 async function loadUsers() {

@@ -101,8 +101,8 @@ def test_choose_a_type_and_add_a_rule(client, auth):
 @pytest.mark.parametrize("name, short", [
     ("NAS1", "NAS1"),                 # short enough already
     ("Main office PC", "MO PC"),      # initials, with well-known words kept whole
-    ("BarNAS 1", "BNAS1"),
-    ("BarNAS1", "BNAS1"),             # split where small letters meet capitals and digits
+    ("LabNAS 1", "LNAS1"),
+    ("LabNAS1", "LNAS1"),             # split where small letters meet capitals and digits
     ("File server", "FS"),
     ("Warehouse AP", "W AP"),
     ("NAS10 Backup", "NAS10"),

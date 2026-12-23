@@ -334,6 +334,16 @@ def main() -> None:
     labels = [g["label"] for g in page["gauges"]]
     check("processor, memory and a disk are on it", "CPU" in labels and "Memory" in labels and any(name.startswith("Disk") for name in labels), labels)
 
+    waiting = [r for r in SITE.ask("GET", "/api/patches")["rows"] if r["device"] == page["id"]]
+    say(json.dumps([[r["why"], r["title"], r["now"], r["names"][:5], r["source"]] for r in waiting]))
+    check("it says which updates are waiting, or that it can't", waiting and "old" not in waiting[0]["title"], waiting)
+    if SYSTEM == "linux":  # GitHub's Windows and Mac machines have their own update services switched off
+        check("and Linux knows", waiting[0]["source"] == "Its agent asked the system", waiting)
+    if SYSTEM == "windows":  # what the agent kept, and what Windows says when it's asked directly
+        say((FOLDER / "updates.json").read_text(encoding="utf-8-sig", errors="replace")[:1500])
+        say(run("powershell", "-NoProfile", "-Command", "(New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastSearchSuccessDate; $s = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); "
+                "$s.QueryHistory(0, 3) | ForEach-Object { \"$($_.Date) $($_.Title)\" }", wrong_is_fine=True).strip()[:900])
+
     say("---- 3. Saying only what's new")
     if SYSTEM == "linux":
         run("sudo", "bash", "-c", "echo BOXBEACON_INTERVAL=10 >> /etc/boxbeacon-agent.env && systemctl restart boxbeacon-agent")

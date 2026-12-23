@@ -117,6 +117,7 @@ class QNAPCollector(Collector):
 
         up = system.get("uptime", {})
         fw = system.get("firmware", {})
+        dev.updates = [{"name": "Firmware", "new": str(data["firmware_update"]), "now": str(fw.get("version") or "")}] if data["firmware_update"] else []
         sysinfo = system.get("system", {})
         dev.info = {
             k: str(v) for k, v in {

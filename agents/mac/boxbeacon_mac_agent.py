@@ -4,7 +4,8 @@ Box Beacon agent for Mac.
 
 What it does:
     Once a minute it reads how the Mac is doing (processor, memory, disks and
-    their health, battery, network, time since start-up). It sends everything
+    their health, battery, network, time since start-up, updates waiting to be
+    installed). It sends everything
     to your Box Beacon once, over an encrypted connection, and from then on
     only speaks when something has changed, or every couple of minutes to say
     it's still there. Whatever it doesn't mention is as it was.
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import hashlib
 import json
 import os
@@ -54,11 +56,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.2.0"
 FOLDER = Path("/Library/Application Support/BoxBeacon")
 JOB = Path("/Library/LaunchDaemons/com.demiwargods.boxbeacon.plist")
 JOB_NAME = "com.demiwargods.boxbeacon"
 LOG = Path("/Library/Logs/BoxBeacon.log")
+UPDATES = Path("/Library/Preferences/com.apple.SoftwareUpdate.plist")  # where macOS notes what its own check for updates found
 GB = 1024 ** 3
 
 
@@ -91,7 +94,7 @@ def safely(read, otherwise=None):
     """A reading, or `otherwise` if this Mac gives an odd answer: that mustn't lose the rest of the report."""
     try:
         return read()
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError):
         return otherwise
 
 
@@ -174,6 +177,20 @@ def network(ports_output: str, counters_output: str) -> list[dict]:
     return out
 
 
+def updates_waiting(notes: dict) -> dict:
+    """The updates macOS has found but not installed, and when it last looked.
+
+    This only reads what macOS has already noted down. It never looks for, downloads or installs anything.
+    """
+    found = []
+    for update in notes.get("RecommendedUpdates") or []:
+        if isinstance(update, dict):
+            name, version = str(update.get("Display Name") or update.get("Identifier") or "An update"), str(update.get("Display Version") or "")
+            found.append({"name": (name if version in name else f"{name} {version}")[:120], "security": "security" in name.lower()})
+    looked = next((notes[k] for k in ("LastSuccessfulDate", "LastFullSuccessfulDate") if notes.get(k)), None)
+    return {"by": "macos", "looked": calendar.timegm(looked.utctimetuple()) if looked else None, "count": len(found), "security": sum(u["security"] for u in found), "names": found[:20]}
+
+
 def address(server: str) -> str | None:
     """This Mac's address on the network, as seen on the way to Box Beacon."""
     host = server.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0]
@@ -202,6 +219,7 @@ def build_report(server: str, folder: Path = FOLDER) -> dict:
         "disks": safely(drives, []),
         "battery": safely(lambda: battery(run_plist("ioreg", "-r", "-c", "AppleSmartBattery", "-a"))),
         "network": safely(lambda: network(run("networksetup", "-listallhardwareports"), run("netstat", "-ibn")), []),
+        "updates": safely(lambda: updates_waiting(plistlib.loads(UPDATES.read_bytes()))),
     }
 
 
@@ -209,7 +227,7 @@ def build_report(server: str, folder: Path = FOLDER) -> dict:
 HIGH, A_LOT = 70, 10      # a number this high that has moved this much is worth saying at once
 FULL_EVERY = 3600         # everything is sent once an hour anyway, in case something was missed
 # These change all the time and never matter much, so they go along with the next message.
-CAN_WAIT = {"uptime_s", "charge_percent", "errors"}
+CAN_WAIT = {"uptime_s", "charge_percent", "errors", "looked"}
 
 
 def readings(value, name: str = "") -> dict:

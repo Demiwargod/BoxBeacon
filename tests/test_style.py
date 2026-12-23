@@ -14,7 +14,7 @@ from pathlib import Path
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("app.js", "pages.js", "settings.js", "cloud.js")
+SCRIPTS = ("app.js", "pages.js", "network.js", "patches.js", "settings.js", "cloud.js")
 
 
 def read(name: str) -> str:
@@ -85,7 +85,10 @@ def test_the_typeface_comes_with_box_beacon_and_with_its_licence():
 
 
 def test_every_entry_in_the_menu_opens_a_page():
-    pages = set(re.findall(r"^PAGES\.(\w+) = ", "\n".join(read(name) for name in SCRIPTS), re.M)) | set(AREAS)
+    pages = set(re.findall(r"^PAGES\.(\w+) = ", "\n".join(read(name) for name in SCRIPTS), re.M))
+    inside = dict(re.findall(r'"([a-z]+/[a-z]*)": "(\w+)"', re.search(r"const INSIDE = \{.*\}", read("app.js"))[0]))
+    assert set(inside.values()) <= pages, "an address that leads to a page that isn't there"
+    pages |= set(AREAS) | {address[:-1] for address in inside if address.endswith("/")}
     linked = {link.split("/")[0] for name in SCRIPTS for link in re.findall(r'href="#([a-z]+(?:/[a-z]+)?)"', read(name))}
     linked |= set(re.findall(r'(?:entry|group)\("([a-z]+)"', read("app.js")))
     assert {"overview", "issues", "maintenance", "new", "certificates", "cloud", "settings"} <= linked

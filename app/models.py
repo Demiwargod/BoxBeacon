@@ -116,6 +116,8 @@ class Device:
     last_seen: float = field(default_factory=time.time)
     removable: bool = False       # agents can be "forgotten" from the UI
     behind: str = ""              # the id of the device it's connected through, when a collector knows
+    behind_port: str = ""         # and the port there
+    updates: list | None = None   # newer versions waiting, [{"name", "new", "now"}]. None when it can't say
 
     @property
     def status(self) -> Status:

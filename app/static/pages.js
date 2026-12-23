@@ -1,7 +1,7 @@
 /*
   Box Beacon dashboard - the pages for dealing with problems.
 
-  What it does: Issues (the small help desk), Maintenance (planned work and
+  What it does: Issues (the small help desk), Downtime (planned work and
   mutes), New devices (what the network scan found, and how to add it) and
   Certificates (how long each website's has left).
   What uses it: app/static/index.html, after app.js. Each page adds itself to
@@ -109,7 +109,7 @@ async function issueDo(what, body, done) {
   loadPage();
 }
 
-// ------------------------------------------------------------------ Maintenance
+// ------------------------------------------------------------------ Maintenance, Downtime
 let plan = null; // the latest answer from /api/maintenance
 // Each window's colours in the week: [background, ink]. Decoration only: every block has its name on it.
 const SHADES = [["#dbe6fa", "#1f4fae"], ["#e6dffa", "#5230b0"], ["#fbe3a4", "#6b4900"], ["#d9efe2", "#1d6439"], ["#f9dcd9", "#a82722"], ["#d6ecf2", "#1b5566"]];
@@ -137,18 +137,18 @@ function weekView() {
 /** A window's colours: by its place in the list, so they stay the same from day to day. */
 const shade = (id) => SHADES[[...plan.windows].map((w) => w.id).sort().indexOf(id) % SHADES.length];
 
-PAGES.maintenance = {
+PAGES.downtime = {
   async load() { plan = await ask("GET", "/api/maintenance"); },
   /** The week, what's planned, what's muted, and a quick way to mute something. */
   draw() {
-    const button = can.change ? `<button type="button" class="btn primary" data-plan="">Plan maintenance</button>` : "";
-    const head = `<header class="head"><div><h1>Maintenance</h1><p>Planned work and mutes. Checks carry on; only the alerts stop.</p></div>${button}</header>`;
+    const button = can.change ? `<button type="button" class="btn primary" data-plan="">Plan downtime</button>` : "";
+    const head = `<header class="head"><div><h1>Downtime</h1><p>Planned work and mutes. Checks carry on; only the alerts stop.</p></div>${button}</header>`;
     if (!plan) return `${head}<p class="empty">Loading…</p>`;
     const rows = plan.windows.map((w) => `<tr><th scope="row"><i class="swatch" style="background:${shade(w.id)[0]}"></i>${esc(w.name)}</th><td>${esc(w.covers.join(", "))}</td><td>${esc(w.when)}</td>
         <td class="nowrap">${w.on_until ? pill("info", `On until ${until(w.on_until)}`) : w.next ? new Date(w.next * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : "Finished"}</td>
         <td class="r">${can.change ? `<button type="button" class="text" data-plan="${esc(w.id)}" aria-label="Change ${esc(w.name)}">Change</button>` : ""}</td></tr>`).join("");
     const planned = rows ? `<div class="scroll"><table style="min-width:680px"><thead><tr><th scope="col">Name</th><th scope="col">Covers</th><th scope="col">When</th><th scope="col">Next</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : `<p class="empty">Nothing planned. ${can.change ? "Press Plan maintenance to add backups, updates or anything else that would set off alerts." : ""}</p>`;
+      : `<p class="empty">Nothing planned. ${can.change ? "Press Plan downtime to add backups, updates or anything else that would set off alerts." : ""}</p>`;
     const mutes = plan.mutes.map((m) => `<tr><th scope="row">${esc(m.name)}<span class="s">Muted by ${esc(m.who)} at ${clock(m.started)}${m.note ? `. “${esc(m.note)}”` : ""}</span></th><td class="nowrap"><b>until ${clock(m.until)}</b></td>
         <td class="r">${can.change ? `<button type="button" class="btn small" data-unmute="${m.id}">Unmute</button>` : ""}</td></tr>`).join("");
     const choose = `<optgroup label="Everything"><option value="all:">Everything</option></optgroup><optgroup label="Areas">${state.areas.map((a) => `<option value="area:${esc(a.key)}">All of ${esc(a.label)}</option>`).join("")}</optgroup>
@@ -175,13 +175,13 @@ FORMS.mute = async (form) => {
   loadPage();
 };
 
-/** The window for planning maintenance, or changing it. */
-function planWindow(id) {
-  const w = plan.windows.find((x) => x.id === id) || { name: "", repeat: "weekly", days: [1], start: "04:00", end: "06:00", targets: [], nth: 1, weekday: 0, date: "" };
+/** The window for planning downtime, or changing it. `start` fills in a new one, when it's planned from the Updates page. */
+function planWindow(id, start = null) {
+  const w = plan.windows.find((x) => x.id === id) || start || { name: "", repeat: "weekly", days: [1], start: "04:00", end: "06:00", targets: [], nth: 1, weekday: 0, date: "" };
   const has = (kind, target) => w.targets.some((t) => t.kind === kind && (kind === "all" || t.id === target));
   const tick = (kind, target, label) => `<label class="toggle"><input type="checkbox" name="target" value="${esc(`${kind}:${target}`)}" ${has(kind, target) ? "checked" : ""}> ${esc(label)}</label>`;
   const option = (value, label, now) => `<option value="${value}" ${String(now) === String(value) ? "selected" : ""}>${label}</option>`;
-  openWindow(id ? `Change ${w.name}` : "Plan maintenance", `<form class="form" data-form="plan"><input type="hidden" name="id" value="${esc(id || "")}">
+  openWindow(id ? `Change ${w.name}` : "Plan downtime", `<form class="form" data-form="plan"><input type="hidden" name="id" value="${esc(id || "")}">
     <label>Name<input type="text" name="name" maxlength="60" required value="${esc(w.name)}" placeholder="Windows updates"></label>
     <fieldset><legend>What it covers</legend><div class="targets">${tick("all", "", "Everything")}${state.areas.map((a) => tick("area", a.key, `All of ${a.label}`)).join("")}
       ${[...state.devices].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map((d) => tick("device", d.id, d.name)).join("")}</div></fieldset>
@@ -380,7 +380,7 @@ document.addEventListener("click", async (ev) => {
   const planned = on("plan");
   if (planned) { planWindow(planned.dataset.plan); return; }
   const gone = on("plan-remove");
-  if (gone && confirm("Remove this maintenance window?")) {
+  if (gone && confirm("Remove this planned downtime?")) {
     const answer = await tryTo("DELETE", `/api/maintenance/${encodeURIComponent(gone.dataset.planRemove)}`, null, "Removed");
     if (answer) { plan = answer; closeWindow(); render(); }
     return;

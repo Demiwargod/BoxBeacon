@@ -9,6 +9,37 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+### Added
+
+- **Switches of nearly any make.** Box Beacon finds the switches on your network and
+  shows the front of each one, with a labelled cable in every port that's in use.
+  Press a port for what's plugged in, its speed, power, VLANs, errors and traffic. It
+  uses SNMP, for looking only. **Find switches** says what to press on any that don't
+  answer yet, and simple ones that can't are added by hand.
+- **The Map.** Your whole network as a spider's web: what's plugged into what, worked
+  out from the switches and UniFi. When only you can know, it asks. Search it, press
+  anything for what's behind it, and move anything that's wrong.
+- **Updates**, under Maintenance: everything waiting to be updated on Windows PCs,
+  Macs, Raspberry Pis, Linux machines, UniFi, QNAP, Home Assistant and switches. It
+  puts security updates first and says how long each has waited and how to do it. Box
+  Beacon never installs anything.
+- The Windows, Mac, Raspberry Pi and Linux agents now say which updates their own
+  system has found. They only read the list that's already there. Agents from 2.0.0
+  onwards update themselves.
+- An alert when a port on a switch is getting errors, which is nearly always a bad
+  cable.
+
+### Changed
+
+- **Maintenance** now has two pages. **Downtime** is the one that was there before:
+  the next 7 days, planned work and mutes.
+- Planned downtime on a switch also covers everything behind it, but only for not
+  answering. A disk that fails on a server while its switch restarts still alerts.
+- Alerts use the Map to work out what a failed switch took with it, so one email
+  covers all of it, whatever make the switch is.
+
 ## [2.1.0] - 2026-12-23
 
 ### Changed

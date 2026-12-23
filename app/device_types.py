@@ -153,6 +153,10 @@ def known_type(device: Device) -> Sorted | None:
         return Sorted("connection", "UniFi internet health", True)
     if ident.endswith(":site"):
         return Sorted("app", "UniFi Network application", True)
+    if ident.startswith("switch:"):
+        return Sorted("switch", "It answers questions as a switch", True)
+    if ident.startswith("told:"):
+        return Sorted("switch", "You added it as a switch", True)
     category = device.category
     if category == "qnap":
         return Sorted("storage", "QNAP connection", True)
@@ -223,14 +227,14 @@ def short_name(name: str) -> str:
 
     Short names are kept as they are ("NAS1"). Longer ones become the first
     letter of each word, keeping well-known words (PC, NAS, UPS...) and numbers
-    whole: "Main office PC" -> "MO PC", "BarNAS 1" -> "BNAS1", "File server" -> "FS".
+    whole: "Main office PC" -> "MO PC", "LabNAS 1" -> "LNAS1", "File server" -> "FS".
     """
     text = re.sub(r"[^A-Za-z0-9 ._-]", " ", str(name or "")).strip()
     if not text:
         return "?"
     if len(text) <= SHORT_MAX:
         return text.upper()
-    # Split into words, and also where small letters meet capitals or digits: "BarNAS1" -> Bar NAS 1.
+    # Split into words, and also where small letters meet capitals or digits: "LabNAS1" -> Lab NAS 1.
     parts: list[str] = []
     for word in re.split(r"[\s._-]+", text):
         parts += re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", word)

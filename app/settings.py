@@ -8,7 +8,8 @@ What it does:
     screen (on or off, and the secret part of its address), sign-in on site
     (the local HTTPS address and Microsoft Entra), how much history to keep,
     email alerts, maintenance windows, websites whose certificates are checked,
-    the network scan, things watched by a simple check, and the Azure and AWS
+    the network scan, things watched by a simple check, switches and what's
+    plugged into what, updates to leave out, and the Azure and AWS
     accounts whose storage and costs are read. Anything set up
     here takes the place of the same kind of entry in config.yaml. Also what
     the updater last reported, and the "check now" / "update now" requests
@@ -76,10 +77,20 @@ DEFAULTS = {
     "certificates": {"sites": [], "amber": 14, "red": 3},  # the Certificates screen (app/certs.py)
     "scan": {"auto": False, "networks": []},  # the New devices screen (app/scan.py)
     "watch": {"checks": []},  # things added from New devices and watched by a simple check
-    "behind": {"set": {}},  # device id -> the device it's connected through, chosen on its page
+    # What's plugged into what, where a person has said so: device id -> the device it's connected through, and its port there.
+    "behind": {"set": {}, "ports": {}},
+    # Switches (app/switch_finder.py): the read-only name made up for them, other names to try, the ones that answer,
+    # the ones added by hand, and ports with several devices on them that aren't a hidden switch.
+    "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": []},
+    # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
+    "patches": {"skipped": {}, "looked": {}},
     "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
 }
 MAX_CHECKS = 200
+MAX_SWITCHES = 100
+SNMP_NAME = re.compile(r"^[!-~]{1,32}$")  # letters, numbers and signs, without spaces
+EASY_TO_READ = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0 and O, or 1, l and I
+PORT_SPEEDS = (10, 100, 1000, 2500, 5000, 10000, 25000, 40000, 100000)  # Mb/s
 MAX_CLOUDS = 20
 AWS_KEY = re.compile(r"^AKIA[A-Z0-9]{12,124}$")  # a long-term access key; ones starting ASIA only last a few hours
 
@@ -645,15 +656,20 @@ class Settings:
             self.save()
         return gone
 
-    def set_behind(self, device_id: str, parent: str, known: set[str]) -> None:
-        """Say which device this one is connected through, or "" for none."""
-        chosen = self.values["behind"]["set"]
-        if not parent:
-            chosen.pop(device_id, None)
-        elif parent == device_id or parent not in known:
+    # ------------------------------------------------------------ what's plugged into what
+    def set_behind(self, device_id: str, parent: str, known: set[str], port: str = "") -> None:
+        """Say which device this one is connected through, and on which of its ports if you know. "" to let Box Beacon work it out."""
+        chosen, ports, port = self.values["behind"]["set"], self.values["behind"]["ports"], str(port or "").strip()
+        if parent and (parent == device_id or parent not in known):
             raise ValueError("Choose a device from the list that it's connected through.")
-        else:
+        if not re.fullmatch(r"[\w/.-]{0,12}", port):
+            raise ValueError("The port is the number printed beside it, e.g. 23.")
+        ports.pop(device_id, None)
+        chosen.pop(device_id, None)
+        if parent:
             chosen[device_id] = parent
+            if port:
+                ports[device_id] = port
         self.save()
 
     def forget_behind(self, device_id: str) -> None:
@@ -661,8 +677,122 @@ class Settings:
         chosen = self.values["behind"]["set"]
         kept = {device: parent for device, parent in chosen.items() if device_id not in (device, parent)}
         if kept != chosen:
-            self.values["behind"]["set"] = kept
+            self.values["behind"] = {"set": kept, "ports": {d: p for d, p in self.values["behind"]["ports"].items() if d in kept}}
             self.save()
+
+    # ------------------------------------------------------------ switches
+    def snmp_name(self) -> str:
+        """The read-only name made up for your switches. It's made the first time it's needed."""
+        switches = self.values["switches"]
+        if not switches["snmp"]:
+            switches["snmp"] = "bb-" + "".join(secrets.choice(EASY_TO_READ) for _ in range(13))  # 16 in all: some switches allow no more than 20
+            self.save()
+        return switches["snmp"]
+
+    def set_snmp_names(self, name: str, also) -> None:
+        """Use your own read-only name, and any others your switches already have."""
+        also = also.split() if isinstance(also, str) else [str(n).strip() for n in also or []]
+        for given in [name := str(name or "").strip(), *also]:
+            if not SNMP_NAME.match(given):
+                raise ValueError("A read-only name is 1 to 32 letters, numbers and signs, without spaces.")
+        if len(also) > 5:
+            raise ValueError("That's more than 5 other names. Switches can share one, so use the same name on more of them.")
+        self.values["switches"].update(snmp=name, also=[n for n in dict.fromkeys(also) if n != name])
+        self.save()
+
+    def add_switch(self, ident: str, host: str, snmp: str) -> bool:
+        """Start watching a switch that answers. True if this changed anything."""
+        watch = self.values["switches"]["watch"]
+        old = next((s for s in watch if s["id"] == ident), None)
+        entry = {"id": ident, "host": host, "name": old["name"] if old else "", "snmp": snmp}
+        if entry == old or (old is None and len(watch) >= MAX_SWITCHES):
+            return False
+        watch[:] = [s for s in watch if s["id"] != ident and s["host"] != host] + [entry]
+        self.save()
+        return True
+
+    def rename_switch(self, ident: str, name: str) -> None:
+        """What you call a switch. "" goes back to the name it gives itself."""
+        entry = next((s for s in self.values["switches"]["watch"] if s["id"] == ident), None)
+        if entry is None:
+            raise ValueError("That switch isn't on the list any more.")
+        entry["name"] = self._short_text(name, "name", 60, needed=False)
+        self.save()
+
+    def remove_switch(self, ident: str) -> bool:
+        """Stop watching a switch, whether it answers or was added by hand. True if it was there."""
+        switches, before = self.values["switches"], len(self.values["switches"]["watch"]) + len(self.values["switches"]["told"])
+        for kind in ("watch", "told"):
+            switches[kind] = [s for s in switches[kind] if s["id"] != ident]
+        self.save()
+        return len(switches["watch"]) + len(switches["told"]) < before
+
+    @staticmethod
+    def _short_text(text, what: str, most: int, needed: bool = True) -> str:
+        """A name typed by a person: tidied, and not too long."""
+        text = " ".join(str(text or "").split())
+        if len(text) > most or re.search(r"[\x00-\x1f<>]", text) or (needed and not text):
+            raise ValueError(f"The {what} can be up to {most} characters." if text else f"Give it a {what}.")
+        return text
+
+    def save_told_switch(self, given: dict, ident: str = "") -> dict:
+        """Add a switch that can't be asked, or change what was said about one."""
+        told = self.values["switches"]["told"]
+        old = next((s for s in told if s["id"] == ident), None)
+        if ident and old is None:
+            raise ValueError("That switch isn't on the list any more.")
+
+        def count(name: str, words: str, least: int, most: int) -> int:
+            """A whole number of ports."""
+            text = str(given.get(name, "") if given.get(name) is not None else "").strip() or "0"
+            if not text.isdecimal() or not least <= int(text) <= most:
+                raise ValueError(f"{words} is a whole number from {least} to {most}.")
+            return int(text)
+
+        def speed(name: str) -> int:
+            """One of the speeds a port can have, in Mb/s."""
+            value = str(given.get(name) or 1000)
+            if value not in {str(s) for s in PORT_SPEEDS}:
+                raise ValueError("Choose a speed from the list.")
+            return int(value)
+
+        host = str(given.get("host") or "").strip()
+        if host and not HOST.match(host):
+            raise ValueError(f"'{host}' isn't an address. Use something like 192.168.1.30, or leave it empty.")
+        make, model = self._short_text(given.get("make"), "make", 40, needed=False), self._short_text(given.get("model"), "model", 40, needed=False)
+        entry = {"id": ident or "s-" + secrets.token_hex(4), "name": self._short_text(given.get("name") or f"{make} {model}", "name", 60), "make": make, "model": model,
+                 "ports": count("ports", "The number of ports", 1, 96), "speed": speed("speed"),
+                 "uplinks": count("uplinks", "The number of uplinks", 0, 16), "uplink_speed": speed("uplink_speed"), "poe": bool(given.get("poe")), "host": host}
+        if old is None and len(told) >= MAX_SWITCHES:
+            raise ValueError(f"You can add up to {MAX_SWITCHES} switches by hand.")
+        told[:] = [entry if s["id"] == ident else s for s in told] if old else [*told, entry]
+        self.save()
+        return entry
+
+    def not_a_switch(self, place: str) -> None:
+        """Several devices on this port ("switch id|port") are fine: there's no hidden switch there."""
+        places = self.values["switches"]["not_switches"]
+        if place not in places:
+            places[:] = [*places, place][-500:]
+            self.save()
+
+    # ------------------------------------------------------------ the Updates page
+    def skip_patch(self, key: str, skip: bool) -> None:
+        """Leave a line out until there's something newer, or bring it back. Only the newest 500 are kept."""
+        skipped = self.values["patches"]["skipped"]
+        skipped.pop(key, None)
+        if skip:
+            skipped[key] = time.time()
+        self.values["patches"]["skipped"] = dict(list(skipped.items())[-500:])
+        self.save()
+
+    def looked_at(self, device_id: str, looked: bool) -> None:
+        """A person has looked for updates on something that can't say for itself."""
+        when = self.values["patches"]["looked"]
+        when.pop(device_id, None)
+        if looked:
+            when[device_id] = time.time()
+        self.save()
 
     # ------------------------------------------------------------ cloud connections
     def save_cloud(self, given: dict) -> dict:
@@ -909,10 +1039,16 @@ class Settings:
             lines.append(f"- {cell(c['name'])} ({'Azure' if c['kind'] == 'azure' else 'AWS'}): reads {reads}, monthly budget {c['budget'] or 'none'}; {login}")
         if not self.values["cloud"]["connections"]:
             lines.append("Not set up.")
-        behind = self.values["behind"]["set"]
+        switches, behind, ports = self.values["switches"], self.values["behind"]["set"], self.values["behind"]["ports"]
+        if switches["watch"] or switches["told"]:
+            lines += ["", "## Switches", "", f"- Read-only name: {saved(bool(switches['snmp']))}{f", with {len(switches['also'])} more to try" if switches['also'] else ""}"]
+            lines += [f"- {cell(s['name'] or names.get('switch:' + s['id'], s['host']))}: {cell(s['host'])}, answers questions" for s in switches["watch"]]
+            lines += [f"- {cell(s['name'])}: {cell(' '.join(filter(None, (s['make'], s['model']))) or 'make not given')}, {s['ports']} ports at {s['speed']} Mb/s"
+                      + (f" and {s['uplinks']} uplinks at {s['uplink_speed']} Mb/s" if s["uplinks"] else "") + (", with PoE" if s["poe"] else "") + ", added by hand"
+                      for s in switches["told"]]
         if behind:
             lines += ["", "## Connected through", ""]
-            lines += [f"- {cell(names.get(d, d))}: {cell(names.get(p, p))}" for d, p in behind.items()]
+            lines += [f"- {cell(names.get(d, d))}: {cell(names.get(p, p))}" + (f", port {cell(ports[d])}" if d in ports else "") for d, p in behind.items()]
         return lines
 
     def connection_entries(self) -> list[tuple[str, dict]]:

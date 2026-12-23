@@ -213,8 +213,8 @@ def test_real_wall_port_answers_on_site_and_refuses_loopback(client, auth):
 
 # ------------------------------------------------------------------ showing it inside another page
 @pytest.mark.parametrize("typed, kept", [
-    ("192.168.10.101:8123", "192.168.10.101:8123"),
-    ("http://192.168.10.101:8123/lovelace/home", "192.168.10.101:8123"),   # a pasted address is tidied
+    ("192.168.1.101:8123", "192.168.1.101:8123"),
+    ("http://192.168.1.101:8123/lovelace/home", "192.168.1.101:8123"),   # a pasted address is tidied
     ("HomeAssistant.local", "homeassistant.local"),
     ("https://ha.office.lan", "ha.office.lan"),
 ])
@@ -222,7 +222,7 @@ def test_allowed_pages_are_tidied(typed, kept):
     assert check_frame_host(typed) == kept
 
 
-@pytest.mark.parametrize("bad", ["", "192.168.10.101:99999", "ha local", "x; script-src *", "'self'", "*"])
+@pytest.mark.parametrize("bad", ["", "192.168.1.101:99999", "ha local", "x; script-src *", "'self'", "*"])
 def test_allowed_pages_refuse_anything_that_isnt_an_address(bad):
     with pytest.raises(ValueError, match="isn't an address"):
         check_frame_host(bad)
@@ -231,37 +231,37 @@ def test_allowed_pages_refuse_anything_that_isnt_an_address(bad):
 def test_no_page_can_show_it_until_one_is_named():
     closed = headers_for([])
     assert closed["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in closed["Content-Security-Policy"]
-    opened = headers_for(["192.168.10.101:8123", "homeassistant.local"])
+    opened = headers_for(["192.168.1.101:8123", "homeassistant.local"])
     assert "X-Frame-Options" not in opened
     assert opened["Content-Security-Policy"].endswith(
-        "frame-ancestors 'self' http://192.168.10.101:8123 https://192.168.10.101:8123 "
+        "frame-ancestors 'self' http://192.168.1.101:8123 https://192.168.1.101:8123 "
         "http://homeassistant.local:* https://homeassistant.local:*")
 
 
 def test_wall_port_sends_the_allowed_pages():
-    app = build_wall_app(lambda: "s3cret-part", lambda: wall_view(SAMPLE_STATE), Screens(), lambda: ["192.168.10.101:8123"])
+    app = build_wall_app(lambda: "s3cret-part", lambda: wall_view(SAMPLE_STATE), Screens(), lambda: ["192.168.1.101:8123"])
     answer = TestClient(app, client=ON_SITE).get("/wall/s3cret-part/")
     assert answer.status_code == 200 and "X-Frame-Options" not in answer.headers
-    assert "frame-ancestors 'self' http://192.168.10.101:8123" in answer.headers["content-security-policy"]
+    assert "frame-ancestors 'self' http://192.168.1.101:8123" in answer.headers["content-security-policy"]
     assert wall_client().get("/wall/s3cret-part/").headers["x-frame-options"] == "DENY"
 
 
 def test_choose_pages_allowed_to_show_it(client, auth):
     from app.main import settings
 
-    assert client.put("/api/wall/frames", json={"allowed": ["192.168.10.101:8123"]}).status_code == 401
+    assert client.put("/api/wall/frames", json={"allowed": ["192.168.1.101:8123"]}).status_code == 401
     old_ha = settings.values["homeassistant"]["url"]
-    settings.values["homeassistant"]["url"] = "http://192.168.10.101:8123"
+    settings.values["homeassistant"]["url"] = "http://192.168.1.101:8123"
     try:
         view = client.get("/api/wall", headers=auth).json()
-        assert view["frame_from"] == [] and view["home_assistant"] == "192.168.10.101:8123"
+        assert view["frame_from"] == [] and view["home_assistant"] == "192.168.1.101:8123"
         view = client.put("/api/wall/frames", headers=auth,
-                          json={"allowed": ["http://192.168.10.101:8123/lovelace", "192.168.10.101:8123", ""]}).json()
-        assert view["frame_from"] == ["192.168.10.101:8123"]
-        assert "Pages allowed to show the wall screen: 192.168.10.101:8123" in client.get("/api/settings/backup", headers=auth).text
+                          json={"allowed": ["http://192.168.1.101:8123/lovelace", "192.168.1.101:8123", ""]}).json()
+        assert view["frame_from"] == ["192.168.1.101:8123"]
+        assert "Pages allowed to show the wall screen: 192.168.1.101:8123" in client.get("/api/settings/backup", headers=auth).text
         bad = client.put("/api/wall/frames", headers=auth, json={"allowed": ["not an address"]})
         assert bad.status_code == 400 and "isn't an address" in bad.json()["detail"]
-        assert client.get("/api/wall", headers=auth).json()["frame_from"] == ["192.168.10.101:8123"]
+        assert client.get("/api/wall", headers=auth).json()["frame_from"] == ["192.168.1.101:8123"]
         too_many = [f"10.0.0.{n}" for n in range(11)]
         assert client.put("/api/wall/frames", headers=auth, json={"allowed": too_many}).status_code == 400
     finally:

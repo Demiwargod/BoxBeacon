@@ -4,7 +4,8 @@ Box Beacon agent for Raspberry Pi and Linux (also works on macOS and Windows).
 
 What it does:
     Once a minute it reads the processor, memory, temperature, disk space and a
-    few health checks. It sends everything to your Box Beacon once, and from
+    few health checks, and four times a day which updates are waiting to be
+    installed. It sends everything to your Box Beacon once, and from
     then on only speaks when something has changed, or every couple of minutes
     to say it's still there. Whatever it doesn't mention is as it was.
 
@@ -54,7 +55,7 @@ from pathlib import Path
 
 import psutil
 
-VERSION = "2.0.0"
+VERSION = "2.2.0"
 
 HOST_PROC = os.environ.get("HOST_PROC", "")
 HOST_SYS = os.environ.get("HOST_SYS", "/sys")
@@ -197,6 +198,61 @@ def reboot_required() -> list[dict]:
     return []
 
 
+UPDATES_EVERY = 6 * 3600   # it changes slowly, and working it out takes a small machine a few seconds
+MOST_NAMED = 30            # updates sent by name; the rest are only counted
+last_updates = {"at": None, "found": None, "changed": []}
+
+
+def apt_updates(output: str) -> list[dict]:
+    """Each update in apt's list: "openssl/stable-security 3.0.15-1 arm64 [upgradable from: 3.0.14-1]". Security ones first."""
+    found = [{"name": m[1], "security": "security" in m[2], "new": m[3], "now": m[4]}
+             for m in (re.match(r"([^/\s]+)/(\S+) (\S+) \S+ \[upgradable from: ([^\]]+)\]", line) for line in output.splitlines()) if m]
+    return sorted(found, key=lambda u: (not u["security"], u["name"]))
+
+
+def ask_apt(lists: Path) -> list[dict] | None:
+    """What apt says could be updated, or None if it can't be asked."""
+    ways = [["apt"]]
+    if HOST_ROOT:
+        # In Docker, it's the machine underneath that matters. Its own apt knows best how to read its own lists.
+        # If that can't be started from in here, the container's apt can read them, unless they're of a kind
+        # it doesn't know, such as Ubuntu's for newer processors: it would leave those out without a word.
+        ways = [["chroot", HOST_ROOT, "apt"]]
+        if not any(re.search(r"_binary-[a-z0-9]+v\d+_", p.name) for p in lists.iterdir()):
+            ways.append(["apt", "-o", f"Dir={HOST_ROOT}"])
+    for way in ways:
+        try:
+            # Without the two notes apt would like to keep for next time: the disk is read-only from inside Docker.
+            done = subprocess.run([*way, "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=", "list", "--upgradable"],
+                                  capture_output=True, text=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            return apt_updates(done.stdout)
+    return None
+
+
+def updates_waiting() -> dict | None:
+    """The updates this machine could install, and when it last looked for any. None if it doesn't use apt.
+
+    This only reads the lists the machine already has. It never downloads or installs anything.
+    """
+    lists, installed = Path(host_path("/var/lib/apt/lists")), Path(host_path("/var/lib/dpkg/status"))
+    if not lists.is_dir() or not shutil.which("apt"):
+        return None
+    # Asking takes a second or two, so it's done four times a day, and whenever somebody has updated something.
+    changed = [p.stat().st_mtime for p in (lists, installed) if p.exists()]
+    if last_updates["at"] is None or time.monotonic() - last_updates["at"] >= UPDATES_EVERY or changed != last_updates["changed"]:
+        last_updates.update(at=time.monotonic(), changed=changed, found=ask_apt(lists))
+    found = last_updates["found"]
+    if found is None:
+        return None
+    # With no lists there, it has never looked (or they've been cleared out), and nothing waiting would mean nothing.
+    held = any(p.is_file() and p.name != "lock" for p in lists.iterdir())
+    looked = int(max(p.stat().st_mtime for p in (lists, lists / "partial") if p.exists())) if held else None
+    return {"by": "apt", "looked": looked, "count": len(found), "security": sum(u["security"] for u in found), "names": found[:MOST_NAMED]}
+
+
 def failed_systemd_units() -> list[dict]:
     """Services that have failed."""
     if IN_CONTAINER or not shutil.which("systemctl"):
@@ -323,6 +379,7 @@ def build_report(server_url: str) -> dict:
         "issues": issues,
         "info": info,
         "neighbours": neighbours(),
+        "updates": updates_waiting(),
     }
 
 
@@ -330,7 +387,7 @@ def build_report(server_url: str) -> dict:
 HIGH, A_LOT = 70, 10      # a number this high that has moved this much is worth saying at once
 FULL_EVERY = 3600         # everything is sent once an hour anyway, in case something was missed
 # These change all the time and never matter much, so they go along with the next message.
-CAN_WAIT = {"uptime_s", "load1", "neighbours"}
+CAN_WAIT = {"uptime_s", "load1", "neighbours", "looked"}
 
 
 def readings(value, name: str = "") -> dict:
