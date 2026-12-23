@@ -336,7 +336,7 @@ def main() -> None:
 
     waiting = [r for r in SITE.ask("GET", "/api/patches")["rows"] if r["device"] == page["id"]]
     say(json.dumps([[r["why"], r["title"], r["now"], r["names"][:5], r["source"]] for r in waiting]))
-    check("it says which updates are waiting, or that it can't", waiting and "older" not in waiting[0]["title"], waiting)
+    check("it says which updates are waiting, or that it can't", waiting and "old" not in waiting[0]["title"], waiting)
     if SYSTEM == "linux":  # GitHub's Windows and Mac machines have their own update services switched off
         check("and Linux knows", waiting[0]["source"] == "Its agent asked the system", waiting)
 

@@ -129,8 +129,9 @@ class Patches:
             self.waiting_since(f"{device.id}|restart", [], now)
         if not isinstance(waiting, dict) or waiting.get("by") not in SYSTEMS:
             if not out:
-                older = "Its agent is an older one, and updates itself soon" if "updates" not in report else "It can't say"
-                out.append(self._line(device, "unknown", system, older, "", [], how=["Look on the machine itself."]))
+                older, by_itself = "updates" not in report, report.get("can_update") and self.settings.values["agent_updates"]
+                title = "It can't say" if not older else "Its agent is an older one, and updates itself soon" if by_itself else "Its agent is too old to say"
+                out.append(self._line(device, "unknown", system, title, "", [], how=["Look on the machine itself.", *(["To see it here, bring its agent up to date in *Settings*, *Agents*."] if older and not by_itself else [])]))
             return out
         word, how = SYSTEMS[waiting["by"]]
         items = [i for i in listed(waiting.get("names")) if isinstance(i, dict)][:MOST_NAMES]

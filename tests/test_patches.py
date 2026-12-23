@@ -66,7 +66,7 @@ def test_what_agents_say_is_waiting(patches):
     found = {r["name"]: r for r in rows(patches, pc, pi, laptop, old, reports=reports)}
     assert (found["PC"]["why"], found["PC"]["title"], found["PC"]["now"], found["PC"]["names"]) == ("security", "2 Windows updates", "1 of them for security", ["KB1", "KB2"])
     assert (found["Pi"]["why"], found["Pi"]["title"]) == ("update", "1 package") and found["MacBook"]["title"] == "macOS Tahoe 26.2"
-    assert found["Old till"]["why"] == "unknown" and "older" in found["Old till"]["title"]
+    assert found["Old till"]["why"] == "unknown" and found["Old till"]["title"] == "Its agent is too old to say" and "Agents" in found["Old till"]["how"][-1]
     assert [r["name"] for r in rows(patches, old, pi, pc, reports=reports)] == ["PC", "Pi", "Old till"]  # worst first
 
 
@@ -115,14 +115,18 @@ def test_switch_firmware_is_compared_with_the_list(patches):
         """A switch with this version on it."""
         return rows(patches, device("switch:aa", "Core", "network", {"Make": make, "Model": "GS1900-48HP", "Firmware": version}, source="switch:aa"))[0]
     behind = switch("2.80(ABTQ.0)")
-    assert behind["why"] == "security" and behind["new"] == "2.90(ABTQ.4)" and "CVE-2026-124634" in behind["note"] and "GS1900-48HPv2" in behind["how"][0] and behind["link"].startswith("https://www.zyxel.com/")
-    assert switch("2.90(ABTQ.3)")["why"] == "security" and switch("2.90(ABTQ.4)")["why"] == "ok" and switch("2.90(ABTQ.4)C0")["why"] == "ok" and switch("3.00(ABTQ.0)")["why"] == "ok"
+    assert behind["why"] == "security" and behind["new"] == "2.90(ABTQ.4)" and "CVE-2026-107441" in behind["note"] and "GS1900-48HPv2" in behind["how"][0] and behind["link"].startswith("https://www.zyxel.com/")
+    nearly = switch("2.90(ABTQ.3)")
+    assert nearly["why"] == "security" and "CVE-2026-124634" in nearly["note"], "the worse hole was already closed in this one"
+    assert switch("2.90(ABTQ.4)")["why"] == "ok" and switch("2.90(ABTQ.4)C0")["why"] == "ok" and switch("3.00(ABTQ.0)")["why"] == "ok"
     assert switch("4.70(ZZZZ.1)")["why"] == "unknown" and switch("2.80(ABTQ.0)", "Cisco")["why"] == "unknown" and switch("")["why"] == "unknown"
 
 
 def test_the_firmware_list_reads_properly():
-    for letters, (model, version, (why, notice)) in ZYXEL.items():
-        assert zyxel_parts(version)[0] == letters and model.startswith("GS") and "CVE-" in why and notice.startswith("https://www.zyxel.com/"), letters
+    for letters, (model, version, holes) in ZYXEL.items():
+        assert zyxel_parts(version)[0] == letters and model.startswith("GS"), letters
+        assert [fixed_in for fixed_in, _, _ in holes] == sorted(fixed_in for fixed_in, _, _ in holes) and holes[-1][0] == zyxel_parts(version)[1], "the newest closes the last of them"
+        assert all("CVE-" in why and notice.startswith("https://www.zyxel.com/") for _, why, notice in holes), letters
     assert newest_for("Zyxel", "rubbish") is None
 
 
@@ -197,3 +201,13 @@ def test_the_mac_agent_reads_what_macos_has_noted():
     found = mac.updates_waiting(notes)
     assert found["count"] == 3 and found["security"] == 1 and [u["name"] for u in found["names"]] == ["macOS Tahoe 26.2", "Safari 26.2", "Background Security Improvement"] and found["looked"] == 1798005600
     assert mac.updates_waiting({}) == {"by": "macos", "looked": None, "count": 0, "security": 0, "names": []}
+
+
+def test_an_older_agent_only_updates_soon_if_it_can(patches):
+    """Agents from 2.0.0 onwards fetch the new version themselves, unless that's switched off. Ones from before can't."""
+    said = lambda **report: rows(patches, device(), reports={"agent:pc": report})[0]["title"]  # noqa: E731
+    assert said(can_update=True) == "Its agent is an older one, and updates itself soon"
+    assert said() == "Its agent is too old to say"
+    patches.settings.values["agent_updates"] = False
+    assert said(can_update=True) == "Its agent is too old to say"
+    assert said(can_update=True, updates=None) == "It can't say", "a new agent on a system that won't answer"
