@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-23
+
 ### Added
 
 - **A new look.** A menu down the side, one list for each area with the worst
