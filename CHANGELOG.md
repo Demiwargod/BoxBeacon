@@ -9,6 +9,13 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Changed
+
+- When Box Beacon can't see an Azure subscription, it now names both roles the app
+  needs, and says to search for the app by name: Azure doesn't list it until you do.
+- The steps for sending email from one Microsoft 365 mailbox include a command
+  smaller organisations usually need first.
+
 ## [2.0.0] - 2026-12-23
 
 The biggest change yet: a new look, a year of history, a small help desk, email

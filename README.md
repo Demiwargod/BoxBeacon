@@ -395,6 +395,7 @@ Open **Settings → Email alerts**, choose how to send, add who gets them, and p
 
      ```powershell
      Connect-ExchangeOnline
+     Enable-OrganizationCustomization
      Set-Mailbox alerts@example.com -CustomAttribute1 "BoxBeacon"
      New-ServicePrincipal -AppId <Application ID> -ObjectId <Object ID> -DisplayName "Box Beacon"
      New-ManagementScope -Name "Box Beacon mailbox" -RecipientRestrictionFilter "CustomAttribute1 -eq 'BoxBeacon'"
@@ -402,7 +403,7 @@ Open **Settings → Email alerts**, choose how to send, add who gets them, and p
      Test-ServicePrincipalAuthorization -Identity "Box Beacon" -Resource alerts@example.com | Format-Table
      ```
 
-     The last line should say **InScope: True**. Changes can take up to 2 hours to work. Don't also grant **Mail.Send** in Entra: that would let the app send from every mailbox again.
+     No `Connect-ExchangeOnline`? Run `Install-Module ExchangeOnlineManagement -Scope CurrentUser` first. It's fine if the second line says it's not required: smaller organisations usually need it once. The last line should say **InScope: True**; if it says False, wait a minute and run it again. Changes can take up to 2 hours to work. Don't also grant **Mail.Send** in Entra: that would let the app send from every mailbox again.
    - **From any mailbox (quicker).** In the app's **API permissions**, add **Microsoft Graph → Application permissions → Mail.Send**, then press **Grant admin consent**.
 4. Copy the **Tenant ID**, **Application ID** and the secret's **Value** into Settings.
 
@@ -436,7 +437,7 @@ Cloud storage and costs are part of the paid edition.
 ### Azure
 
 1. In Microsoft Entra, make an app registration called **Box Beacon** (or use one you already made), and add a client secret.
-2. In the Azure portal, open your subscription, then **Access control (IAM) → Add role assignment**, and give the app **Monitoring Reader** for storage sizes. Do it again with **Cost Management Reader** for costs. Repeat for each subscription you want to see.
+2. In the Azure portal, open your subscription, then **Access control (IAM) → Add role assignment**, and give the app **Monitoring Reader** for storage sizes. Do it again with **Cost Management Reader** for costs. Under **Select members**, type the app's name: it isn't listed until you do. Repeat for each subscription you want to see.
 3. In **Settings → Cloud**, press **Azure**, paste the tenant ID, application ID and secret, and press **Save and check**. It says straight away if a role is missing. A new role can take 10 minutes to start working.
 
 Sizes are for blobs. File shares, queues and tables aren't counted.

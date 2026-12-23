@@ -113,7 +113,8 @@ def test_what_azure_needs_is_said_plainly(setup):
     conn = settings.save_cloud({**AZURE, "id": settings.values["cloud"]["connections"][0]["id"]})
     fake.no_roles = True
     check(cloud, NOW + HOUR)
-    assert "Monitoring Reader" in cloud.status(conn)["storage_problem"]
+    assert "Monitoring Reader" in cloud.status(conn)["storage_problem"] and "type their name" in cloud.status(conn)["storage_problem"]
+    assert "Cost Management Reader" in cloud.status(conn)["costs_problem"]  # both are needed, so both are said at once
     fake.no_roles, fake.no_costs = False, True
     check(cloud, NOW + 2 * HOUR)
     assert cloud.status(conn)["storage_problem"] == "" and "Cost Management Reader" in cloud.status(conn)["costs_problem"]
