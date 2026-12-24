@@ -270,9 +270,9 @@ PAGES.switches = {
     const row = network?.switches.find((s) => s.id === id), d = state.devices.find((x) => x.id === id);
     if (!network) return `<header class="head"><div><p class="crumb"><a href="#network">Network</a> › <a href="#network/switch">Switches</a></p><h1 style="font-size:26px">${esc(d?.name || "Switch")}</h1></div></header><p class="empty">Loading…</p>`;
     if (!row) return `<header class="head"><div><h1>That switch isn't here</h1><p>It may have been removed.</p></div><a class="btn" href="#network/switch">All switches</a></header>`;
-    const search = row.ports?.length ? searchBox("Find what's plugged in") : "";
+    const search = row.ports?.length ? `<a class="btn" href="#reports/ports/${encodeURIComponent(id)}">Print port labels</a>${searchBox("Find what's plugged in")}` : "";
     const top = d ? PAGES.device.top({ ...d, name: row.name, area: "network" }, "switch", search) : `<header class="head"><div><p class="crumb"><a href="#network">Network</a> › <a href="#network/switch">Switches</a></p><h1 style="font-size:26px">${esc(row.name)}</h1></div>${search}</header>`;
-    return `${top}${row.ports?.length ? this.large(row) : this.plainOne(row)}${d && row.kind !== "told" ? PAGES.device.properties(d) : ""}`;
+    return `${top}${row.ports?.length ? this.large(row) : this.plainOne(row)}${!d ? "" : row.kind === "told" ? `<section class="box pad">${writtenPart(d)}</section>` : PAGES.device.properties(d)}`;
   },
   /** A switch's front, what's plugged into it and the pressed port. */
   large(row) {

@@ -35,6 +35,26 @@ features, and PATCH fixes bugs.
   what came back and what didn't.
 - **Battery backups (UPS)** are found by themselves when a NAS, a Pi or a Linux machine shares
   one, or when it has its own network card.
+- **Too old**, under Maintenance: what its maker has stopped fixing, or soon will, with what to
+  do about it. Windows, macOS, Ubuntu, Debian and Raspberry Pi OS are worked out by themselves.
+  For a switch or a camera, look it up once and say what you found.
+- **Cyber Essentials**, under Reports: what would stop you, what to check yourself, and the
+  lists the form asks for, already counted.
+- **If it breaks and I'm not here**: one page to print, with what to try and in what order, who
+  to call, and what must never be switched off at the wall. The steps write themselves.
+- **A handover pack** with everything the next person needs, and never a password.
+- **Stickers.** Print one for a printer or an access point, and anyone who scans it can say
+  what's wrong with it.
+- **Port labels** to cut out and stick on a switch.
+- **Write it down**, on a device's page: where it is, and what to know about it.
+- **Two-step sign-in**, with any authenticator app, and recovery codes for a lost phone. Press
+  **Sign-in** beside your name in the menu.
+- **Change log**, in Settings: who changed what, who signed in, and wrong passwords.
+- **Other programs**, in Settings: give a dashboard, a help desk or a script a key of its own.
+  It can only look, at addresses that start with `/api/v1/`.
+- **IoT is always in the menu**, sorted by type and then by maker: Smart plugs, then Meross.
+  Smart devices, phones and cameras that have been found but aren't watched yet have a place
+  there too, with **Watch all** to start watching them.
 - **"Full in about 9 days at this rate."** A disk that keeps filling gets a warning two weeks
   before it's full.
 - **Spreadsheet** buttons on lists of devices, Issues, Updates, Switches and every graph.
@@ -45,18 +65,20 @@ features, and PATCH fixes bugs.
 
 - **No more tabs on a device's page.** What's connected to it, its containers and what runs on
   it are all on the one page. Old links still work.
+- **Password**, beside your name in the menu, is now **Sign-in**: your password and two-step
+  sign-in in one place.
 - An access point's or firewall's page uses the whole width, with what's connected first.
 - **Switches** now lists every switch with a small picture, and its search looks through the
   ports of them all.
 - A switch that only says which ports are in use now shows what's on it in those ports, with
   dashed cables, instead of in a sentence.
-
 - The address messages point to is chosen once for all of them, under **When to tell people**.
   The one you had for emails is kept.
 
 ### Fixed
 
 - "Uplinks" was printed above the case on small switches.
+- A page opened from a link could be out of sight in the menu, below the bottom of the screen.
 - Dates in the middle of a sentence had a small letter: "25 dec".
 
 ## [2.3.1] - 2026-12-24

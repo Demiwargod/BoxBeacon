@@ -7,10 +7,15 @@ What it does:
     PUT    /api/users/new        {"what": "reader"} or {"what": "refuse"}
     PUT    /api/users/{id}       change someone
     DELETE /api/users/{id}       remove someone
+    DELETE /api/users/{id}/two-step    turn off two-step sign-in for someone who has lost their phone
     PUT    /api/me/password      {"old": "...", "new": "..."}: anyone, for themselves
+    GET    /api/me/two-step      whether it's on for you, and how many recovery codes are left
+    POST   /api/me/two-step/start      {"password"}: the code to scan
+    POST   /api/me/two-step/confirm    {"code"}: turns it on. The answer has the recovery codes, once
+    POST   /api/me/two-step/off        {"password"}
 
 What uses it: app/main.py adds these to the web server.
-What it needs: app/users.py.
+What it needs: app/users.py, app/two_step.py and app/qr.py.
 """
 
 from __future__ import annotations
@@ -18,16 +23,19 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 
 from .passwords import check_password, make_hash
-from .users import ROLES, SavedSessions, Users
+from .qr import qr_code
+from .two_step import TwoStep
+from .users import MAIN_ADMIN, ROLES, SavedSessions, Users
 
 
-def routes(users: Users, saved: SavedSessions, main_admin, read_json, is_right, cookie_of) -> APIRouter:
-    """The routes. `main_admin()` is the name in the .env file, or "" when none is set there. `is_right()` checks a password, and slows down wrong ones."""
+def routes(users: Users, saved: SavedSessions, two_step: TwoStep, main_admin, read_json, is_right, is_mine, cookie_of) -> APIRouter:
+    """The routes. `main_admin()` is the name in the .env file, or "" when none is set there. `is_right()` checks a password against
+    the one that's kept, `is_mine(request, password)` against that of whoever is asking, and both slow down wrong ones."""
     api = APIRouter()
 
     def view(request: Request) -> dict:
         """What the page shows."""
-        return {"people": users.view(), "roles": ROLES, "new_people": users.new_people, "main_admin": main_admin(),
+        return {"people": users.view(), "roles": ROLES, "new_people": users.new_people, "main_admin": main_admin(), "main_two_step": two_step.set_up(MAIN_ADMIN),
                 "switched_on": users.switched_on, "you": request.state.user}
 
     def last_admin(person_id: str) -> bool:
@@ -99,6 +107,57 @@ def routes(users: Users, saved: SavedSessions, main_admin, read_json, is_right, 
             raise HTTPException(404, "They aren't on the list any more.")
         saved.close_for(person_id)
         return view(request)
+
+    @api.delete("/api/users/{person_id}/two-step")
+    async def reset_two_step(person_id: str, request: Request):
+        """For someone who has lost their phone and their recovery codes. They sign in with their password, and can set it up again."""
+        if person_id not in users.people:
+            raise HTTPException(404, "They aren't on the list any more.")
+        two_step.stop(person_id)
+        return view(request)
+
+    # ------------------------------------------------------------ your own sign-in
+    def mine(request: Request) -> str:
+        """Who is asking, if they sign in with a password kept here. Microsoft and Cloudflare have second steps of their own."""
+        who = request.state.user.get("id", "")
+        if request.state.user.get("via") != "password" or not (who == MAIN_ADMIN or users.people.get(who, {}).get("password")):
+            raise HTTPException(400, "You signed in with Microsoft or Cloudflare, which have a second step of their own.")
+        return who
+
+    @api.get("/api/me/two-step")
+    async def my_two_step(request: Request):
+        """Whether it's on."""
+        who = mine(request)
+        return {"on": two_step.set_up(who), "recovery_left": two_step.recovery_left(who), "paused": two_step.off}
+
+    @api.post("/api/me/two-step/start")
+    async def start_two_step(request: Request):
+        """Their password again first: an unlocked screen shouldn't be enough to change how someone signs in."""
+        who = mine(request)
+        if not await is_mine(request, str((await read_json(request)).get("password") or "")):
+            raise HTTPException(400, "That password isn't right.")
+        secret, address = two_step.start(who, request.state.user["name"])
+        return {"secret": " ".join(secret[i:i + 4] for i in range(0, len(secret), 4)), "code": qr_code(address, "Scan this with your authenticator app")}
+
+    @api.post("/api/me/two-step/confirm")
+    async def confirm_two_step(request: Request):
+        """The first code from the app turns it on."""
+        who = mine(request)
+        try:
+            codes = two_step.confirm(who, str((await read_json(request)).get("code") or ""))
+        except ValueError as why:
+            raise HTTPException(400, str(why))
+        saved.close_for(who, cookie_of(request))  # anyone signed in as them somewhere else has to show a code too
+        return {"recovery": codes}
+
+    @api.post("/api/me/two-step/off")
+    async def stop_two_step(request: Request):
+        """Turn it off, with their password."""
+        who = mine(request)
+        if not await is_mine(request, str((await read_json(request)).get("password") or "")):
+            raise HTTPException(400, "That password isn't right.")
+        two_step.stop(who)
+        return {"on": False}
 
     @api.put("/api/me/password")
     async def my_password(request: Request):

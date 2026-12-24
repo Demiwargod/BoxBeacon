@@ -10,6 +10,9 @@
   check for anything with nothing to install. At the top is anything that has
   only just joined, to say whether it's yours.
 
+  Smart devices, phones and cameras that aren't watched yet are also on the
+  page of their own heading in the menu, drawn by notWatched().
+
   What uses it: app/static/index.html, after pages.js.
   What it needs: app.js (menu, windows, groups, FORMS), and the server's
   /api/scan, /api/checks and /api/arrivals.
@@ -70,23 +73,38 @@ function foundLists(items, hidden) {
   }).join("");
 }
 
-/** One sort of thing from one maker: a single line on its own, or a line that opens to show them all. */
-function foundGroup(area, group, hidden) {
-  if (group.length === 1) return foundLine(group[0], hidden);
+/** What has been found under one heading of the menu and isn't watched yet: all of it, one type, or one maker's. */
+function foundUnder(area, type, maker) {
+  const text = searchText.toLowerCase();
+  return (found?.new || []).filter((i) => i.area === area && i.steps === "watch" && (!type || i.suggested === type) && (!maker || (i.maker || NO_MAKER) === maker)
+    && (!text || `${i.name} ${i.maker} ${i.address} ${i.mac} ${i.kind_words}`.toLowerCase().includes(text)));
+}
+/** Those, on the page of that heading, each with a button to start watching it. */
+function notWatched(area, items) {
+  const groups = [...groupBy(items, (i) => i.group).values()].sort((a, b) => b.length - a.length || a[0].group.localeCompare(b[0].group)), one = groups.length === 1;
+  const all = can.admin && items.length > 1 ? `<button type="button" class="btn small primary" data-add-all="${esc(items.map((i) => i.address).join(" "))}" data-count="${items.length}" data-name="${esc(one ? groups[0][0].group : "things")}">Watch all ${items.length}</button>` : `<span>${items.length}</span>`;
+  return `<section class="box"><div class="title"><h2>On your network, not watched yet</h2>${all}</div>
+    <table class="found-table"><thead><tr><th scope="col">Found</th><th scope="col" class="c-kind">Looks like</th><th scope="col" class="c-seen">First seen</th><th scope="col" class="c-do"><span class="sr">Watch or ignore</span></th></tr></thead>
+    <tbody>${groups.map((group) => (one ? group.map((i) => foundLine(i, false, false, true)).join("") : foundGroup(area, group, false, true))).join("")}</tbody></table></section>`;
+}
+
+/** One sort of thing from one maker: a single line on its own, or a line that opens to show them all. `here` is for a heading's own page, where one press is enough. */
+function foundGroup(area, group, hidden, here = false) {
+  if (group.length === 1) return foundLine(group[0], hidden, false, here);
   const { group: name, steps } = group[0], key = `${hidden ? "ignored" : "new"}|${area}|${name}`, open = unfolded.has(key);
   const addresses = esc(group.flatMap((i) => [i.address, ...i.also]).join(" ")), several = `${group.length} ${esc(name)}`;
   const all = !can.admin ? "" : hidden ? `<button type="button" class="btn small" data-ignore="${addresses}" data-to="" aria-label="Bring back all ${several}">Bring back all</button>`
-    : `${steps === "watch" ? `<button type="button" class="btn small" data-add-all="${addresses}" data-count="${group.length}" data-name="${esc(name)}" aria-label="Add all ${several}">Add all ${group.length}</button> ` : ""}<button type="button" class="btn small" data-ignore="${addresses}" data-to="1" aria-label="Ignore all ${several}">Ignore all</button>`;
+    : `${steps === "watch" ? `<button type="button" class="btn small" data-add-all="${addresses}" data-count="${group.length}" data-name="${esc(name)}" aria-label="${here ? "Watch" : "Add"} all ${several}">${here ? "Watch" : "Add"} all ${group.length}</button> ` : ""}<button type="button" class="btn small" data-ignore="${addresses}" data-to="1" aria-label="Ignore all ${several}">Ignore all</button>`;
   return `<tr class="group-line"><th scope="row" colspan="2">${foldButton(key, name, group.length)}</th><td class="nowrap muted c-seen">${when(Math.max(...group.map((i) => i.first_seen)))}</td><td class="r nowrap c-do">${all}</td></tr>
-    ${open ? group.map((i) => foundLine(i, hidden, true)).join("") : ""}`;
+    ${open ? group.map((i) => foundLine(i, hidden, true, here)).join("") : ""}`;
 }
 
 /** One thing that was found. Inside a group, what it is and who made it have already been said. */
-function foundLine(i, hidden, grouped = false) {
+function foundLine(i, hidden, grouped = false, here = false) {
   const all = [i.address, ...i.also].join(" ");  // a NAS can have several sockets, and they're ignored together
   const about = [grouped ? "" : i.maker || (i.private ? "Private address" : ""), i.also.length ? `${i.address} and ${plural(i.also.length, "more address", "more addresses")}` : i.address, grouped ? i.mac : ""].filter(Boolean).join(" · ");
   const buttons = !can.admin ? "" : hidden ? `<button type="button" class="btn small" data-ignore="${esc(all)}" data-to="">Bring back</button>`
-    : `<button type="button" class="btn small" data-add="${esc(i.address)}" aria-pressed="${adding === i.address}" aria-label="Add ${esc(i.name)}">Add</button> <button type="button" class="btn small" data-ignore="${esc(all)}" data-to="1" aria-label="Ignore ${esc(i.name)}">Ignore</button>`;
+    : `${here ? `<button type="button" class="btn small" data-add-all="${esc(i.address)}" data-count="1" data-name="${esc(i.name)}" aria-label="Watch ${esc(i.name)}">Watch</button>` : `<button type="button" class="btn small" data-add="${esc(i.address)}" aria-pressed="${adding === i.address}" aria-label="Add ${esc(i.name)}">Add</button>`} <button type="button" class="btn small" data-ignore="${esc(all)}" data-to="1" aria-label="Ignore ${esc(i.name)}">Ignore</button>`;
   return `<tr class="${grouped ? "in-group" : ""}"><th scope="row">${esc(i.name)}<span class="s">${esc(about)}</span></th>
     <td class="c-kind">${grouped ? "" : esc(i.kind_words)}</td><td class="nowrap muted c-seen">${when(i.first_seen)}</td><td class="r nowrap c-do">${buttons}</td></tr>`;
 }
@@ -217,10 +235,10 @@ document.addEventListener("click", async (ev) => {
   const every = on("add-all");
   if (every) {
     const addresses = every.dataset.addAll.split(" "), name = every.dataset.name;
-    if (!confirm(`Start watching ${every.dataset.count} ${name}? You can stop watching them again whenever you like.`)) return;
+    if (every.dataset.count > 1 && !confirm(`Start watching ${every.dataset.count} ${name}? You can stop watching them again whenever you like.`)) return;
     every.disabled = true;
     const answer = await tryTo("POST", "/api/checks/many", { addresses });
-    if (answer) { found = answer; say(`Watching ${answer.added} more. They show up within a minute.`); refresh(); }
+    if (answer) { found = answer; say(answer.added === 1 ? `Watching ${name}. It shows up within a minute.` : `Watching ${answer.added} more. They show up within a minute.`); refresh(); }
     render();
     return;
   }
