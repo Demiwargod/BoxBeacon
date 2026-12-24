@@ -82,13 +82,14 @@ DEFAULTS = {
     "behind": {"set": {}, "ports": {}},
     # Switches (app/switch_finder.py): the read-only name made up for them, other names to try, the ones that answer,
     # the ones added by hand, and ports with several devices on them that aren't a hidden switch.
-    "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": []},
+    "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": [], "named": [], "way_out": {}},
     # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
     "patches": {"skipped": {}, "looked": {}},
     "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
 }
 MAX_CHECKS = 500
 MAX_SWITCHES = 100
+MAX_NAMED = 500            # names people have put on ports themselves
 SNMP_NAME = re.compile(r"^[!-~]{1,32}$")  # letters, numbers and signs, without spaces
 EASY_TO_READ = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0 and O, or 1, l and I
 PORT_SPEEDS = (10, 100, 1000, 2500, 5000, 10000, 25000, 40000, 100000)  # Mb/s
@@ -758,11 +759,9 @@ class Settings:
     # ------------------------------------------------------------ what's plugged into what
     def set_behind(self, device_id: str, parent: str, known: set[str], port: str = "") -> None:
         """Say which device this one is connected through, and on which of its ports if you know. "" to let Box Beacon work it out."""
-        chosen, ports, port = self.values["behind"]["set"], self.values["behind"]["ports"], str(port or "").strip()
+        chosen, ports, port = self.values["behind"]["set"], self.values["behind"]["ports"], self._port(port)
         if parent and (parent == device_id or parent not in known):
             raise ValueError("Choose a device from the list that it's connected through.")
-        if not re.fullmatch(r"[\w/.-]{0,12}", port):
-            raise ValueError("The port is the number printed beside it, e.g. 23.")
         ports.pop(device_id, None)
         chosen.pop(device_id, None)
         if parent:
@@ -823,6 +822,10 @@ class Settings:
         switches, before = self.values["switches"], len(self.values["switches"]["watch"]) + len(self.values["switches"]["told"])
         for kind in ("watch", "told"):
             switches[kind] = [s for s in switches[kind] if s["id"] != ident]
+        gone = {f"{kind}:{ident}" for kind in ("switch", "told")}
+        switches["named"] = [n for n in switches["named"] if n["on"] not in gone]
+        for one in gone:
+            switches["way_out"].pop(one, None)
         self.save()
         return len(switches["watch"]) + len(switches["told"]) < before
 
@@ -867,6 +870,46 @@ class Settings:
         told[:] = [entry if s["id"] == ident else s for s in told] if old else [*told, entry]
         self.save()
         return entry
+
+    def name_on_port(self, name, switch_id: str, port: str = "") -> dict:
+        """Say what's plugged into a switch, by name, for something Box Beacon can't see. "" when you don't know which port."""
+        named, port = self.values["switches"]["named"], self._port(port)
+        entry = {"id": "n-" + secrets.token_hex(4), "name": self._short_text(name, "name", 60), "on": switch_id, "port": port}
+        if len(named) >= MAX_NAMED:
+            raise ValueError(f"That's {MAX_NAMED} names already. Remove one you don't need first.")
+        # One name to a port: a new one takes the place of the old.
+        named[:] = [n for n in named if not port or (n["on"], n["port"]) != (switch_id, port)] + [entry]
+        self.save()
+        return entry
+
+    def move_named(self, ident: str, port: str | None) -> bool:
+        """Put a name on another port, or take it away with None. True if it was there."""
+        named = self.values["switches"]["named"]
+        entry = next((n for n in named if n["id"] == ident), None)
+        if entry is None:
+            return False
+        if port is None:
+            named.remove(entry)
+        else:
+            entry["port"] = self._port(port)
+            named[:] = [n for n in named if n is entry or not entry["port"] or (n["on"], n["port"]) != (entry["on"], entry["port"])]
+        self.save()
+        return True
+
+    def set_way_out(self, switch_id: str, port: str) -> None:
+        """Which port of a switch added by hand its own cable goes into. "" when you don't know."""
+        self.values["switches"]["way_out"].pop(switch_id, None)
+        if port := self._port(port):
+            self.values["switches"]["way_out"][switch_id] = port
+        self.save()
+
+    @staticmethod
+    def _port(port) -> str:
+        """A port's number, as it's printed on the front."""
+        port = str(port or "").strip()
+        if not re.fullmatch(r"[\w/.-]{0,12}", port):
+            raise ValueError("The port is the number printed beside it, e.g. 23.")
+        return port
 
     def not_a_switch(self, place: str) -> None:
         """Several devices on this port ("switch id|port") are fine: there's no hidden switch there."""

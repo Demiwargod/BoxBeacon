@@ -10,6 +10,8 @@ What it does:
 What it gives tests:
     `client`  - a fake web browser that talks to the app without a real server
     `auth`    - the login header that client must send
+    `switch`  - a pretend network switch that answers questions
+    `office`  - Box Beacon watching that switch, with a printer behind it
 """
 
 import base64
@@ -63,3 +65,48 @@ def auth():
     """The Basic login header for the test username and password."""
     raw = base64.b64encode(b"admin:correct-horse-battery").decode()
     return {"Authorization": f"Basic {raw}"}
+
+
+@pytest.fixture
+def switch():
+    """A pretend switch with a printer, a phone, and something in the shed."""
+    from .pretend_switch import PHONE, PRINTER, SHED, PretendSwitch, office_switch
+
+    one = PretendSwitch(office_switch(plugged={PRINTER: 1, PHONE: 2, SHED: 8}))
+    yield one
+    one.close()
+
+
+@pytest.fixture
+def office(client, auth, switch):
+    """Box Beacon watching the pretend switch, with a printer behind it that has an agent."""
+    import asyncio
+
+    from app import main
+    from app.collectors.switch import SwitchCollector
+    from app.snmp import Snmp
+
+    from .pretend_switch import PRINTER
+
+    main.settings.values["switches"]["watch"] = [{"id": "bccf4f000001", "host": "127.0.0.1", "name": "", "snmp": "looking-only"}]
+    one = SwitchCollector(main.settings.values["switches"]["watch"][0], main.book, main.cfg, Snmp(timeout=.5, tries=1, port=switch.port))
+
+    async def look():
+        """One look at the switch."""
+        try:
+            return await one.collect()
+        finally:
+            await one.close()
+    main.store.replace_source(one.source, asyncio.run(look()))
+    main.scan.macs["192.168.77.60"] = PRINTER
+    client.post("/api/agent/report", headers={"Authorization": f"Bearer {main.cfg['agents']['token']}"}, json={"id": "printserver", "name": "Print server", "type": "linux", "ip": "192.168.77.60", "metrics": {}, "disks": []})
+    main.network.changed()
+    yield main
+    client.delete("/api/devices/agent:printserver", headers=auth)
+    for told in list(main.settings.values["switches"]["told"]):
+        client.delete(f"/api/switches/told:{told['id']}", headers=auth)
+    client.delete("/api/switches/switch:bccf4f000001", headers=auth)
+    main.scan.macs.pop("192.168.77.60")
+    main.settings.values["switches"].update(watch=[], told=[], not_switches=[], named=[], way_out={})
+    main.settings.values["behind"] = {"set": {}, "ports": {}}
+    main.network.changed()

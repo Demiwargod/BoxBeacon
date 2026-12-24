@@ -9,6 +9,33 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- **A page for each switch.** Every switch opens on its own, with its front, what's plugged
+  in, the port you press, and its readings, checks and events. They're listed under
+  **Network → Switches**.
+- **Switches added by hand are drawn too.** Things go in the port you give them, or in the
+  next free one with a dashed cable when nobody knows. The page says **Manually added**, and
+  leaves out the speed, traffic and power that can't be read.
+- **Add something to this switch**: choose a device Box Beacon knows and it moves there, or
+  type a name for something it can't see. **Which port is it in?** puts it in the right place.
+- **Every device by name in the menu**, in gold, under its type. It works for access points,
+  servers, printers, cameras and everything else, and for the containers on each machine.
+
+### Changed
+
+- **No more tabs on a device's page.** What's connected to it, its containers and what runs on
+  it are all on the one page. Old links still work.
+- An access point's or firewall's page uses the whole width, with what's connected first.
+- **Switches** now lists every switch with a small picture, and its search looks through the
+  ports of them all.
+- A switch that only says which ports are in use now shows what's on it in those ports, with
+  dashed cables, instead of in a sentence.
+
+### Fixed
+
+- "Uplinks" was printed above the case on small switches.
+
 ## [2.3.1] - 2026-12-24
 
 A full security check. Every line of the code was read again, and a running copy was

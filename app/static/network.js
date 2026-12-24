@@ -1,8 +1,9 @@
 /*
   Box Beacon dashboard - the network pages.
 
-  What it does: Switches (a picture of each switch's front, with a cable in
-  every port that's in use and what's on the other end), Find switches (which
+  What it does: Switches (a page for each one, with a picture of its front, a
+  cable in every port that's in use and what's on the other end; the ones that
+  can't be asked are drawn from what people have said), Find switches (which
   ones answer, and what to press on the ones that don't), and the Map (the
   whole network as a spider's web, with the questions only a person can
   answer). Also the windows for adding a switch by hand and for moving
@@ -27,12 +28,14 @@ const mapLink = (id) => `#map/${encodeURIComponent(id)}`;
 
 // ------------------------------------------------------------------ Switches
 let network = null;               // the latest answer from /api/network/switches
+let addPort = null;               // the port chosen in "Add something", until it's added. null follows the pressed port
 let chosen = { id: "", port: "" }; // the switch shown large, and the port that's pressed on it
 let traffic = null;               // the pressed port's last 24 hours: { key, down: [[time, value]], up: [...] }
 
 /** Where things sit in the drawing of a block of ports, in the drawing's own units. */
 const FRONT = { col: 32, top: 14, low: 59, end: 110, tag: 108, tagHigh: 62, high: 172 };
-const CABLE = { ok: ["#4a86ee", "#1c3f7d"], bad: ["#f2b01e", "#8a6100"] };
+const CABLE = { ok: ["#4a86ee", "#1c3f7d"], bad: ["#f2b01e", "#8a6100"], filled: ["#9dbdf6", "#ffffff"] };
+const DASHES = ' stroke-dasharray="6 5"'; // a cable that's only drawn there because nobody knows its port
 
 /** A strip of empty sockets, notch up for the top row and down for the bottom, with an unlit light each side of the notch. */
 function sockets(count, up, y) {
@@ -56,19 +59,19 @@ function block(row, ports, rows, labelled = true) {
   const two = rows === 2, cols = two ? Math.ceil(ports.length / 2) : ports.length, F = FRONT, end = labelled ? F.end : F.low + 48;
   const place = (i) => ({ up: two && i % 2 === 1, col: two ? Math.floor(i / 2) : i });
   let numbers = "", plugs = "", labels = "", lit = "", gold = "";
-  const lines = { ok: "", bad: "" };
+  const lines = { ok: "", bad: "", filled: "" }, told = row.kind === "told"; // nothing is known about the lights of one added by hand
   ports.forEach((p, i) => {
     const { up, col } = place(i), mid = F.col * col + F.col / 2, y = up ? F.top : F.low;
     numbers += `<text x="${mid}" y="${up ? 10 : 54}">${esc(p.number.split("/").pop())}</text>`;
     if (!p.up) return;
-    const kind = p.bad ? "bad" : "ok", x = mid + (up ? F.col / 2 : 0); // a top cable runs down the gap beside the port below it
+    const kind = p.bad ? "bad" : row.on[p.number]?.filled ? "filled" : "ok", x = mid + (up ? F.col / 2 : 0); // a top cable runs down the gap beside the port below it
     plugs += plug(F.col * col, y, up, CABLE[kind][0]);
     lines[kind] += up ? `M${mid} ${F.top + 20}C${mid} ${F.top + 28} ${x} ${F.top + 23} ${x} ${F.top + 34}V${end}` : `M${mid} ${F.low + 14}V${end}`;
-    lit += `M${F.col * col + 6} ${y + (up ? 7 : 22)}h4`;
+    if (!told) lit += `M${F.col * col + 6} ${y + (up ? 7 : 22)}h4`;
     if (p.power) gold += `M${F.col * col + 22} ${y + (up ? 7 : 22)}h4`;
     if (!labelled) return;
     const on = row.on[p.number], text = on?.tag || "?", pressed = chosen.port === p.number, room = p.bad ? 40 : 58; // the ! takes some of the label
-    labels += `<g class="tag-on${pressed ? " on" : ""}" transform="translate(${x} ${F.tag})"><rect x="-7.5" width="15" height="${F.tagHigh}" rx="2.5"${p.bad ? ' style="stroke:#d99a0c"' : ""}/>
+    labels += `<g class="tag-on${pressed ? " on" : ""}" transform="translate(${x} ${F.tag})"><rect x="-7.5" width="15" height="${F.tagHigh}" rx="2.5"${p.bad ? ' style="stroke:#d99a0c"' : on?.filled ? ' stroke-dasharray="3 2"' : ""}/>
       ${p.bad ? '<path d="M0 6v5.5M0 15v.1" stroke="#d99a0c" stroke-width="2.2" stroke-linecap="round"/>' : ""}<text transform="rotate(-90)" x="${p.bad ? -40 : -F.tagHigh / 2}" y="4"${text.length * 6.8 > room ? ` textLength="${room}" lengthAdjust="spacingAndGlyphs"` : ""}>${esc(text)}</text></g>`;
   });
   const cables = Object.entries(lines).filter(([, d]) => d);
@@ -86,7 +89,7 @@ function block(row, ports, rows, labelled = true) {
   return `<div class="blk" style="--cols:${cols}">
     <svg viewBox="0 ${from} ${F.col * cols} ${high}" aria-hidden="true">${two ? sockets(cols, true, F.top) : ""}${sockets(cols, false, F.low)}<g class="num">${numbers}</g>
       ${lit ? `<path d="${lit}" stroke="#1f9d58" stroke-width="3"/>` : ""}${gold ? `<path d="${gold}" stroke="#f5b400" stroke-width="3"/>` : ""}${plugs}
-      ${cables.map(([k, d]) => `<path class="cable-edge" stroke="${CABLE[k][1]}" d="${d}"/>`).join("")}${cables.map(([k, d]) => `<path class="cable" stroke="${CABLE[k][0]}" d="${d}"/>`).join("")}${labels}</svg>
+      ${cables.map(([k, d]) => `<path class="cable-edge" stroke="${CABLE[k][1]}" d="${d}"/>`).join("")}${cables.map(([k, d]) => `<path class="cable" stroke="${CABLE[k][0]}" d="${d}"${k === "filled" ? DASHES : ""}/>`).join("")}${labels}</svg>
     <div class="hit${two ? "" : " one"}">${buttons}</div></div>`;
 }
 
@@ -113,28 +116,30 @@ function endPorts(row, ports, label, tall) {
   }).join("");
   const from = tall ? 0 : F.low - F.top, high = F.high - from;
   return `<div class="blk ends" style="--cols:${cols * 1.125}"><svg viewBox="0 ${from} ${wide} ${high}" aria-hidden="true">
-      ${rows === 2 ? `<rect y="${F.top}" width="${wide}" height="29" rx="3" fill="#dce6f2"/>` : ""}<rect y="${F.low}" width="${wide}" height="29" rx="3" fill="#dce6f2"/><g class="num">${art}${rows === 1 ? `<text x="${wide / 2}" y="38" style="font-weight:500">${label}</text>` : ""}</g></svg>
+      ${rows === 2 ? `<rect y="${F.top}" width="${wide}" height="29" rx="3" fill="#dce6f2"/>` : ""}<rect y="${F.low}" width="${wide}" height="29" rx="3" fill="#dce6f2"/><g class="num">${art}${tall && rows === 1 ? `<text x="${wide / 2}" y="38" style="font-weight:500">${label}</text>` : ""}</g></svg>
     <div class="hit${tall ? "" : " one"}">${buttons}</div></div>`;
 }
 
 /** A switch's front: a dark case with its ports in blocks of 12. A stack has one for each switch in it. */
 function front(row) {
-  const units = [...new Set(row.ports.map((p) => p.unit))];
+  const units = [...new Set(row.ports.map((p) => p.unit))], told = row.kind === "told";
   return units.map((unit) => {
-    const [main, ends] = splitPorts(row.ports.filter((p) => p.unit === unit)), rows = main.length > 10 ? 2 : 1;
+    // Nobody has said where the uplinks are on one added by hand, so they stay in line with the rest.
+    const [main, ends] = told ? [row.ports, []] : splitPorts(row.ports.filter((p) => p.unit === unit)), rows = main.length > 10 ? 2 : 1;
     const blocks = [];
     for (let i = 0; i < main.length; i += rows === 2 ? 12 : 10) blocks.push(block(row, main.slice(i, i + (rows === 2 ? 12 : 10)), rows));
     const power = row.ports.filter((p) => p.power).length;
-    const plate = `<div class="plate"><b>${esc(units.length > 1 ? `Unit ${unit}` : row.name)}</b><span>${esc(units.length > 1 ? row.name : row.model.split(" ").pop() || "")}</span>
-      <span class="lamps"><span><i style="background:${row.stage === "down" ? "#e2574f" : "#35c274"}"></i>${row.stage === "down" ? "Not answering" : "Running"}</span>
-      ${power ? `<span><i style="background:#f5b400"></i>PoE on ${plural(power, "port")}</span>` : ""}</span></div>`;
+    const plate = `<div class="plate"><b title="${esc(row.name)}">${esc(units.length > 1 ? `Unit ${unit}` : row.name)}</b><span>${esc(units.length > 1 ? row.name : told ? plural(row.ports.length, "port") : row.model.split(" ").pop() || "")}</span>
+      ${told ? '<span class="by-hand">Manually added</span></div>' : `<span class="lamps"><span><i style="background:${row.stage === "down" ? "#e2574f" : "#35c274"}"></i>${row.stage === "down" ? "Not answering" : "Running"}</span>
+      ${power ? `<span><i style="background:#f5b400"></i>PoE on ${plural(power, "port")}</span>` : ""}</span></div>`}`;
     const end = ends.length ? endPorts(row, ends, ends.some((p) => p.fibre) ? "Fibre" : "Uplinks", rows === 2) : "";
     const halves = [];
     for (let i = 0; i < blocks.length; i += 2) halves.push(blocks.slice(i, i + 2));
     // Every port is drawn the same width, however many there are: the width left over, shared between all the columns.
     const each = rows === 2 ? 6 : Math.min(10, main.length), wide = Math.ceil(main.length / rows) + (ends.length ? Math.ceil(ends.length / (ends.length > 4 ? 2 : 1)) * 1.125 : 0);
-    const spare = 118 + 28 + 10 * (blocks.length - 1) + (ends.length ? 10 : 0) + 4;
-    return `<div class="front${rows === 1 ? " short" : ""}">${halves.map((half, i) => `<div class="half${i === 0 ? " first" : ""}${i === halves.length - 1 ? " last" : ""}" style="--all:${wide};--spare:${spare}px;--own:${each * half.length}">${i === 0 ? plate : ""}${half.join("")}${i === halves.length - 1 ? end : ""}</div>`).join("")}</div>`;
+    const wideName = rows === 1 ? 150 : 108; // a small switch has room for its name in one line
+    const spare = wideName + 10 + 28 + 10 * (blocks.length - 1) + (ends.length ? 10 : 0) + 4;
+    return `<div class="front${rows === 1 ? " short" : ""}" style="--plate:${wideName}px">${halves.map((half, i) => `<div class="half${i === 0 ? " first" : ""}${i === halves.length - 1 ? " last" : ""}" style="--all:${wide};--spare:${spare}px;--own:${each * half.length}">${i === 0 ? plate : ""}${half.join("")}${i === halves.length - 1 ? end : ""}</div>`).join("")}</div>`;
   }).join("");
 }
 
@@ -161,23 +166,39 @@ function whereWords(where) {
 
 /** The pressed port, in full. */
 function portDetail(row) {
-  const port = row.ports.find((p) => p.number === chosen.port), on = row.on[chosen.port];
+  const port = row.ports.find((p) => p.number === chosen.port), on = row.on[chosen.port], told = row.kind === "told";
   if (!port) return `<section class="box empty"><h2>Press a port</h2>Its device, speed and traffic appear here.</section>`;
   const title = !port.up ? on ? `${on.name}, unplugged` : "Nothing plugged in" : on?.name || "Not seen yet";
   const vlans = port.vlan ? `${port.vlan}${port.tagged.length ? `, with ${port.tagged.slice(0, 6).join(", ")}${port.tagged.length > 6 ? "…" : ""} tagged` : ""}` : "";
-  const facts = [
-    ["Address", on?.address], ["MAC address", on?.mac], ["Speed", port.up ? speedWords(port.speed) || "Not said" : "No link"], ["Power (PoE)", port.power ? "Giving power" : ""], ["VLANs", vlans],
-    ["Errors in 24 hours", String(port.errors)], [port.up ? "Connected since" : "Empty since", port.since ? when(port.since) : ""], ["Behind it", on?.behind ? on.names.slice(0, 4).join(", ") + (on.behind > 4 ? ` and ${on.behind - 4} more` : "") : ""],
-    ["Named on the switch", port.note],
-  ].filter(([, v]) => v);
-  const slow = port.up && port.speed && port.speed < 1000 && ["wifi", "switch"].includes(on?.type);
+  const measured = told ? [] : [["Speed", port.up ? speedWords(port.speed) || "Not said" : "No link"], ["Power (PoE)", port.power ? "Giving power" : ""], ["VLANs", vlans],
+    ["Errors in 24 hours", String(port.errors)], [port.up ? "Connected since" : "Empty since", port.since ? when(port.since) : ""]];
+  const facts = [["Address", on?.address], ["MAC address", on?.mac], ...measured, ["Behind it", on?.behind ? on.names.slice(0, 4).join(", ") + (on.behind > 4 ? ` and ${on.behind - 4} more` : "") : ""],
+    ["Named on the switch", port.note]].filter(([, v]) => v);
+  const slow = !told && port.up && port.speed && port.speed < 1000 && ["wifi", "switch"].includes(on?.type);
   const note = port.bad ? `<p class="hint amber">This port is getting errors. It's nearly always the cable: try another one, or another port.</p>`
     : slow ? `<p class="hint">It's only running at ${speedWords(port.speed)}. Either the cable is damaged, or there's a slower switch in between.</p>`
-    : port.up && !on ? `<p class="hint">Something is plugged in, but it hasn't said anything yet. Names appear within about 5 minutes.</p>` : "";
+    : on?.filled ? `<p class="hint">Nobody has said which port this is in, so it's drawn in the next free one.</p>`
+    : port.up && !on ? `<p class="hint">Something is plugged in, but it hasn't said anything yet. Names appear within about 5 minutes. If it stays quiet, name it below.</p>` : "";
   const open = on?.device ? `<a class="btn" href="${deviceLink(on.device)}">Open this device</a>` : "";
-  const buttons = `<div class="buttons">${open}${on?.id ? `<a class="btn" href="${mapLink(on.id)}">See it on the map</a>` : ""}${can.admin && port.up && !on?.way_out ? `<button type="button" class="btn" data-add-switch="${esc(row.id)}|${esc(port.number)}">Add a switch here</button>` : ""}</div>`;
-  return `<section class="box pad port-box" aria-live="polite"><div class="top"><div><span class="s">Port ${esc(port.number)}</span><h2>${esc(title)}</h2></div>${port.up ? port.bad ? pill("warn", "Errors") : pill("ok", "Working") : pill("offline", "Empty")}</div>
-    ${note}<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>${port.up && row.kind === "asked" ? trafficGraph(row, port) : ""}${buttons}</section>`;
+  const buttons = `<div class="buttons">${open}${on?.id ? `<a class="btn" href="${mapLink(on.id)}">See it on the map</a>` : ""}${can.admin && port.up && !on?.way_out && !told ? `<button type="button" class="btn" data-add-switch="${esc(row.id)}|${esc(port.number)}">Add a switch here</button>` : ""}
+    ${can.admin && on?.named ? `<button type="button" class="btn" data-unname="${esc(row.id)}|${esc(on.named)}">Take the name off</button>` : ""}</div>`;
+  // Where it is can be put right here, unless the switch itself has seen it there.
+  const movable = can.admin && on && (on.named && !on.id || told || on.filled) && (on.named || on.id);
+  const place = movable ? `<label class="form-line">Which port is it in?<select data-place="${esc(row.id)}|${esc(on.id && !(on.named && !on.id) ? on.id : on.named)}"><option value="">I don't know</option>${row.ports.map((p) => `<option${!on.filled && p.number === port.number ? " selected" : ""}>${esc(p.number)}</option>`).join("")}</select></label>` : "";
+  const state_ = told ? on?.filled ? pill("info", "Filled in") : on ? pill("info", "You said so") : pill("offline", "Empty") : port.up ? port.bad ? pill("warn", "Errors") : pill("ok", "Working") : pill("offline", "Empty");
+  return `<section class="box pad port-box" aria-live="polite"><div class="top"><div><span class="s">Port ${esc(port.number)}</span><h2>${esc(title)}</h2></div>${state_}</div>
+    ${note}${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` : ""}${place}${port.up && row.kind === "asked" ? trafficGraph(row, port) : ""}${buttons}</section>`;
+}
+
+/** Say what's plugged in, for anything Box Beacon can't see by itself. Without a port, it goes in the next free one. */
+function addForm(row) {
+  const port = row.ports.find((p) => p.number === chosen.port), on = row.on[chosen.port], wanted = addPort ?? (port && !on ? port.number : "");
+  const free = row.ports.filter((p) => !row.on[p.number] || row.on[p.number].filled);
+  return `<section class="box pad"><form class="form" data-form="add-to-switch" data-id="${esc(row.id)}"><h2 style="margin:0">Add something to this switch</h2>
+    <div class="two uneven"><label>What is it?<input type="text" name="name" list="known-names" maxlength="60" autocomplete="off" required placeholder="Shed heater"></label>
+      <label>Port<select name="port"><option value="">Don't know</option>${free.map((p) => `<option${p.number === wanted ? " selected" : ""}>${esc(p.number)}</option>`).join("")}</select></label></div>
+    <datalist id="known-names">${network.known.map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist>
+    <p class="note">Start typing to choose something Box Beacon knows. Anything else is kept as a name.</p><div class="buttons"><button class="btn primary">Add it</button></div></form></section>`;
 }
 
 /** What came down to the device above the line, and what went up from it below, over the last day. */
@@ -197,76 +218,108 @@ function trafficGraph(row, port) {
     <span class="s">Up, up to ${rate(U)}</span><div class="top s"><span>${new Date(from * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} yesterday</span><span>Now</span></div></div>`;
 }
 
+/** The switch that the open address is about, or "" for the list of them all: "switch/told:s-1/3" is port 3 of told:s-1. */
+const switchIn = (second) => (second || "").split("/")[1] || "";
+
 PAGES.switches = {
   async load(second) {
     network = await ask("GET", "/api/network/switches");
     const [, id, ...port] = (second || "").split("/");
-    if (id && this.asked !== second) { chosen = { id, port: port.join("/") }; this.asked = second; } // came here through a link: show what it's about, once
-    const row = this.row();
-    if (!row) return;
-    chosen.id = row.id;
-    if (!row.ports.some((p) => p.number === chosen.port)) chosen.port = (row.ports.find((p) => p.bad) || row.ports.find((p) => p.up) || row.ports[0] || {}).number || "";
-    await this.loadTraffic();
+    if (id && this.asked !== second) { chosen = { id, port: port.join("/") }; this.asked = second; addPort = null; } // came here through a link: show what it's about, once
+    const row = network.switches.find((s) => s.id === id), d = state.devices.find((x) => x.id === id);
+    if (d) await PAGES.device.load(id, true);
+    if (!row?.ports?.length) return;
+    if (!row.ports.some((p) => p.number === chosen.port)) chosen.port = (row.ports.find((p) => p.bad) || row.ports.find((p) => p.up) || row.ports[0]).number;
+    if (row.kind === "asked") await this.loadTraffic();
   },
-  /** The switch shown large: the one chosen, or the first that can be asked. */
-  row() { const asked = network?.switches.filter((s) => s.ports?.length) || []; return asked.find((s) => s.id === chosen.id) || asked[0]; },
   async loadTraffic() {
     const { id, port } = chosen;
-    if (!port) return;
+    if (!port || network?.switches.find((s) => s.id === id)?.kind !== "asked") return;
     const get = (what) => ask("GET", `/api/history/${encodeURIComponent(`${id}/ports`)}?label=${encodeURIComponent(`${port} ${what}`)}&span=day`);
     const [down, up] = await Promise.all([get("down"), get("up")]);
     if (chosen.id === id && chosen.port === port) traffic = { key: `${id}|${port}`, down: down.points, up: up.points, from: down.from, to: down.to };
   },
-  draw() {
+  draw(second) {
+    const id = switchIn(second);
+    return id ? this.one(id) : this.list();
+  },
+  /** Every switch, each with a small picture that opens its own page. */
+  list() {
     const find = can.admin ? `<a class="btn" href="#network/find">Find switches</a>` : "";
     const top = (words) => `<header class="head"><div><h1>Switches</h1><p>${words}</p></div>${network?.switches.length ? searchBox("Find what's plugged in") : ""}${find}</header>`;
     if (!network) return `${top("&nbsp;")}<p class="empty">Loading…</p>`;
-    const { switches, hidden } = network, row = this.row(), bad = switches.reduce((n, s) => n + (s.ports || []).filter((p) => p.bad).length, 0);
+    const { switches, hidden } = network, bad = switches.reduce((n, s) => n + (s.ports || []).filter((p) => p.bad).length, 0), text = searchText.toLowerCase();
     if (!switches.length) {
       return `${top("What's plugged in where")}<section class="box empty"><h2>No switches yet</h2><p>${can.admin ? "Box Beacon can show every port on your switches and what's plugged into it. Most managed switches of any make will answer." : "An admin can add them with Find switches."}</p>
         ${can.admin ? `<p><a class="btn primary" href="#network/find">Find switches</a></p>` : ""}</section>`;
     }
-    const others = switches.filter((s) => s !== row && s.ports?.length), simple = switches.filter((s) => !s.ports?.length);
-    return `${top(`${plural(switches.length + hidden.length, "switch", "switches")}${bad ? `, ${plural(bad, "port needs", "ports need")} a look` : ""}`)}
-      ${row ? this.large(row) : ""}
-      ${others.length ? `<h2 class="part-title">Other switches</h2><div class="cards3">${others.map((s) => `<button type="button" class="box switch-card" data-switch="${esc(s.id)}"><span class="top"><span><b>${esc(s.name)}</b><span class="s">${esc(whereWords(s.where))}</span></span>${pill(s.stage)}</span>
-        ${s.ports.length <= 12 ? block(s, s.ports, 1, false) : smallFront(s)}<span>${s.ports.filter((p) => p.up).length} of ${s.ports.length} in use, ${plural(s.behind, "device")} behind it</span></button>`).join("")}</div>` : ""}
-      ${this.simple(simple, hidden)}`;
+    const found = !text ? [] : switches.flatMap((s) => (s.ports || []).filter((p) => s.on[p.number] && this.about(s, p).includes(text)).map((p) => [s, p]));
+    const cards = switches.map((s) => `<a class="box switch-card" href="${switchLink(s.id)}"><span class="top"><span><b>${esc(s.name)}</b><span class="s">${esc([s.model, whereWords(s.where)].filter(Boolean).join(" · "))}</span></span>${pill(s.stage)}</span>
+        ${!s.ports?.length ? "" : s.ports.length <= 12 ? block(s, s.ports, 1, false) : smallFront(s)}<span>${s.ports?.length ? `${s.ports.filter((p) => p.up).length} of ${s.ports.length} in use` : "Its ports aren't known"}${s.behind ? `, ${plural(s.behind, "device")} behind it` : ""}${s.kind === "told" ? ". Manually added" : ""}</span></a>`).join("");
+    const results = found.length ? `<section class="box"><div class="title"><h2>Found on ${plural(found.length, "port")}</h2></div><table class="cards-on-phone"><tbody>${found.slice(0, 40).map(([s, p]) => `<tr><th scope="row"><a href="${switchLink(s.id, p.number)}">${esc(s.on[p.number].name)}</a></th>
+        <td data-label="Where">Port ${esc(p.number)} of ${esc(s.name)}</td><td data-label="Address">${esc(s.on[p.number].address || "")}</td></tr>`).join("")}</tbody></table></section>` : `<section class="box empty">Nothing on any switch matches.</section>`;
+    return `${top(`${plural(switches.length + hidden.length, "switch", "switches")}${bad ? `, ${plural(bad, "port needs", "ports need")} a look` : ""}`)}${text ? results : `<div class="cards3">${cards}</div>${this.unnamed(hidden)}`}`;
   },
-  /** One switch in full: its front, what's plugged in, and the pressed port. */
+  /** What's searched for on a port, in small letters. */
+  about(s, p) {
+    const on = s.on[p.number];
+    return `${p.number} ${on?.name || ""} ${on?.address || ""} ${on?.mac || ""} ${(on?.names || []).join(" ")} ${p.note}`.toLowerCase();
+  },
+  /** One switch, in full: its front, what's plugged in, the pressed port, then its readings, checks and changes. */
+  one(id) {
+    const row = network?.switches.find((s) => s.id === id), d = state.devices.find((x) => x.id === id);
+    if (!network) return `<header class="head"><div><p class="crumb"><a href="#network">Network</a> › <a href="#network/switch">Switches</a></p><h1 style="font-size:26px">${esc(d?.name || "Switch")}</h1></div></header><p class="empty">Loading…</p>`;
+    if (!row) return `<header class="head"><div><h1>That switch isn't here</h1><p>It may have been removed.</p></div><a class="btn" href="#network/switch">All switches</a></header>`;
+    const search = row.ports?.length ? searchBox("Find what's plugged in") : "";
+    const top = d ? PAGES.device.top({ ...d, name: row.name, area: "network" }, "switch", search) : `<header class="head"><div><p class="crumb"><a href="#network">Network</a> › <a href="#network/switch">Switches</a></p><h1 style="font-size:26px">${esc(row.name)}</h1></div>${search}</header>`;
+    return `${top}${row.ports?.length ? this.large(row) : this.plainOne(row)}${d && row.kind !== "told" ? PAGES.device.properties(d) : ""}`;
+  },
+  /** A switch's front, what's plugged into it and the pressed port. */
   large(row) {
-    const used = row.ports.filter((p) => p.up), text = searchText.toLowerCase();
-    const about = (s, p) => `${p.number} ${s.on[p.number]?.name || ""} ${s.on[p.number]?.address || ""} ${s.on[p.number]?.mac || ""} ${(s.on[p.number]?.names || []).join(" ")} ${p.note}`.toLowerCase();
-    const shown = used.filter((p) => !text || about(row, p).includes(text)).sort((a, b) => b.bad - a.bad || portOrder(a.number, b.number));
-    const elsewhere = !text ? [] : network.switches.filter((s) => s !== row && s.ports).flatMap((s) => s.ports.filter((p) => p.up && about(s, p).includes(text)).map((p) => [s, p])).slice(0, 6);
+    const told = row.kind === "told", used = row.ports.filter((p) => p.up), text = searchText.toLowerCase();
+    const shown = used.filter((p) => !text || this.about(row, p).includes(text)).sort((a, b) => portOrder(a.number, b.number));
+    const elsewhere = !text ? [] : network.switches.filter((s) => s !== row && s.ports).flatMap((s) => s.ports.filter((p) => p.up && this.about(s, p).includes(text)).map((p) => [s, p])).slice(0, 6);
     const figures = [["In use", `${used.length} of ${row.ports.length}`], ...Object.entries(row.gauges).map(([k, v]) => [k, `${Math.round(v)}%`]), ["Up for", row.up_for ? lasted(Date.now() / 1000 - row.up_for) : ""], ["Version", row.version]].filter(([, v]) => v);
     const line = (p) => {
-      const on = row.on[p.number], open = chosen.port === p.number;
-      return `<tr${open ? ' class="on"' : ""}><td><button type="button" class="no" data-port="${esc(p.number)}" aria-pressed="${open}" aria-label="Port ${esc(p.number)}">${esc(p.number)}</button></td><th scope="row">${esc(on?.name || "Not seen yet")}</th><td data-label="Address">${esc(portWords(on))}</td>
-        <td data-label="Speed">${p.bad ? pill("warn", "Errors") : esc(speedWords(p.speed))}</td><td data-label="Down / up">${rate(p.down)} / ${rate(p.back)}</td></tr>${open ? `<tr class="open-here"><td colspan="5">${portDetail(row)}</td></tr>` : ""}`;
+      const on = row.on[p.number], open = chosen.port === p.number, how = on?.filled ? "Filled in for you" : on?.how === "worked out" ? "Worked it out" : "You said so";
+      return `<tr${open ? ' class="on"' : ""}><td><button type="button" class="no${on?.filled ? " filled" : ""}" data-port="${esc(p.number)}" aria-pressed="${open}" aria-label="Port ${esc(p.number)}">${esc(p.number)}</button></td><th scope="row">${esc(on?.name || "Not seen yet")}</th><td data-label="Address">${esc(portWords(on))}</td>
+        ${told ? `<td data-label="Speed">${how}</td>` : `<td data-label="Speed">${p.bad ? pill("warn", "Errors") : on?.filled ? "Port not known" : esc(speedWords(p.speed))}</td><td data-label="Down / up">${rate(p.down)} / ${rate(p.back)}</td>`}</tr>${open ? `<tr class="open-here"><td colspan="5">${portDetail(row)}</td></tr>` : ""}`;
     };
-    return `<section class="box switch-box"><div class="switch-head"><div class="name"><h2><a href="${deviceLink(row.id)}">${esc(row.name)}</a></h2>${pill(row.stage)}<span class="s">${esc(row.stage === "ok" ? [row.model, row.address].filter(Boolean).join(", ") : row.summary)}</span></div>
+    const guesses = Object.values(row.on).some((on) => on.filled);
+    const more = (row.spare || []).slice(0, 8).join(", ") + (row.spare?.length > 8 ? ` and ${row.spare.length - 8} more` : "");
+    const quiet = row.has_list === false ? `<p class="hint">${row.kind === "unifi" ? "UniFi" : "This model"} says which ports are in use, but not what's on each one.${guesses ? " So what's plugged in is drawn in the ports in use, in name order." : ""}${!told && more ? ` Also somewhere on it: ${esc(more)}.` : ""}</p>` : "";
+    const spare = !row.spare?.length || (!told && quiet) ? "" : told ? `<p class="hint amber">${plural(row.spare.length, "thing")} won't fit, because it only has ${plural(row.ports.length, "port")}: ${esc(more)}.</p>` : `<p class="hint">Also somewhere on this switch: ${esc(more)}.</p>`;
+    const change = told && can.admin ? `<button type="button" class="text" data-change-switch="${esc(row.id)}">Change what you told us</button>` : "";
+    const legend = [`<span><i class="bar" style="background:#4a86ee"></i>${told ? "You told us the port" : "Working"}</span>`, guesses ? '<span><i class="bar dashes"></i>Port not known, so it\'s in the next free one</span>' : "",
+      ...(told ? [] : ['<span><i class="bar" style="background:#f2b01e"></i><b>!</b> Needs a look</span>', '<span><i style="background:#1f9d58"></i>Connected</span>', '<span><i style="background:#f5b400"></i>Giving power (PoE)</span>']), '<span class="end">Press a port to see what\'s on it</span>'].join("");
+    // Beside the traffic graph a short list leaves room under it, so that's where the form goes.
+    const add = can.admin ? addForm(row) : "", under = row.kind === "asked" && used.length <= 10;
+    return `<section class="box switch-box"><div class="switch-head"><div class="name"><h2>${esc(row.model || row.name)}</h2>${told ? pill("info", "Manually added") : ""}${told && row.stage === "ok" ? "" : pill(row.stage)}<span class="s">${esc(row.stage === "ok" ? [row.address, whereWords(row.where)].filter(Boolean).join(", ") : row.summary)}</span></div>
         <div class="switch-figs">${figures.map(([k, v]) => `<div><span class="s">${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div></div>
-        ${front(row)}
-        <div class="legend"><span><i class="bar" style="background:#4a86ee"></i>Working</span><span><i class="bar" style="background:#f2b01e"></i><b>!</b> Needs a look</span><span><i style="background:#1f9d58"></i>Connected</span><span><i style="background:#f5b400"></i>Giving power (PoE)</span><span class="end">Press a port to see what's on it</span></div></section>
-      <div class="cols"><section class="box plugged" style="flex:3 1 480px"><div class="title"><h2>Plugged in to ${esc(row.name)}</h2><span>Names come from ${esc(network.names_from)}</span></div>
-          ${row.has_list === false ? `<p class="hint">${row.kind === "unifi" ? "UniFi says which ports are in use, but not what's on each one." : "This model says which ports are in use, but not what's on them."}${row.loose?.length ? ` Somewhere on it: ${esc(row.loose.slice(0, 12).join(", "))}${row.loose.length > 12 ? ` and ${row.loose.length - 12} more` : ""}.` : ""}</p>` : ""}
-          ${shown.length ? `<table class="ports"><thead><tr><th scope="col">Port</th><th scope="col">Device</th><th scope="col">Address</th><th scope="col">Speed</th><th scope="col">Down / up, Mb/s</th></tr></thead><tbody>${shown.map(line).join("")}</tbody></table>` : `<p class="empty">${text ? "Nothing on this switch matches." : "Nothing is plugged in."}</p>`}
-          ${elsewhere.length ? `<p class="also">Also on ${elsewhere.map(([s, p]) => `<a href="${switchLink(s.id, p.number)}">${esc(s.name)}, port ${esc(p.number)}</a>`).join(", ")}</p>` : ""}</section>
-        <div class="port-side" style="flex:2 1 320px">${portDetail(row)}</div></div>`;
+        <div class="front-row">${front(row)}${told ? `<div class="cant-ask"><b>Box Beacon can't ask this switch</b><p class="note">So there's no speed, traffic or power to show. What's plugged in comes from you, and from what the switch above it can see.</p>${change}</div>` : ""}</div>
+        <div class="legend">${legend}</div></section>
+      <div class="cols even"><div class="port-column" style="flex:3 1 480px"><section class="box plugged"><div class="title"><h2>Plugged in to ${esc(row.name)}</h2><span>${told ? "From you, and the switch above it" : `Names come from ${esc(network.names_from)}`}</span></div>
+          ${quiet}${spare}
+          ${shown.length ? `<table class="ports${told ? " told" : ""}"><thead><tr><th scope="col">Port</th><th scope="col">Device</th><th scope="col">Address</th>${told ? '<th scope="col">How we know the port</th>' : '<th scope="col">Speed</th><th scope="col">Down / up, Mb/s</th>'}</tr></thead><tbody>${shown.map(line).join("")}</tbody></table>` : `<p class="empty">${text ? "Nothing on this switch matches." : "Nothing is plugged in."}</p>`}
+          ${elsewhere.length ? `<p class="also">Also on ${elsewhere.map(([s, p]) => `<a href="${switchLink(s.id, p.number)}">${esc(s.name)}, port ${esc(p.number)}</a>`).join(", ")}</p>` : ""}</section>${under ? add : ""}</div>
+        <div class="port-column" style="flex:2 1 320px"><div class="port-side">${portDetail(row)}</div>${under ? "" : add}</div></div>`;
   },
-  /** Switches that can't say anything about their ports. */
-  simple(simple, hidden) {
-    if (!simple.length && !hidden.length) return "";
-    const rows = simple.map((s) => `<tr><th scope="row"><a href="${deviceLink(s.id)}">${esc(s.name)}</a></th><td data-label="Where">${esc(whereWords(s.where))}</td><td data-label="Behind it">${plural(s.behind, "device")}</td><td>${pill(s.stage)}</td>
-        <td class="end">${s.kind === "told" && can.admin ? `<button type="button" class="text" data-change-switch="${esc(s.id)}">Change</button>` : s.kind === "unifi" ? '<span class="s">From UniFi</span>' : ""}</td></tr>`);
-    rows.push(...hidden.map((h) => `<tr><th scope="row">Not named yet</th><td data-label="Where">${esc(whereWords(h.where))}</td><td data-label="Behind it">${plural(h.behind, "device")}</td><td>${pill("warn", "What is it?")}</td>
-        <td class="end">${can.admin ? `<button type="button" class="text" data-add-switch="${esc(h.where.to)}|${esc(h.where.port)}">Add it</button>` : ""}</td></tr>`));
-    return `<section class="box"><div class="title"><h2>Simpler switches</h2><span>No port information</span></div><p class="note pad-side">These can't be asked about their ports. You add them once, and what the switch above sees on that port goes under them.</p>
-      <table class="cards-on-phone"><thead><tr><th scope="col">Switch</th><th scope="col">Where</th><th scope="col">Behind it</th><th scope="col">Status</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>${rows.join("")}</tbody></table></section>`;
+  /** One of UniFi's switches that hasn't said which of its ports are in use. */
+  plainOne(row) {
+    return `<section class="box switch-box"><div class="switch-head" style="padding-bottom:16px"><div class="name"><h2>${esc(row.model || row.name)}</h2>${pill(row.stage)}<span class="s">${esc([row.address, whereWords(row.where)].filter(Boolean).join(", "))}</span></div>
+      <div class="switch-figs"><div><span class="s">Behind it</span><b>${plural(row.behind, "device")}</b></div></div></div><p class="note pad-side">It hasn't said which of its ports are in use yet.</p></section>`;
+  },
+  /** Switches nobody has named: several devices on one port give them away. */
+  unnamed(hidden) {
+    if (!hidden.length) return "";
+    const rows = hidden.map((h) => `<tr><th scope="row">Not named yet</th><td data-label="Where">${esc(whereWords(h.where))}</td><td data-label="Behind it">${plural(h.behind, "device")}</td><td>${pill("warn", "What is it?")}</td>
+        <td class="end">${can.admin ? `<button type="button" class="text" data-add-switch="${esc(h.where.to)}|${esc(h.where.port)}">Add it</button>` : ""}</td></tr>`).join("");
+    return `<section class="box"><div class="title"><h2>Switches nobody has named</h2><span>Several devices share one port</span></div><p class="note pad-side">Say what it is once. It gets a page of its own, and what the switch above sees on that port goes on it.</p>
+      <table class="cards-on-phone"><thead><tr><th scope="col">Switch</th><th scope="col">Where</th><th scope="col">Behind it</th><th scope="col">Status</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>${rows}</tbody></table></section>`;
   },
   /** Reading the traffic graph with a finger or the mouse. */
   after() {
+    drawGraph();
     for (const box of document.querySelectorAll("[data-traffic]")) {
       const svg = box.querySelector("svg"), words = box.querySelector("[data-traffic-words]"), was = words.textContent, line = box.querySelector("[data-traffic-line]");
       const near = (points, t) => points.reduce((best, p) => (Math.abs(p[0] - t) < Math.abs(best[0] - t) ? p : best), points[0] || [t, 0]);
@@ -405,6 +458,15 @@ FORMS["told-switch"] = async (form) => {
   say(id ? "Saved" : "Added. What's behind it goes under it by itself.");
   afterChange();
 };
+FORMS["add-to-switch"] = async (form) => {
+  const { known } = await ask("POST", `/api/switches/${encodeURIComponent(form.dataset.id)}/ports`, { name: form.name.value, port: form.port.value });
+  say(known ? "Moved here" : "Added");
+  if (form.port.value) chosen.port = form.port.value;
+  form.reset();
+  addPort = null;
+  document.activeElement?.blur();
+  afterChange();
+};
 FORMS.move = async (form) => {
   await ask("PUT", `/api/joins/${encodeURIComponent(form.dataset.id)}`, { to: form.to.value, port: form.port.value });
   say("Moved");
@@ -440,13 +502,14 @@ document.addEventListener("click", async (ev) => {
   const port = on("port");
   if (port) {
     chosen.port = port.dataset.port;
+    addPort = null;
     render();
     await PAGES.switches.loadTraffic().catch(() => null);
-    if (parts()[1]?.startsWith("switch")) render();
+    if (switchIn(parts()[1]) || parts()[0] === "device") render();
     return;
   }
-  const other = on("switch");
-  if (other) { location.hash = switchLink(other.dataset.switch); return; }
+  const unname = on("unname");
+  if (unname) { const [id, name] = two(unname, "unname"); if (await tryTo("DELETE", `/api/switches/${encodeURIComponent(id)}/ports/${encodeURIComponent(name)}`, null, "Taken off")) afterChange(); return; }
   const found = on("found");
   if (found) { finderPick = found.dataset.found; render(); return; }
   if (on("look")) { const answer = await tryTo("POST", "/api/switch-finder/look"); if (answer) { finder = answer; render(); loadPage(true); } return; }
@@ -491,7 +554,13 @@ document.addEventListener("click", async (ev) => {
   if (work) { if (await tryTo("PUT", `/api/joins/${encodeURIComponent(work.dataset.workOut)}`, { to: "" }, "Box Beacon works it out again")) { closeWindow(); afterChange(); } return; }
   if (spot) { mapPick = spot.dataset.spot; if (searchText) searchText = ""; render(); }
 });
-document.addEventListener("change", (ev) => {
+document.addEventListener("change", async (ev) => {
+  if (ev.target.matches?.("form[data-form=add-to-switch] [name=port]")) addPort = ev.target.value;
+  if (ev.target.dataset?.place) {
+    const [id, ...thing] = ev.target.dataset.place.split("|"), port = ev.target.value;
+    if (await tryTo("PUT", `/api/switches/${encodeURIComponent(id)}/ports`, { thing: thing.join("|"), port }, port ? `Moved to port ${port}` : "It goes in the next free port")) { if (port) chosen.port = port; ev.target.blur(); afterChange(); }
+    return;
+  }
   const form = ev.target.closest?.("form[data-form=told-switch]");
   if (!form) return;
   if (ev.target.name === "model") {
@@ -605,7 +674,7 @@ PAGES.map = {
     const slow = a.speed && a.speed < 1000 && a.kind === "wifi" ? `<p class="hint">It can do 1 Gb. Either the cable is damaged, or there's a slower switch in between.</p>` : "";
     const buttons = [a.device ? `<a class="btn" href="${deviceLink(a.device)}">Open it</a>` : "", a.kind === "switch" && a.asked && id.startsWith("switch:") ? `<a class="btn" href="${switchLink(id)}">See its ports</a>` : "",
       hidden && can.admin ? `<button type="button" class="btn primary" data-add-switch="${esc(a.where.to)}|${esc(a.where.port)}">Add it</button><button type="button" class="btn" data-fine="${esc(a.where.to)}|${esc(a.where.port)}">It isn't a switch</button>` : "",
-      container ? `<a class="btn" href="${deviceLink(a.host)}/containers">See its machine's containers</a>` : "",
+      container ? `<a class="btn" href="#software/containers/${encodeURIComponent(a.host)}">See its machine's containers</a>` : "",
       can.admin && !hidden && !inside && !["internet", "outside", "gateway"].includes(a.kind) ? `<button type="button" class="btn" data-move="${esc(id)}">${picture("pen", 14)}Move it</button>` : ""].join("");
     return `<div class="top"><div><h2>${esc(a.name)}</h2><span class="s">${esc([container ? "Container" : type === "Other" ? "" : type && oneOf(type), a.model === a.name ? "" : a.model].filter(Boolean).join(" · "))}</span></div>${a.stage === "guess" ? pill("warn", "What is it?") : pill(a.stage, container ? a.summary : id.startsWith("mac:") ? (a.stage === "ok" ? "On" : "Off") : undefined)}</div>
       ${a.stage !== "ok" && a.device && a.summary ? `<p class="hint amber">${esc(a.summary)}</p>` : slow}

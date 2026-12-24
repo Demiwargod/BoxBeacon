@@ -6,7 +6,7 @@ What it does:
     "what comes next?" from a list of headings and answers, the way a switch
     does. office_switch() makes the list for a small one: eight ports, a few
     things plugged in, and whatever the test wants to change.
-What uses it: tests/test_switches.py.
+What uses it: tests/conftest.py, for the tests of switches and of what's in each port.
 What it needs: the pysnmp library, for reading and writing the messages.
 """
 
@@ -19,6 +19,7 @@ from pysnmp.proto import api
 from pysnmp.proto.rfc1902 import Counter32, Counter64, Gauge32, Integer32, ObjectIdentifier, OctetString, TimeTicks
 
 V2 = api.PROTOCOL_MODULES[api.SNMP_VERSION_2C]
+PRINTER, PHONE, SHED = "00:80:77:aa:bb:01", "80:5e:c0:aa:bb:02", "00:80:77:aa:bb:03"  # what's plugged into ports 1, 2 and 8
 
 
 class PretendSwitch:

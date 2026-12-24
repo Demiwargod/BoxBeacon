@@ -9,7 +9,7 @@
 
   The address after # says which page is open, so Back, bookmarks and links in
   emails work: #overview, #hardware, #hardware/server, #device/agent:pi5,
-  #device/agent:pi5/containers, #issues/12, #cloud/costs, #settings/history.
+  #network/switch/switch:core, #issues/12, #cloud/costs, #settings/history.
 
   What uses it: app/static/index.html.
   What it needs: circle.js and front.js, loaded before it. The others, loaded
@@ -242,11 +242,12 @@ function matchesSearch(d) {
 function plain(text) {
   try { return decodeURIComponent(text); } catch { return text; }
 }
-/** The parts of the address after #, e.g. ["hardware", "server"], or ["device", "agent:pi5", "containers"] for a tab on a device's page. */
+/** The parts of the address after #, e.g. ["hardware", "server"] or ["device", "agent:pi5"]. */
 function parts() {
   const [first, ...rest] = location.hash.replace(/^#\/?/, "").split("/");
-  const tab = first === "device" && rest.length > 1 && ["connected", "running", "containers"].includes(rest.at(-1)) ? rest.pop() : "";
-  return [first || "overview", rest.map(plain).join("/"), tab];
+  // Older links could end in the name of a tab. Everything about a device is on one page now.
+  if (first === "device" && rest.length > 1 && ["connected", "running", "containers"].includes(rest.at(-1))) rest.pop();
+  return [first || "overview", rest.map(plain).join("/")];
 }
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
@@ -263,17 +264,33 @@ function pageFor(first) {
 }
 
 /**
- * What's under an area in the menu, as [key, name, how many have problems, how bad]: everything in it, then each
- * type. With only one type, "All" would be the same list again, so it's left out. Other has no types to choose from.
+ * What's under an area in the menu, as [key, name, how many have problems, how bad, what's under that]: everything in
+ * it, then each type with its own devices. With only one type, "All" would be the same list again, so it's left out.
+ * Other has no types to choose from. The menu never goes deeper than this.
  */
 function insideArea(area) {
-  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key)]);
+  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), devicesUnder(area.key, t)]);
   // Switches is there from the start for admins, as it's the way to add the first one.
-  if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, ""]);
-  const { hosts: machines, bad, worst } = state.menu.containers;
-  if (area.key === "software" && machines) types.push(["containers", "Containers", bad, worst]);
-  return types.length > 1 ? [["all", "All", 0, ""], ...types] : types;
+  if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, "", []]);
+  const { hosts: machines, bad, worst, machines: each } = state.menu.containers;
+  if (area.key === "software" && machines) types.push(["containers", "Containers", bad, worst, each.map((h) => [`software/containers/${encodeURIComponent(h.id)}`, h.name, h.worst])]);
+  return types.length > 1 ? [["all", "All", 0, "", []], ...types] : types;
 }
+const MOST_IN_MENU = 10;
+/** Every device of one type, for the menu, as [address, name, how bad]. With a lot of them, only the first ones, and always those with a problem. */
+function devicesUnder(areaKey, type) {
+  const all = state.devices.filter((d) => d.type === type.key), order = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  all.sort(order);
+  let show = all;
+  if (all.length > MOST_IN_MENU + 1) {
+    const bad = all.filter(isProblem).slice(0, MOST_IN_MENU);
+    show = [...bad, ...all.filter((d) => !bad.includes(d)).slice(0, MOST_IN_MENU - bad.length)].sort(order);
+  }
+  const rows = show.map((d) => [pageOf(d), d.name, isProblem(d) ? (worstOf([d]) === "warn" ? "warn" : "crit") : ""]);
+  return show.length < all.length ? [...rows, [`${areaKey}/${type.key}`, `Show all ${all.length}`, "", "more"]] : rows;
+}
+/** The address of a device's page, without the #. A switch's page has its ports, so it's with the other switches. */
+const pageOf = (d) => (d.type === "switch" ? `network/switch/${encodeURIComponent(d.id)}` : `device/${encodeURIComponent(d.id)}`);
 /** How many of these devices have a problem, and the colour for the worst: [2, "crit"]. */
 function problemsIn(which) {
   const bad = state.devices.filter((d) => which(d) && isProblem(d));
@@ -288,8 +305,13 @@ function drawMenu() {
     `<a class="nav" href="#${esc(key)}">${picture(icon)}<span class="t">${esc(label)}</span>${badge(count, kind, words)}</a>`;
   // An entry with pages of its own. They're always there, folded away until it's open.
   const group = (key, label, icon, pages, count, kind, words) => (!pages.length ? entry(key, label, icon, count, kind, words)
-    : `<div class="part" data-part="${esc(key)}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map(([page, name, bad, worst]) =>
-      `<a class="nav sub" href="#${esc(key)}/${esc(page)}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`).join("")}</div></div></div>`);
+    : `<div class="part" data-part="${esc(key)}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map((page) => second(key, page, words)).join("")}</div></div></div>`);
+  // The second level, and the third under it: each device of that type by name, in gold.
+  const second = (key, [page, name, bad, worst, own], words) => {
+    const line = `<a class="nav sub" href="#${esc(key)}/${esc(page)}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`;
+    return !own?.length ? line : `<div class="branch">${line}<div class="under"><div class="leaves">${own.map(([address, called, how, more]) =>
+      `<a class="nav leaf${more ? " more" : ""}" href="#${esc(address)}" title="${esc(called)}"><span class="t">${esc(called)}</span>${how ? `<b class="${how}"><span aria-hidden="true">!</span><span class="sr"> has a problem</span></b>` : ""}</a>`).join("")}</div></div></div>`;
+  };
   // Containers aren't devices, so on their own they don't make Software appear in the server's list.
   const listed = [...state.areas], last = listed.at(-1)?.key === "other" ? listed.length - 1 : listed.length;
   if (m.containers.hosts && !listed.some((a) => a.key === "software")) listed.splice(last, 0, { key: "software", label: "Software", icon: "apps", types: [] });
@@ -313,17 +335,24 @@ function drawMenu() {
   if (who.dataset.html !== about) { who.innerHTML = about; who.dataset.html = about; }
 }
 
-/** Mark the open page in the menu, and unfold the entry it's in. Nothing is redrawn, so one list slides open as the other slides shut. */
+/** Mark the open page in the menu, and unfold the entries it's in. Nothing is redrawn, so one list slides open as the other slides shut. */
 function markMenu(menu) {
-  const [first, second] = parts();
-  const device = first === "device" ? state.devices.find((d) => d.id === second) : null; // its area opens, at its type
-  const on = device ? device.area : first, inside = device ? device.type : second.split("/")[0].replace(/^find$/, "switch");
+  const [first, second] = parts(), [page, ...rest] = second.split("/"), id = first === "device" ? second : rest.join("/");
+  const device = id ? state.devices.find((d) => d.id === id || id.startsWith(`${d.id}/`)) : null; // its area opens, at its type
+  const on = first === "device" && device ? device.area : first, inside = first === "device" && device ? device.type : page.replace(/^find$/, "switch");
   let now = menu.querySelector(`:scope > a[href="#${CSS.escape(on)}"]`);
   menu.querySelectorAll(".part").forEach((part) => {
     const open = part.dataset.part === on, pages = [...part.querySelectorAll(".sub")];
     part.classList.toggle("open", open);
     part.firstElementChild.setAttribute("aria-expanded", open);
-    if (open) now = pages.find((page) => page.getAttribute("href") === `#${on}/${inside}`) || pages[0]; // the first, unless another is chosen
+    if (open) now = pages.find((one) => one.getAttribute("href") === `#${on}/${inside}`) || pages[0]; // the first, unless another is chosen
+  });
+  menu.querySelectorAll(".branch").forEach((branch) => {
+    const open = branch.contains(now);
+    branch.classList.toggle("open", open);
+    branch.firstElementChild.setAttribute("aria-expanded", open);
+    const own = open && device && [...branch.querySelectorAll(".leaf")].find((leaf) => leaf.getAttribute("href") === `#${first === "software" ? `software/containers/${encodeURIComponent(device.id)}` : pageOf(device)}`);
+    if (own) now = own;
   });
   menu.querySelector("[aria-current]")?.removeAttribute("aria-current");
   now?.setAttribute("aria-current", "page");
@@ -338,7 +367,7 @@ function keepFocus(inside, redraw) {
   const now = document.activeElement;
   let find = null;
   if (now && inside.contains(now)) {
-    const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show", "data-port", "data-found", "data-spot", "data-why", "data-patch", "data-patch-kind", "data-fold", "data-add"].find((n) => now.getAttribute(n));
+    const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show", "data-port", "data-found", "data-spot", "data-why", "data-patch", "data-patch-kind", "data-fold", "data-add", "data-place"].find((n) => now.getAttribute(n));
     if (name) find = `[${name}="${CSS.escape(now.getAttribute(name))}"]`;
   }
   redraw();
@@ -520,11 +549,12 @@ function modelPicker(d) {
 }
 
 PAGES.device = {
-  /** Fetch the open device's graph and its own changes, or what its open tab shows. */
-  async load(id) {
-    const d = state.devices.find((x) => x.id === id), tab = parts()[2];
+  /** Fetch the open device's graph and its own changes, and what's connected to it or running on it. */
+  async load(id, asSwitch = false) {
+    const d = state.devices.find((x) => x.id === id);
     if (!d) return;
-    if (tab) { await loadTab(d, tab); return; }
+    if (d.type === "switch" && !asSwitch) { await PAGES.switches.load(`switch/${id}`); return; } // it has a page of its own kind
+    if (!asSwitch) await loadConnected(d);
     if (d.type === "printer3d" && can.admin) models = await ask("GET", `/api/printers-3d?${new URLSearchParams({ device: id })}`);
     if (graph.id !== id) { graph = { id, label: firstReading(d), span: graph.span, data: null }; deviceEvents = []; }
     const wanted = `${graph.id} ${graph.label} ${graph.span}`;
@@ -533,30 +563,50 @@ PAGES.device = {
       ask("GET", `/api/events?${new URLSearchParams({ device: id, limit: 40 })}`)]);
     if (wanted === `${graph.id} ${graph.label} ${graph.span}`) { graph.data = data; deviceEvents = changes; }
   },
-  after() { drawGraph(); },
-  /** The circle and problems down the side; the device's name, its tabs and what's in the open one beside them. */
+  after(id) { if (state.devices.find((x) => x.id === id)?.type === "switch") PAGES.switches.after(); else drawGraph(); },
+  /** The circle and problems down the side, and everything about the device beside them. Things that join others together have the whole width. */
   draw(id) {
     const d = state.devices.find((x) => x.id === id);
+    if (d?.type === "switch") return PAGES.switches.draw(`switch/${id}`);
     if (!d) {
       return `<header class="head"><div><h1>That device isn't here</h1><p>It may have been removed, or hasn't been heard from since Box Beacon started.</p></div><a class="btn" href="#overview">Back to the Overview</a></header>`;
     }
     if (graph.id !== id) graph = { id, label: firstReading(d), span: graph.span, data: null };
+    if (HUBS.includes(d.type)) return this.hub(d);
     const area = state.areas.find((a) => a.key === d.area), problems = state.devices.filter(isProblem).sort(byWorst);
     const items = problems.slice(0, 12).map((p) => `<a class="item" href="${deviceLink(p.id)}"${p.id === id ? ' aria-current="true"' : ""}>${dot(p.stage)}
         <span style="min-width:0"><b>${esc(p.name)}</b><span class="s">${esc(p.summary)}</span></span><span class="for ${esc(p.stage)}">${p.since ? lasted(p.since) : ""}</span></a>`).join("");
-    const lead = d.stage === "ok" ? `<b class="ok">OK.</b> All checks are fine.` : d.stage === "offline" ? `<b>Offline${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}. ${["computer", "mobile", "tablet"].includes(d.type) ? "PCs and phones are" : "It's"} expected to come and go.`
-      : `<b class="${esc(d.stage)}">${d.stage === "purple" ? WORD.crit : WORD[d.stage]}${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}`;
-    const numbers = Object.values(d.issues), tab = parts()[2];
-    const issue = numbers.length ? `<a class="btn primary" href="#issues/${numbers[0]}">Open issue ${numbers[0]}</a>` : "";
     return `<div class="device"><aside class="side" aria-label="Every device">${circle(id, true)}
         <div class="title"><h2>Needs attention</h2><span>${problems.length} of ${state.devices.length}</span></div><div>${items || '<p class="note" style="padding:0 10px">Nothing else needs attention.</p>'}</div></aside>
       <div class="main"><div><a class="back" href="#${esc(d.area)}">${picture("back", 15)}${esc(area?.label || "Back")}</a>
-        <div class="head" style="align-items:flex-start"><div><h1 style="font-size:26px">${esc(d.name)}</h1><p class="lead">${lead}</p></div>
-          <div class="buttons">${muteButton("device", d.id, d.quiet)}${issue}</div></div>${deviceTabs(d, tab)}</div>
-        ${tab ? drawTab(d, tab) : this.properties(d)}</div></div>`;
+        <div class="head" style="align-items:flex-start"><div><h1 style="font-size:26px">${esc(d.name)}</h1><p class="lead">${this.lead(d)}</p></div>
+          <div class="buttons">${this.buttons(d)}</div></div></div>
+        ${this.properties(d, partsOf(d))}</div></div>`;
   },
-  /** The Properties tab: readings, graph, checks, changes and details. */
-  properties(d) {
+  /** How the device is, in a sentence. */
+  lead(d) {
+    return d.stage === "ok" ? `<b class="ok">OK.</b> All checks are fine.` : d.stage === "offline" ? `<b>Offline${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}. ${["computer", "mobile", "tablet"].includes(d.type) ? "PCs and phones are" : "It's"} expected to come and go.`
+      : `<b class="${esc(d.stage)}">${d.stage === "purple" ? WORD.crit : WORD[d.stage]}${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}`;
+  },
+  /** Mute, and the issue that's open for it. */
+  buttons(d) {
+    const numbers = Object.values(d.issues);
+    return `${muteButton("device", d.id, d.quiet)}${numbers.length ? `<a class="btn primary" href="#issues/${numbers[0]}">Open issue ${numbers[0]}</a>` : ""}`;
+  },
+  /** The top of a page with the whole width: where it is in the menu, its name and what can be done with it. */
+  top(d, typeKey, more = "") {
+    const area = state.areas.find((a) => a.key === d.area), type = state.types.find((t) => t.key === typeKey);
+    return `<header class="head"><div><p class="crumb"><a href="#${esc(d.area)}">${esc(area?.label || "")}</a> › <a href="#${esc(d.area)}/${esc(typeKey)}">${esc(type?.label || "")}</a></p><h1 style="font-size:26px">${esc(d.name)}</h1></div>${more}<div class="buttons">${this.buttons(d)}</div></header>`;
+  },
+  /** An access point, firewall or router: what it is and how it's doing, then everything on it. */
+  hub(d) {
+    const figures = [...(d.connected === null ? [] : [[d.type === "wifi" ? "On its Wi-Fi" : "Connected", d.connected]]), ...d.gauges.slice(0, 4).map((g) => [g.label, reading(g)])];
+    return `${this.top(d, d.type)}<section class="box switch-box"><div class="switch-head" style="padding-bottom:16px"><div class="name"><h2>${esc([d.maker, d.model].filter(Boolean).join(" ") || oneOf(d.type_label))}</h2>${pill(d.stage)}<span class="s">${d.stage === "ok" ? esc(d.address) : this.lead(d)}</span></div>
+        <div class="switch-figs">${figures.map(([k, v]) => `<div><span class="s">${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div></div></section>
+      ${partsOf(d)}${this.properties(d)}`;
+  },
+  /** Its readings and graph, then `more` about it, then its checks, changes and details. */
+  properties(d, more = "") {
     const id = d.id, old = d.stage === "offline" || d.stage === "down";
     const readings = d.gauges.map((g) => `<button type="button" class="reading ${old ? "" : esc(g.status)}" data-reading="${esc(g.label)}" aria-pressed="${graph.label === g.label}">
         <span class="k" title="${esc(g.label)}">${esc(g.label)}</span><strong>${esc(reading(g))}</strong><i style="--v:${share(g)}"></i></button>`).join("");
@@ -569,13 +619,13 @@ PAGES.device = {
     const log = deviceEvents.map((e) => `<tr class="opens" data-event="${e.id}"><td class="nowrap muted">${when(e.ts)}</td><td>${pill(e.new_status in WORD ? e.new_status : "unknown")}</td><td><button type="button" class="text">${esc(e.new_status === "ok" ? "Back to normal" : e.summary)}</button></td></tr>`).join("");
     const through = state.devices.find((x) => x.id === d.behind);
     const found = state.devices.find((x) => x.id === d.link_found); // what UniFi says, used unless something else is chosen
-    const choose = `<select class="pick" id="behind" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (worked out)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
+    const choose = `<select class="pick" id="behind" data-of="${esc(id)}" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (worked out)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
       .sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${esc(x.id)}"${x.id === d.behind && d.behind !== d.link_found ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
     const model = d.type === "printer3d" && can.admin ? modelPicker(d) : esc(d.model), extra = Object.entries(d.info).filter(([k]) => k !== "Make" && k !== "Model");
     const facts = [["Type", esc(oneOf(d.type_label))], ...(d.maker ? [["Make", esc(d.maker)]] : []), ...(model ? [["Model", model]] : []), ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...extra.map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
     const watched = d.id.startsWith("watched:");
     const remove = can.admin && d.removable ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
-    return `${readingsBox}
+    return `${readingsBox}${more}
         <div class="cols"><div style="flex:3 1 380px;min-width:0;display:flex;flex-direction:column;gap:16px">
             <section class="box"><h2>Checks</h2><div class="scroll"><table><tbody>${checks}</tbody></table></div></section>
             <section class="box"><div class="title"><h2>Errors and events</h2><span>Press one to see what it means</span></div>${log ? `<div class="scroll"><table><tbody>${log}</tbody></table></div>` : '<p class="empty">Nothing has changed yet.</p>'}</section></div>
@@ -727,7 +777,7 @@ document.addEventListener("keydown", (ev) => {
 
 document.addEventListener("change", async (ev) => {
   if (ev.target.id === "behind") {
-    await tryTo("PUT", `/api/joins/${encodeURIComponent(parts()[1])}`, { to: ev.target.value }, "Saved");
+    await tryTo("PUT", `/api/joins/${encodeURIComponent(ev.target.dataset.of)}`, { to: ev.target.value }, "Saved");
     ev.target.blur();
     refresh();
   }
