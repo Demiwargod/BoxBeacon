@@ -28,6 +28,8 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 - [Updates and downtime](#updates-and-downtime)
 - [Alerts](#alerts)
 - [Certificates](#certificates)
+- [The internet record](#the-internet-record)
+- [Reports](#reports)
 - [Cloud storage and costs](#cloud-storage-and-costs)
 - [Users and roles](#users-and-roles)
 - [History](#history)
@@ -54,6 +56,8 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 | **Printers** | Built in, nothing to set up | Ready, printing or stopped, paper jams and empty trays, and how full each toner or ink is |
 | **Anything else** | Built in | Ping, port or web-page checks: cameras, recorders, 3D printers, smart plugs, doorbells, alarms, iPads, DNS, web apps |
 | **Websites** | Built in | When each website's certificate runs out |
+| **The internet** | Built in | Every dropout, whether your own router was still there, how quickly it answers, and its speed if you switch tests on |
+| **Battery backups (UPS)** | Found by themselves, through the NAS or computer they're plugged into, or their own network card | On the mains or the battery, how full it is, how long it would last, and how much is plugged in |
 | **Azure and AWS** | Read-only keys, added in Settings | How much is in each storage account and S3 bucket, and what the account costs |
 
 Each device gets a list of checks, and shows the worst one:
@@ -661,6 +665,59 @@ Alerts to one phone are part of the free edition. More phones, Teams, Slack, web
 **Certificates** lists every website's certificate, soonest to run out first. Press **Add a website** for your own site, webmail or booking page. Anything Box Beacon already reaches over https is listed by itself. They're read four times a day, turning amber with 14 days left and red with 3; both can be changed there.
 
 Certificates are part of the free edition.
+
+## The internet record
+
+**Internet → Connection** keeps a record of your internet connection. There's nothing to set up.
+
+![The internet record: a block for each of the last 30 days, the speed against what was promised, and a list of dropouts](docs/internet.png)
+
+- **Dropouts.** Every 30 seconds, Box Beacon opens and closes a connection to Cloudflare, Google or Quad9. Nothing is sent. If none of them answers twice running, the internet is down, and it's written down from when until when.
+- **Your router.** Each dropout says whether your own router was still there. If it was, the fault was on the line or with the provider, which is the first thing they'll ask.
+- **Speed.** Choose how often to test it, or press **Test the speed now**. Each test takes about 16 seconds and uses up to 300 MB on a fast line, so tests are off until you choose. They use Cloudflare's speed test, which sees your internet address.
+- **What you were promised.** Type the speeds from your contract and the page says how close you get. With enough tests, it also says if evenings are slower.
+- **Print or save as PDF** makes one page to send to your provider.
+
+A small computer can't keep up with a very fast line, so a result near 1,000 Mb/s can read low. To switch the record off, open **Settings → Connections → Internet connection**. If UniFi also has a card for the internet, this one takes its place, so you're only told once.
+
+Seeing the record is part of the free edition. Keeping more than seven days of it, and printing it, is part of the paid edition.
+
+## Reports
+
+Pages to read, print or send on. Each has **Print or save as PDF**.
+
+### Your week
+
+What went wrong last week and for how long, in plain words, with what needs doing this week: what's still broken, security updates that have waited too long, certificates about to run out, and disks filling up.
+
+![The weekly report: last week in four sentences, and what to do this week](docs/week.png)
+
+It's always at **Reports → This week**. To get it by email every Monday at 8:00, tick **Weekly report** beside someone's address in **Settings → Alerts**. Someone who only wants the report can be set to **No alerts**.
+
+### Power cuts
+
+When the power goes, the hard part is knowing what didn't come back. **Reports → Power cuts** lists it for each one: what went off and came back, what stayed on, and what's still missing. Ten minutes after the power is back, everyone who gets every alert is told.
+
+Box Beacon works it out from how long each thing says it has been on. If your network equipment, your storage and Box Beacon's own machine all started within a few minutes of each other, that was a power cut. PCs restarting for updates don't count.
+
+With a **battery backup (UPS)** it knows to the second. One that's plugged into a NAS, a Pi or a Linux machine by USB is found by itself, once it's shared as a network UPS:
+
+- **QNAP:** in **Control Panel → External Device → UPS**, switch on network UPS support and add Box Beacon's address.
+- **Synology:** in **Control Panel → Hardware & Power → UPS**, switch on the network UPS server and allow Box Beacon's address.
+- **A Pi or Linux machine:** share it with NUT (Network UPS Tools), on its usual port, 3493.
+- **A UPS with a network card:** it's asked over SNMP, with the same read-only name as your switches.
+
+Not found? Press **New devices → Something else**, choose the type **UPS** and type the address.
+
+### Disks filling up
+
+Box Beacon watches how fast each disk fills. One that will be full within a month says so above its graph. One that will be full within two weeks gets a warning, while there's still time to do something.
+
+### Spreadsheets
+
+**Spreadsheet** downloads what you're looking at as a file for Excel, Google Sheets or Numbers. It's on every list of devices, and on Issues, Updates, Switches, the internet record and each graph.
+
+Power cuts, battery backups, disk warnings and spreadsheets are part of the free edition. The weekly report is part of the paid edition.
 
 ## Cloud storage and costs
 

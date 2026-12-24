@@ -25,6 +25,13 @@
 .empty-side { padding: 10px 16px 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; } .empty-side p { margin: 0; }
 .tall-list { max-height: 330px; overflow: auto; } .tall-list thead th { position: sticky; top: 0; z-index: 1; }
 
+/* ---- the reports ---- */
+.says ul { list-style: none; margin: 0; padding: 2px 16px 14px; display: flex; flex-direction: column; gap: 12px; } .says li { display: flex; gap: 11px; line-height: 1.5; } .says li .dot { margin-top: 1px; flex: none; }
+.says li a { color: var(--text); } .says li a:hover { text-decoration: underline; }
+.cut + .cut { margin-top: 0; } .cut-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 28px; margin-top: 14px; }
+.cut-list h3 { font-size: 14px; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; } .cut-list ul { list-style: none; margin: 0; padding: 0; } .cut-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--hair); }
+.filling { color: #7a5300; font-weight: 600; }
+
 /* ---- on paper ---- */
 .print-only { display: none; }
 @media print {

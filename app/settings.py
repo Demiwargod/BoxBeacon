@@ -89,6 +89,7 @@ DEFAULTS = {
     "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": [], "named": [], "way_out": {}},
     # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
     "patches": {"skipped": {}, "looked": {}},
+    "reports": {"weekly_sent": ""},  # which week's report has gone out, e.g. "2026-W52" (app/weekly.py)
     # Battery backups that were found (app/collectors/ups.py), and ones a person has removed, so they aren't found again.
     "ups": {"watch": [], "not": []},
     # The Internet page (app/internet.py). The speeds are what the provider promised, in Mb/s, or None.

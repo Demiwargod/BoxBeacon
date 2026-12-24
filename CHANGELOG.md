@@ -27,6 +27,17 @@ features, and PATCH fixes bugs.
   ours**, or **Don't know it** to open an issue.
 - **A backup when nobody responds.** Choose who's told if something critical waits 30 minutes
   without anyone taking it, commenting on it or muting it.
+- **A record of your internet connection.** Every dropout is written down, with whether your
+  own router was still there. Test the speed as often as you like, set it against what your
+  provider promised, and print one page to send them. It's under **Internet → Connection**.
+- **Reports**, a new heading in the menu. **This week** says what went wrong and what needs
+  doing, in plain words, and can go by email every Monday. **Power cuts** says what went off,
+  what came back and what didn't.
+- **Battery backups (UPS)** are found by themselves when a NAS, a Pi or a Linux machine shares
+  one, or when it has its own network card.
+- **"Full in about 9 days at this rate."** A disk that keeps filling gets a warning two weeks
+  before it's full.
+- **Spreadsheet** buttons on lists of devices, Issues, Updates, Switches and every graph.
 - **Every device by name in the menu**, in gold, under its type. It works for access points,
   servers, printers, cameras and everything else, and for the containers on each machine.
 

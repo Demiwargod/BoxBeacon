@@ -25,7 +25,7 @@ async function loadLine() { line = await ask("GET", `/api/internet?days=${lineDa
 
 /** The whole page, above the readings and checks every device has. */
 function internetPage(d) {
-  const top = PAGES.device.top(d, "connection", ` <button type="button" class="btn" data-print>Print or save as PDF</button>${can.change ? `<button type="button" class="btn primary" data-speed-now ${line?.testing || !line?.up ? "disabled" : ""}>${line?.testing ? "Testing…" : "Test the speed now"}</button>` : ""}`);
+  const top = PAGES.device.top(d, "connection", ` ${sheetButton("internet")}${PRINT}${can.change ? `<button type="button" class="btn primary" data-speed-now ${line?.testing || !line?.up ? "disabled" : ""}>${line?.testing ? "Testing…" : "Test the speed now"}</button>` : ""}`);
   if (!line) return `${top}<p class="empty">Loading…</p>`;
   const last = line.tests.find((t) => t.down != null), t = line.totals, provider = line.provider || line.provider_found;
   const figures = [[line.up ? "Up for" : "Down for", line.since ? lasted(line.since) : "–"], ["Response", line.response == null ? "–" : `${Math.round(line.response)} ms`],

@@ -64,6 +64,7 @@ const PICTURES = {
   issues: '<path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-9l-4.5 4v-4H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z"/><path d="M12 8v3.5M12 14v.1"/>',
   maintenance: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M12 12.5v3l2 1.2"/>',
   new: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  report: '<path d="M6 2.8h8.5L19 7.3v13.9H6z"/><path d="M14 3v5h5M9 12.5h7M9 16.5h5"/>',
   certificate: '<path d="M12 3l8 3v5.5c0 4.8-3.3 8-8 9.7-4.7-1.7-8-4.9-8-9.7V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   settings: '<path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/>',
   mute: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10zM10 19a2.2 2.2 0 0 0 4 0M4 4l16 16"/>',
@@ -325,6 +326,7 @@ function drawMenu() {
     entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), group("maintenance", "Maintenance", "maintenance", [["updates", "Updates", m.security, "warn"], ["downtime", "Downtime"]], m.security, "warn", "for security"),
     m.arrivals ? entry("new", "New devices", "new", m.arrivals, "warn", "just joined") : entry("new", "New devices", "new", m.new_devices || "", "", "found"),
     entry("certificates", "Certificates", "certificate", m.certificates || "", m.certificates_worst, "running out"),
+    group("reports", "Reports", "report", Object.entries(REPORTS).map(([key, [name]]) => [key, name])),
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
   const menu = document.getElementById("menu");
   if (menu.dataset.html !== html) { keepFocus(menu, () => { menu.innerHTML = html; }); menu.dataset.html = html; }
@@ -526,7 +528,7 @@ PAGES.area = {
       ? `<div class="scroll"><table class="list-table"><thead${allFolded ? " hidden" : ""}><tr><th scope="col">Status</th><th scope="col">Device</th><th scope="col">What's happening</th><th scope="col">For</th>
           ${columns.map((c) => `<th scope="col" class="r">${c.label}</th>`).join("")}<th scope="col">Last 24 hours</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty">${searchText || areaShow !== "all" || type ? "Nothing here matches." : esc(HELP[area.key] || "Nothing here yet.")}</div>`;
-    return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${searchBox("Name, address or problem")}</header>
+    return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${sheetButton("devices")}${searchBox("Name, address or problem")}</header>
       <section class="box"><div class="bar-row" role="group" aria-label="Show">${button("all", "Everything")}${button("problems", "Problems only")}${button("offline", "Offline only")}<span class="note">Worst first. Press a device to open it.</span></div>
         ${list}</section>`;
   },
@@ -558,6 +560,9 @@ PAGES.connection = {
   draw(second, first) { const d = this.one(); return d ? PAGES.device.draw(d.id) : PAGES.area.draw(second, first); },
   after() { const d = this.one(); if (d) PAGES.device.after(d.id); },
 };
+
+/** When a disk will be full, in words. */
+const fullIn = (days) => (days < 1 ? "Full today at this rate" : `Full in about ${plural(days, "day")} at this rate`);
 
 PAGES.device = {
   /** Fetch the open device's graph and its own changes, and what's connected to it or running on it. */
@@ -626,8 +631,8 @@ PAGES.device = {
     const spans = Object.entries(SPANS).map(([key, [label]]) => `<button type="button" class="btn small" data-span="${key}" aria-pressed="${graph.span === key}">${label}</button>`).join("");
     const readingsBox = d.gauges.length ? `<section class="box" aria-label="Readings">${old ? `<p class="note" style="padding:12px 16px 0">These are the last readings it sent, ${ago(d.last_seen)}.</p>` : ""}
         <div class="readings" role="group" aria-label="Choose a reading to graph">${readings}</div>
-        <div class="graph-part"><div class="head"><div><h2>${esc(graph.label)}, ${SPANS[graph.span][1]}</h2><span class="s">${graph.span === "year" ? "One average for each day" : "Every reading"}</span></div>
-          <div class="buttons" role="group" aria-label="How far back">${spans}</div></div><div class="graph" id="graph"></div></div></section>` : "";
+        <div class="graph-part"><div class="head"><div><h2>${esc(graph.label)}, ${SPANS[graph.span][1]}</h2><span class="s">${graph.span === "year" ? "One average for each day" : "Every reading"}${graph.label in (d.full_in || {}) ? `. <b class="filling">${esc(fullIn(d.full_in[graph.label]))}</b>` : ""}</span></div>
+          <div class="buttons" role="group" aria-label="How far back">${spans}<a class="btn small" href="/api/export/readings?${esc(new URLSearchParams({ device: id, label: graph.label, span: graph.span }))}" download title="These readings as a spreadsheet">Spreadsheet</a></div></div><div class="graph" id="graph"></div></div></section>` : "";
     const checks = d.checks.map((c) => `<tr><td style="width:1%">${pill(c.status)}</td><th scope="row">${esc(c.name)}</th><td>${esc(c.detail)}</td></tr>`).join("");
     const log = deviceEvents.map((e) => `<tr class="opens" data-event="${e.id}"><td class="nowrap muted">${when(e.ts)}</td><td>${pill(e.new_status in WORD ? e.new_status : "unknown")}</td><td><button type="button" class="text">${esc(e.new_status === "ok" ? "Back to normal" : e.summary)}</button></td></tr>`).join("");
     const through = state.devices.find((x) => x.id === d.behind);

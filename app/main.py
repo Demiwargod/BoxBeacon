@@ -55,6 +55,7 @@ Endpoints:
     app/api_network.py      switches and what's on their ports, finding them, and the Map
     app/api_patches.py      what's waiting to be updated, on everything
     app/api_internet.py     dropouts and speed tests
+    app/api_reports.py      the weekly report, power cuts, and lists as spreadsheets
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -97,7 +98,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import psutil
 from fastapi import FastAPI, HTTPException, Request
@@ -105,7 +106,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_network, api_new_devices, api_patches, api_people, api_watch, arrivals as who_is_that, containers, printers_3d
+from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_network, api_new_devices, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
@@ -132,6 +133,7 @@ from .hardware import build_pc_device
 from .history import History
 from .internet import FINE, GONE, NOT_KNOWN, InternetRecord
 from .issues import STRANGER, Alert, Issues, Problem
+from .lists import Lists
 from .local_tls import LocalCertificates
 from .mailer import GETS, Story, emails_for, letter, send as send_email
 from .messages import Channels
@@ -378,6 +380,10 @@ async def housekeeping() -> None:
         except Exception as problem:  # a full disk, say: try again next minute
             trouble("history", problem)
         minutes += 1
+        try:
+            send_weekly_report()
+        except Exception as problem:
+            trouble("weekly report", problem)
 
 
 async def send_messages() -> None:
@@ -586,6 +592,30 @@ def look_for_power_cuts(now: float | None = None) -> None:
     for cut in power_cuts.look(seen, now, battery):
         story = power_news(cut, settings.link())
         tell_news(story.title, [story], now)
+
+
+# ------------------------------------------------------------------ the weekly report
+def write_weekly_report(now: float | None = None) -> dict:
+    """Last week in plain words. Everything it says comes from the same places as the pages."""
+    now = now or time.time()
+    filling = [(device.name, f"device/{quote(device.id, safe='')}", label, days) for device, *_ in classified(now) for label, days in forecasts.of(device.id).items() if days <= WARN_WITHIN]
+    return weekly.write_week({
+        "issues": issues.listing(now), "watching": len(store.devices), "certificates": site_certificates.rows(now), "filling": filling, "arrivals": arrivals_view(),
+        "updates": patches.view(classified(now), every_report(), now)["rows"], "power": power_cuts.view(now - weekly.WEEK),
+        "internet": internet_record.totals(now - weekly.WEEK, now) if internet_record.since else None,
+        "internet_before": internet_record.totals(now - 2 * weekly.WEEK, now - weekly.WEEK) if internet_record.since else None}, now)
+
+
+def send_weekly_report(now: float | None = None) -> None:
+    """On Monday morning, email the report to everyone who's down for it. Once."""
+    now, conf = now or time.time(), settings.values["email"]
+    people = [person["email"] for person in conf["recipients"] if person.get("weekly")]
+    this_week = weekly.due(settings.values["reports"]["weekly_sent"], now)
+    if this_week and people and conf["enabled"]:
+        settings.values["reports"]["weekly_sent"] = this_week
+        settings.save()
+        subject, text, html = weekly.email(write_weekly_report(now), settings.link())
+        outbox.add([(address, subject, text, html) for address in people], now)
 
 
 # ------------------------------------------------------------------ who's that?
@@ -2099,6 +2129,8 @@ app.include_router(api_network.routes(
     unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""},
     hosts=lambda: containers.hosts_view(classified(), every_report())))
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
+lists = Lists(classified, issues, store, lambda: patches.view(classified(), every_report()), network, internet_record, history, made_by, mac_of)
+app.include_router(api_reports.routes(settings, week=lambda: write_weekly_report(), power_cuts=power_cuts.view, lists=lists.all(), read_json=json_object))
 app.include_router(api_internet.routes(settings, internet_record, watch_changed=apply_settings, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
