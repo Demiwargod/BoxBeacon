@@ -113,6 +113,8 @@ function when(ts) {
   const date = d.toLocaleDateString([], { day: "numeric", month: "short", ...(Math.abs(days) > 300 ? { year: "numeric" } : {}) });
   return days > 1 && days < 7 ? `${date} ${time}` : date;
 }
+/** The same, for the middle of a sentence: "today 14:02", but still "25 Dec". */
+const whenInside = (ts) => when(ts).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase());
 
 /** Turn a time (seconds since 1970) into "5m ago" style text. */
 function ago(ts) {
@@ -320,7 +322,7 @@ function drawMenu() {
   const cloud = !m.cloud_on && !can.admin ? "" : group("cloud", "Cloud", "cloud", [["storage", "Storage"], ["costs", "Costs"]], m.cloud, "warn", "needs attention");
   const html = [entry("overview", "Overview", "overview"), entry("map", "Map", "map", can.admin ? m.map || "" : "", "", "to check"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
     entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), group("maintenance", "Maintenance", "maintenance", [["updates", "Updates", m.security, "warn"], ["downtime", "Downtime"]], m.security, "warn", "for security"),
-    entry("new", "New devices", "new", m.new_devices || "", "", "found"),
+    m.arrivals ? entry("new", "New devices", "new", m.arrivals, "warn", "just joined") : entry("new", "New devices", "new", m.new_devices || "", "", "found"),
     entry("certificates", "Certificates", "certificate", m.certificates || "", m.certificates_worst, "running out"),
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
   const menu = document.getElementById("menu");

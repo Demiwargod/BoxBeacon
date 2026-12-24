@@ -15,7 +15,8 @@ import httpx
 import pytest
 
 from app.issues import Alert
-from app.mailer import MailProblem, Outbox, emails_for, send_microsoft, send_smtp, write
+from app.mailer import MailProblem, emails_for, send_microsoft, send_smtp, write
+from app.outbox import Outbox
 
 NOW = 1_800_000_000.0
 M365 = {"enabled": True, "how": "m365", "from": "alerts@example.com", "tenant": "t", "client_id": "c", "secret": "s"}

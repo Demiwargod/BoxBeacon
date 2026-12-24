@@ -57,7 +57,7 @@ EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$")
 READABLE = ("/api/state", "/api/events", "/api/history/", "/api/issues", "/api/maintenance",
             "/api/certificates", "/api/scan", "/api/cloud/", "/api/network/", "/api/containers", "/api/patches", "/api/me")
 # What a power user may also change.
-POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance", "/api/patches")
+POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance", "/api/patches", "/api/arrivals")
 
 
 def may(role: str, method: str, path: str) -> bool:

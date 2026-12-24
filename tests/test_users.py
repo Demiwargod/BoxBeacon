@@ -53,7 +53,7 @@ READERS_MAY = {("GET", p) for p in (
     "/api/network/connected/{device_id:path}", "/api/patches")} | {("PUT", "/api/me/password")}
 POWER_MAY = READERS_MAY | {("POST", "/api/issues/{issue_id}/{what}"), ("POST", "/api/mutes"), ("DELETE", "/api/mutes/{mute_id}"),
                            ("PUT", "/api/maintenance"), ("DELETE", "/api/maintenance/{window_id}"),
-                           ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked")}
+                           ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked"), ("POST", "/api/arrivals")}
 
 
 def every_route():

@@ -19,6 +19,14 @@ features, and PATCH fixes bugs.
   leaves out the speed, traffic and power that can't be read.
 - **Add something to this switch**: choose a device Box Beacon knows and it moves there, or
   type a name for something it can't see. **Which port is it in?** puts it in the right place.
+- **Alerts on phones, in Microsoft Teams, in Slack, or sent to another program.** Phones use
+  the free ntfy app, with nothing to sign up for: press **Add a phone** and scan a code. All
+  of it is in **Settings → Alerts**, which was called Email alerts.
+- **Who's that?** After a first day of learning what belongs there, Box Beacon tells you when
+  something new joins your network, what it looks like and where it's connected. Say **It's
+  ours**, or **Don't know it** to open an issue.
+- **A backup when nobody responds.** Choose who's told if something critical waits 30 minutes
+  without anyone taking it, commenting on it or muting it.
 - **Every device by name in the menu**, in gold, under its type. It works for access points,
   servers, printers, cameras and everything else, and for the containers on each machine.
 
@@ -32,9 +40,13 @@ features, and PATCH fixes bugs.
 - A switch that only says which ports are in use now shows what's on it in those ports, with
   dashed cables, instead of in a sentence.
 
+- The address messages point to is chosen once for all of them, under **When to tell people**.
+  The one you had for emails is kept.
+
 ### Fixed
 
 - "Uplinks" was printed above the case on small switches.
+- Dates in the middle of a sentence had a small letter: "25 dec".
 
 ## [2.3.1] - 2026-12-24
 

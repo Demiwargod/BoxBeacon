@@ -102,13 +102,13 @@ def test_history_limits(client, auth):
 # ------------------------------------------------------------------ email settings
 def test_email_settings_keep_secrets_to_themselves(client, auth, monkeypatch):
     ids = {"tenant": "9d1c0000-0000-4000-8000-000000000001", "client_id": "9d1c0000-0000-4000-8000-000000000002"}
-    good = {"enabled": True, "how": "m365", "from": "alerts@example.com", **ids, "secret": "top-secret", "link": "https://192.168.1.50:8444",
+    good = {"enabled": True, "how": "m365", "from": "alerts@example.com", **ids, "secret": "top-secret",
             "recipients": [{"email": "Ops@Example.com", "gets": "all"}]}
     saved = client.put("/api/settings/email", headers=auth, json=good)
     assert saved.status_code == 200 and "top-secret" not in saved.text and saved.json()["secret_saved"]
     assert client.put("/api/settings/email", headers=auth, json={**good, "secret": ""}).status_code == 200  # an empty box keeps it
     for wrong in ({"from": "x"}, {"tenant": "x"}, {"recipients": []}, {"recipients": [{"email": "x", "gets": "all"}]}, {"how": "pigeon"},
-                  {"recipients": [{"email": "a@x.co", "gets": "some"}]}, {"link": "nonsense"}, {"how": "smtp", "host": ""},
+                  {"recipients": [{"email": "a@x.co", "gets": "some"}]}, {"recipients": [{"email": "a@x.co", "gets": "none"}]}, {"how": "smtp", "host": ""},
                   {"how": "smtp", "host": "mail.example.com", "port": 0}, {"how": "smtp", "host": "mail.example.com", "username": "u"}):
         assert client.put("/api/settings/email", headers=auth, json={**good, **wrong}).status_code == 400, wrong
     assert "top-secret" not in client.get("/api/settings/backup", headers=auth).text
@@ -117,7 +117,7 @@ def test_email_settings_keep_secrets_to_themselves(client, auth, monkeypatch):
     async def fake(conf, to, subject, text, html):
         sent.append((conf["secret"], to))
 
-    monkeypatch.setattr("app.api_watch.send", fake)
+    monkeypatch.setattr("app.api_alerts.send", fake)
     assert client.post("/api/settings/email/test", headers=auth, json={"to": "ops@example.com"}).json() == {"sent": "ops@example.com"}
     assert sent == [("top-secret", "ops@example.com")]
     assert client.post("/api/settings/email/test", headers=auth, json={"to": "stranger@example.com"}).status_code == 400

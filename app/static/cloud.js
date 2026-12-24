@@ -60,7 +60,7 @@ function storagePage() {
   const s = cloudStorage, about = "Azure Blob Storage and Amazon S3";
   if (!s) return `<header class="head"><div><h1>Cloud storage</h1><p>${about}</p></div></header><p class="empty">Loading…</p>`;
   if (!s.connected) return cloudEmpty("Cloud storage", about);
-  const checked = s.busy ? "Checking now…" : s.checked ? `Checked ${when(s.checked).toLowerCase()}${s.next > Date.now() / 1000 ? `, next at ${until(s.next)}` : ""}` : "Not checked yet";
+  const checked = s.busy ? "Checking now…" : s.checked ? `Checked ${whenInside(s.checked)}${s.next > Date.now() / 1000 ? `, next at ${until(s.next)}` : ""}` : "Not checked yet";
   const head = `<header class="head"><div><h1>Cloud storage</h1><p>${about}</p></div><span class="note">${checked}</span>${can.admin
     ? `<button type="button" class="btn" data-cloud-check ${s.busy ? "disabled" : ""}>${s.busy ? "Checking…" : "Check now"}</button>` : ""}</header>${cloudNotes(s.notes)}`;
   if (!s.rows.length) return `${head}<section class="box empty"><h2>Nothing stored yet</h2>Storage accounts and buckets appear here once they've been read.</section>`;
@@ -78,7 +78,7 @@ function storagePage() {
   const newest = Math.max(...s.rows.map((r) => r.measured));
   return `${head}${stats}<div class="cols"><section class="box" style="flex:3 1 460px"><div class="title"><h2>Storage accounts and buckets</h2><span class="keys">${legend}</span></div>
       <div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col" class="wide-only" style="width:28%">Size by tier</th><th scope="col" class="r">Size</th><th scope="col" class="r">30 days</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="foot-note">Azure works out sizes a few times a day and AWS once a day, so a figure can stay the same for hours.${newest ? ` The newest here was measured ${when(newest).toLowerCase()}.` : ""}</p></section>
+      <p class="foot-note">Azure works out sizes a few times a day and AWS once a day, so a figure can stay the same for hours.${newest ? ` The newest here was measured ${whenInside(newest)}.` : ""}</p></section>
     <section class="box pad place" style="flex:2 1 330px" aria-live="polite">${placeDetail(chosen)}</section></div>`;
 }
 
@@ -133,7 +133,7 @@ function costsPage() {
   const option = (value, label, now) => `<option value="${esc(value)}"${value === now ? " selected" : ""}>${esc(label)}</option>`;
   const which = c.choices.length > 1 ? `<label><span class="sr">Account</span><select class="pick" id="costs-connection" style="width:auto">${c.choices.map((x) => option(x.id, x.name, c.chosen)).join("")}</select></label>` : "";
   const months = `<label><span class="sr">Month</span><select class="pick" id="costs-month" style="width:auto">${[...c.months].reverse().map((m) => option(m.month, monthName(m.month, true), c.month)).join("")}</select></label>`;
-  const head = `<header class="head"><div><h1>Cloud costs</h1><p>${about}</p></div><span class="note">${c.busy ? "Reading them now…" : c.updated ? `Updated ${when(c.updated).toLowerCase()}` : ""}</span><div class="buttons">${which}${months}</div></header>${cloudNotes(c.notes)}
+  const head = `<header class="head"><div><h1>Cloud costs</h1><p>${about}</p></div><span class="note">${c.busy ? "Reading them now…" : c.updated ? `Updated ${whenInside(c.updated)}` : ""}</span><div class="buttons">${which}${months}</div></header>${cloudNotes(c.notes)}
     ${c.mixed ? '<p class="note">Your accounts are billed in different currencies, so each is shown on its own.</p>' : ""}`;
   if (!c.days.length) return `${head}<section class="box empty"><h2>No costs ${c.updated ? `for ${monthName(c.month)}` : "yet"}</h2>${c.updated ? "Nothing was charged, or the cloud is still adding it up." : "They're read when you connect an account, and then at 02:00 every day."}</section>`;
   const show = (n, whole) => money(n, c.currency, whole), before = c.months.at(-2), last = c.days.at(-1)[0], name = monthName(c.month);
@@ -210,8 +210,8 @@ function drawClouds(message = "") {
     : `<p class="note line">${pill(ok ? "ok" : "unknown", ok ? name : `${name}: waiting`)} <span>${ok ? good : "Not read yet"}${note ? ` ${esc(note)}` : ""}</span></p>`);
   const card = (c) => { const s = c.status; return `<div class="cloud-card"><div class="line" style="justify-content:space-between"><h3>${esc(c.name)} <span class="muted" style="font-weight:400">${CLOUD_NAMES[c.kind]}</span></h3>
       <span class="buttons"><button type="button" class="btn small" data-cloud-edit="${esc(c.id)}">Change</button><button type="button" class="btn small danger" data-cloud-remove="${esc(c.id)}">Remove</button></span></div>
-      ${part(c.storage, "Storage", s.storage_ok, s.storage_problem, s.storage_note, `${plural(s.places, c.kind === "aws" ? "bucket" : "storage account")}, checked ${when(s.storage_ok).toLowerCase()}.`, s.storage_waiting)}
-      ${part(c.costs, "Costs", s.costs_ok, s.costs_problem, s.costs_note, `Read ${when(s.costs_ok).toLowerCase()}${s.currency ? `, in ${esc(s.currency)}` : ""}.${c.budget ? ` Budget ${money(c.budget, s.currency, true)} a month.` : ""}`, s.costs_waiting)}</div>`; };
+      ${part(c.storage, "Storage", s.storage_ok, s.storage_problem, s.storage_note, `${plural(s.places, c.kind === "aws" ? "bucket" : "storage account")}, checked ${whenInside(s.storage_ok)}.`, s.storage_waiting)}
+      ${part(c.costs, "Costs", s.costs_ok, s.costs_problem, s.costs_note, `Read ${whenInside(s.costs_ok)}${s.currency ? `, in ${esc(s.currency)}` : ""}.${c.budget ? ` Budget ${money(c.budget, s.currency, true)} a month.` : ""}`, s.costs_waiting)}</div>`; };
   const list = clouds.connections.map((c) => (cloudForm?.id === c.id ? cloudEditor(c) : card(c))).join("");
   const add = cloudForm && !cloudForm.id ? cloudEditor(cloudForm) : `<div><h3 style="padding-bottom:10px">${clouds.connections.length ? "Connect another" : "Connect a cloud"}</h3><div class="choices">
       <button type="button" class="choice-card" data-cloud-add="azure"><b>Azure</b><span class="note">Blob Storage sizes and what your subscriptions cost</span></button>

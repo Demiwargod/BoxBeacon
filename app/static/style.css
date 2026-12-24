@@ -341,7 +341,12 @@ dialog::backdrop { background: rgba(14, 26, 43, .5); }
 .mail b { display: block; padding: 11px 14px; font-weight: 600; }
 .mail p { margin: 0; padding: 12px 14px; font-size: 13.5px; line-height: 1.6; }
 /* Each part has its own place, so an icon that a password manager slips in can't push the others onto a new line. */
-.who-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; gap: 8px; } .who-row > * { grid-row: 1; } .who-email { grid-column: 1; } .who-gets { grid-column: 2; } .who-row > .btn { grid-column: 3; }
+.who-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto auto; gap: 8px 12px; align-items: center; } .who-row > * { grid-row: 1; } .who-email { grid-column: 1; } .who-gets { grid-column: 2; } .form .who-weekly { grid-column: 3; font-size: 13.5px; } .who-row > .btn { grid-column: 4; }
+/* Settings, Alerts */
+.ways td .s { max-width: 46ch; } .wrong-words { color: #a82722 !important; } .choices.ways-to-add .choice-card { flex-basis: 190px; }
+.steps.small { gap: 10px; padding-bottom: 14px; font-size: 14px; }
+.scan-code { display: flex; gap: 16px; align-items: center; } .scan-code > svg { width: 148px; height: 148px; flex: none; border: 1px solid var(--line); border-radius: 8px; } .scan-code > div { display: flex; flex-direction: column; gap: 8px; }
+.note.indent { padding: 2px 0 0 28px; } .toggle.after { flex-wrap: wrap; } .form .toggle.after input[type="number"] { width: 76px; height: 36px; accent-color: auto; }
 .update-progress { display: flex; flex-direction: column; gap: 8px; }
 .update-progress .line { justify-content: space-between; }
 .bar.big { height: 12px; border-radius: 6px; background: #e4e9ef; overflow: hidden; }
@@ -455,7 +460,8 @@ input.copy, #wall-link, #wall-link-https { font-family: ui-monospace, SFMono-Reg
   .pop .sheet { right: auto; left: 0; }
   .type-row, .rule-form, .agent-forms { grid-template-columns: minmax(0, 1fr); }
   .nas-row, .who-row { grid-template-columns: minmax(0, 1fr) auto; } .nas-row .nas-name, .who-email { grid-column: 1 / -1; }
-  .who-row > .who-gets, .who-row > .btn { grid-row: 2; } .who-gets { grid-column: 1; } .who-row > .btn { grid-column: 2; }
+  .who-row > .who-gets, .who-row > .btn { grid-row: 2; } .who-gets { grid-column: 1; } .who-row > .btn { grid-column: 2; } .form .who-row > .who-weekly { grid-row: 3; grid-column: 1 / -1; padding-bottom: 8px; }
+  .scan-code { align-items: flex-start; } .scan-code > svg { width: 116px; height: 116px; }
   .limits { grid-template-columns: 1fr; }
   .set-nav { margin: 0 -14px; padding: 0 14px; }
   .settings section { padding: 16px 14px; } .settings section > .scroll { margin: 0 -14px -16px; }

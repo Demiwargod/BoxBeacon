@@ -54,9 +54,15 @@ def client():
     """A test browser for the whole run. `with` starts and stops the app properly."""
     from fastapi.testclient import TestClient
 
-    from app.main import app
+    from app import main
+    from app.outbox import NotSent
 
-    with TestClient(app) as test_client:
+    async def nothing_leaves(*_):
+        """Tests set up phones and Teams channels, and nothing may ever be sent to one."""
+        raise NotSent("Nothing is sent from the tests.")
+
+    main.channels.sender = nothing_leaves
+    with TestClient(main.app) as test_client:
         yield test_client
 
 

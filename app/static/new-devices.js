@@ -7,11 +7,12 @@
   be added or ignored all at once. Box Beacon works out what each one is, who
   made it and what to call it, so most need nothing typed. Beside the list are
   the steps for adding something: a line to paste on a computer, or a simple
-  check for anything with nothing to install.
+  check for anything with nothing to install. At the top is anything that has
+  only just joined, to say whether it's yours.
 
   What uses it: app/static/index.html, after pages.js.
   What it needs: app.js (menu, windows, groups, FORMS), and the server's
-  /api/scan and /api/checks.
+  /api/scan, /api/checks and /api/arrivals.
 */
 "use strict";
 
@@ -27,7 +28,7 @@ PAGES.new = {
   draw() {
     if (!found) return `<header class="head"><div><h1>New devices</h1></div></header><p class="empty">Loading…</p>`;
     const busyNow = found.progress, networks = found.networks.join(", "), count = found.new.length;
-    const looked = found.last_scan ? `Looked at ${networks} ${when(found.last_scan).toLowerCase()}${found.auto ? ", again every hour" : ""}` : networks ? "Not scanned yet" : "";
+    const looked = found.last_scan ? `Looked at ${networks} ${whenInside(found.last_scan)}${found.auto ? ", again every hour" : ""}` : networks ? "Not scanned yet" : "";
     const sub = count ? `${count} on your network that Box Beacon isn't watching yet` : found.last_scan ? "Everything that answered is being watched" : "Find what's on your network, and add it";
     const buttons = can.admin && networks ? `<button type="button" class="btn" data-scan-setup>Networks</button><button type="button" class="btn primary" data-scan-now ${busyNow ? "disabled" : ""}>${busyNow ? "Scanning…" : "Scan now"}</button>` : "";
     const head = `<header class="head"><div><h1>New devices</h1><p>${sub}</p></div><span class="note">${esc(looked)}</span><div class="buttons">${buttons}</div></header>`;
@@ -36,9 +37,24 @@ PAGES.new = {
     const lists = can.admin && !networks ? `<section class="box">${scanSetup()}</section>` : count ? foundLists(found.new, false) : `<section class="box"><p class="empty">${esc(nothing)}</p></section>`;
     const warning = count && found.problem ? `<p class="hint amber">${esc(found.problem)}</p>` : "";
     const ignored = found.ignored.length ? `<p class="note">${found.ignored.length} ignored. <button type="button" class="text" data-ignored>${showIgnored ? "Hide them" : "Show them"}</button></p>${showIgnored ? foundLists(found.ignored, true) : ""}` : "";
-    return `${head}${bar}${missedNetworks()}<div class="cols"><div class="found-lists">${warning}${lists}${ignored}</div>${can.admin ? `<section class="box pad add-panel" aria-live="polite">${addPanel()}</section>` : ""}</div>`;
+    return `${head}${bar}${missedNetworks()}${whosThat()}<div class="cols"><div class="found-lists">${warning}${lists}${ignored}</div>${can.admin ? `<section class="box pad add-panel" aria-live="polite">${addPanel()}</section>` : ""}</div>`;
   },
 };
+
+// ------------------------------------------------------------------ who's that?
+/** What has joined the network for the first time lately, and whether anyone knows it. */
+function whosThat() {
+  const lately = found.arrivals;
+  if (!lately.length) return "";
+  const rows = lately.map((a) => {
+    const about = [a.maker || (a.hides ? "Hides its real address" : ""), a.type, a.address, a.mac].filter(Boolean).join(" · ");
+    const place = a.where ? `On ${esc(a.where)}` : a.here ? "" : "Not here now", issue = a.unknown ? state.issues_by_hand?.[`stranger:${a.id}`] : null;
+    const buttons = !can.change ? "" : `<button type="button" class="btn small" data-ours="${esc(a.id)}" data-yes="1" aria-label="${esc(a.name)} is ours">It's ours</button>${a.unknown ? "" : ` <button type="button" class="btn small" data-ours="${esc(a.id)}" data-yes="" aria-label="Nobody knows ${esc(a.name)}">Don't know it</button>`}`;
+    return `<tr><th scope="row">${esc(a.name)}<span class="s">${esc(about)}</span></th><td class="muted">${place}<span class="s">Joined ${whenInside(a.at)}</span></td>
+      <td>${a.unknown ? `${pill("warn", "Nobody knows it")}${issue ? ` <a class="s" href="#issues/${issue}">Issue ${issue}</a>` : ""}` : ""}</td><td class="r nowrap c-do">${buttons}</td></tr>`;
+  }).join("");
+  return `<section class="box whos-that"><div class="title"><h2>Who's that?</h2><span>New on your network in the last two weeks</span></div><table class="cards-on-phone"><tbody>${rows}</tbody></table></section>`;
+}
 
 // ------------------------------------------------------------------ the lists
 /** Everything found, a box for each heading in the menu's order. In each, a line for every sort of thing from one maker. */
@@ -220,6 +236,12 @@ document.addEventListener("click", async (ev) => {
   if (ignore) {
     const answer = await tryTo("POST", "/api/scan/ignore", { addresses: ignore.dataset.ignore.split(" "), ignored: Boolean(ignore.dataset.to) });
     if (answer) { found = answer; render(); refresh(); }
+    return;
+  }
+  const whose = on("ours");
+  if (whose) {
+    const ours = Boolean(whose.dataset.yes), answer = await tryTo("POST", "/api/arrivals", { id: whose.dataset.ours, ours }, ours ? "Good. It won't be asked about again." : "An issue has been opened, so somebody looks into it.");
+    if (answer) { found = answer; await refresh(); render(); }
     return;
   }
   if (on("ignored")) { showIgnored = !showIgnored; render(); return; }

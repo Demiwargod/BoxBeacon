@@ -48,7 +48,9 @@ Endpoints:
   More routes are kept beside what they do, and listed at the top of each file:
     app/api_help_desk.py    issues, mutes and maintenance windows
     app/api_people.py       users and roles
-    app/api_watch.py        graphs, certificates, New devices, email alerts and history settings
+    app/api_watch.py        graphs, certificates and history settings
+    app/api_new_devices.py  New devices: scanning, adding and ignoring
+    app/api_alerts.py       alerts by email, phone and chat, and whose something new is
     app/api_cloud.py        cloud storage and costs, and Settings → Cloud
     app/api_network.py      switches and what's on their ports, finding them, and the Map
     app/api_patches.py      what's waiting to be updated, on everything
@@ -101,11 +103,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_cloud, api_help_desk, api_network, api_new_devices, api_patches, api_people, api_watch, containers, printers_3d
+from . import __version__, api_alerts, api_cloud, api_help_desk, api_network, api_new_devices, api_patches, api_people, api_watch, arrivals as who_is_that, containers, printers_3d
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
 from .agents import ID_PATTERN, build_device
+from .arrivals import Arrivals
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
 from .collectors.qnap import QNAPCollector
@@ -122,15 +125,17 @@ from .catalogue import CATALOGUE
 from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, Sorted, area_of, comes_and_goes, host_in, maker_and_model, short_name, sort_device
 from .hardware import build_pc_device
 from .history import History
-from .issues import Issues, Problem
+from .issues import STRANGER, Alert, Issues, Problem
 from .local_tls import LocalCertificates
-from .mailer import Outbox, emails_for
+from .mailer import GETS, emails_for, letter, send as send_email
+from .messages import Channels
 from .network import Network, host_of
+from .outbox import Outbox
 from .patches import Patches
 from .pi_installer import PiCodes, program
 from .port_listener import PortListener
 from .reports import RECEIPT, fit_in, is_changes, may_be_quiet_for, with_receipt
-from .scan import KINDS, NetworkScan, group_of, maker_of, tidy_mac
+from .scan import KINDS, NetworkScan, group_of, made_up, maker_of, tidy_mac
 from .models import CATEGORIES, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
@@ -156,7 +161,9 @@ settings = Settings(cfg["general"]["data_dir"])
 history = History(cfg["general"]["data_dir"], lambda: settings.values["history"])
 store.on_reading = history.record
 issues = Issues(store.db, lambda: settings.values["maintenance"]["windows"])
-outbox = Outbox(store.db, lambda: settings.values["email"])
+outbox = Outbox(store.db, lambda: settings.values["email"], send_email)
+channels = Channels(store.db, lambda: settings.values["alerts"]["channels"])
+arrivals = Arrivals(store.db)
 scan = NetworkScan(store.db, lambda: settings.values["scan"])
 cloud = Cloud(store.db, lambda: settings.values["cloud"]["connections"], lambda: settings.values["history"])
 pi_codes = PiCodes()
@@ -310,7 +317,7 @@ async def watchdog() -> None:
     most: whatever goes wrong with the others, the alerts still go out.
     """
     while True:
-        for part in (look_at_agents, record_areas, look_for_issues, store.write_reports):
+        for part in (look_at_agents, record_areas, look_for_issues, look_for_arrivals, store.write_reports):
             try:
                 part()
             except Exception as problem:
@@ -341,14 +348,17 @@ async def housekeeping() -> None:
         minutes += 1
 
 
-async def send_emails() -> None:
-    """Send waiting emails. Checked often, so an alert goes within seconds."""
-    while True:
-        await asyncio.sleep(10)
-        try:
-            await outbox.send_due()
-        except Exception as problem:
-            trouble("email", problem)
+async def send_messages() -> None:
+    """Send whatever is waiting: emails, and messages to phones and chat. Checked often, so an alert goes within seconds."""
+    async def keep_sending(name: str, send_due) -> None:
+        """One way of sending. Email and the rest each have a loop, so a slow mail server doesn't hold up a phone."""
+        while True:
+            await asyncio.sleep(10)
+            try:
+                await send_due()
+            except Exception as problem:
+                trouble(name, problem)
+    await asyncio.gather(keep_sending("email", outbox.send_due), keep_sending("messages", channels.send_due))
 
 
 async def check_certificates_and_scan() -> None:
@@ -465,12 +475,71 @@ def problems_now(now: float) -> tuple[list[Problem], set, set[str]]:
 
 
 def look_for_issues(now: float | None = None) -> None:
-    """Open and close issues to match what's wrong now, and put any alerts that are due in the outbox."""
+    """Open and close issues to match what's wrong now, and tell people about any alerts that are due."""
     now = now or time.time()
     alerts = issues.sync(*problems_now(now), now)
+    if settings.has_backup():
+        alerts += issues.unanswered(settings.values["alerts"]["nobody_after"] * 60, now)
+    if alerts:
+        tell_people(alerts, now)
+
+
+def tell_people(alerts: list[Alert], now: float) -> None:
+    """Put alerts in the queue for everyone who asked for them, by email, phone and chat."""
+    email, link = settings.values["email"], settings.link()
+    if email["enabled"]:
+        outbox.add(emails_for(alerts, email["recipients"], network.connected_through, link, now), now)
+    channels.alert(alerts, network.connected_through, link, now)
+
+
+# ------------------------------------------------------------------ who's that?
+def look_for_arrivals(now: float | None = None) -> None:
+    """Notice anything that has just joined the network, and say so to everyone who gets everything."""
+    now = now or time.time()
+    if scan.last_scan or scan.unifi_at or book.known:
+        arrivals.start(now)
+    joined = arrivals.look(network.unwatched_now(now) + scan.without_mac(), now)
+    if not joined or not settings.values["alerts"]["new_devices"]:
+        return
+    subject, stories = who_is_that.news(joined, settings.link(), now)
+    channels.news(subject, stories, now)
     email = settings.values["email"]
-    if alerts and email["enabled"]:
-        outbox.add(emails_for(alerts, email["recipients"], network.connected_through, email["link"], now), now)
+    if email["enabled"]:
+        outbox.add([(person["email"], subject, *letter(stories)) for person in email["recipients"] if GETS[person["gets"]] == GETS["all"]], now)
+
+
+def arrivals_view() -> list[dict]:
+    """What has joined lately and hasn't been claimed, with everything that's known about each now. Watching something, or ignoring it, claims it."""
+    waiting = arrivals.waiting()
+    if not waiting:
+        return []
+    _, things, facts = network.picture()
+    here = {item["mac"]: item for item in network.unwatched_now()}
+    watched = {mac for one, thing in things.items() if not one.startswith("mac:") for mac in thing.macs}
+    rows = []
+    for row in waiting:
+        if row["mac"] and (row["mac"] in watched or scan.is_ignored(row["mac"])):
+            arrivals.answer(row["key"], True, "")
+            continue
+        known = here.get(row["mac"]) or {**facts.get(f"mac:{row['mac']}", {}), "where": ""}
+        rows.append({"id": row["key"], "mac": row["mac"], "at": row["first_seen"], "unknown": row["verdict"] == "unknown", "name": known.get("name") or row["name"] or row["key"].removeprefix("at:"),
+                     "address": known.get("address") or (row["key"].removeprefix("at:") if row["key"].startswith("at:") else ""), "maker": known.get("maker", ""), "where": known["where"],
+                     "here": row["mac"] in here or not row["mac"], "hides": made_up(row["mac"]), "type": TYPES.get(known.get("type", ""), ("",))[0]})
+    return rows
+
+
+def whose_is_it(key: str, ours: bool, who: str) -> int | None:
+    """Someone has said whether something new is theirs. If nobody recognises it, open an issue that says where it is, and return its number."""
+    arrivals.answer(key, ours, who)
+    if ours:
+        if number := issues.for_device(f"stranger:{key}").get(STRANGER):
+            issues.comment(number, who, "It's ours.")
+            issues.resolve(number, who)
+        return None
+    row = next((r for r in arrivals_view() if r["id"] == key), None) or {"name": key, "where": "", "address": "", "mac": ""}
+    where = f"It's connected to {row['where']}. " if row["where"] else ""
+    facts = ", ".join(filter(None, (row["address"], row["mac"])))
+    return issues.raise_by_hand(f"stranger:{key}", row["name"], "network", STRANGER, f"{who} doesn't know what this is. {where}{facts}".strip(), who)
 
 
 def start_collector(collector: Collector) -> None:
@@ -575,7 +644,7 @@ async def lifespan(_app: FastAPI):
     await listener.start()
     await start_https()  # also opens the wall screen's ports, when it's switched on
     background = [asyncio.create_task(loop()) for loop in
-                  (watchdog, https_watch, housekeeping, send_emails, check_certificates_and_scan, read_clouds)]
+                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds)]
     yield
     for task in background:
         task.cancel()
@@ -1181,6 +1250,7 @@ def state_payload() -> dict:
         ],
         "menu": {**menu_counts(now), "containers": containers.counts(hosts)},
         "types": [{"key": key, "label": label, "area": area} for key, (label, area, _) in TYPES.items()],
+        "issues_by_hand": issues.opened_by_hand(),
     }
 
 
@@ -1192,7 +1262,8 @@ def menu_counts(now: float) -> dict:
     except Exception as problem:  # the menu is on every page: better without this number than no pages at all
         trouble("updates", problem)
         security = 0
-    return {"issues": issues.counts(now), "new_devices": len(scan_view()["new"]),
+    found = scan_view()
+    return {"issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
             "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
             "security": security}
@@ -1218,7 +1289,7 @@ def scan_view() -> dict:
         addresses.add(check.get("host") or urlsplit(check["url"]).hostname or "")
         macs.add(check.get("mac", ""))
     names = {d.name.casefold() for d in store.devices.values()} | {check["name"].casefold() for check in settings.values["watch"]["checks"]}
-    view = scan.view(addresses - {""}, macs - {""}, names)
+    view = {**scan.view(addresses - {""}, macs - {""}, names), "arrivals": arrivals_view()}
     for item in (*view["new"], *view["ignored"]):
         item["area"] = area_of(item["suggested"])
     return {**view, "headings": {key: label for key, (label, _) in AREAS.items()}}
@@ -1935,6 +2006,9 @@ app.include_router(api_people.routes(
 app.include_router(api_new_devices.routes(
     settings, scan, pi_codes, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,
     dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "", agent_token=lambda: cfg["agents"]["token"], token_can_be_guessed=token_can_be_guessed, read_json=json_object))
+app.include_router(api_alerts.routes(
+    settings, channels, outbox, who=lambda request: request.state.user["name"], whose_is_it=whose_is_it,
+    learning_until=arrivals.learning_until, scan_view=scan_view, read_json=json_object))
 app.include_router(api_watch.routes(
-    settings, history, site_certificates, outbox, watch_changed=apply_settings,
+    settings, history, site_certificates, watch_changed=apply_settings,
     issue_for=lambda device_id: issues.for_device(device_id).get("Certificate"), read_json=json_object))

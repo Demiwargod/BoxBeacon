@@ -14,7 +14,7 @@ from pathlib import Path
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "new-devices.js", "network.js", "patches.js", "settings.js", "cloud.js")
+SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "new-devices.js", "network.js", "patches.js", "settings.js", "alerts.js", "cloud.js")
 
 
 def read(name: str) -> str:
