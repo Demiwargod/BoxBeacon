@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 
 from .files import read_json, write_private
 from .mailer import EMAIL, GETS, HOST, MAX_RECIPIENTS
-from .wall import MAX_FRAME_HOSTS, check_frame_host
+from .wall import check_frame_hosts
 
 # If the updater has not been in touch for this long, the Settings window
 # says it is not running. It normally checks in every 5 minutes.
@@ -68,7 +68,8 @@ DEFAULTS = {
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
     "wall": {"enabled": False, "secret": "", "frame_from": []},
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
-    "https": {"enabled": False, "addresses": []},
+    # "own" is true once somebody's own certificate has been used (app/own_certificate.py): from then on it's the only one.
+    "https": {"enabled": False, "addresses": [], "own": False},
     "entra": {"enabled": False, "tenant": "", "client_id": "", "secret": "", "allowed": []},
     # Settings → History (app/history.py): days of every reading, the most space, then one average a day.
     "history": {"days": 30, "max_gb": 30, "daily": True, "daily_days": 365, "event_days": 365},
@@ -217,6 +218,7 @@ class Settings:
     def __init__(self, data_dir: str | Path):
         """Load settings.json from the data folder, or start with the defaults."""
         self.path = Path(data_dir) / "settings.json"
+        self.certificate_covers = lambda address: True  # Box Beacon's own is made for every address typed. app/main.py changes this for one that isn't
         self.values = json.loads(json.dumps(DEFAULTS))  # a fresh copy, never the shared defaults
         saved, _ = read_json(self.path)  # nothing on the first run, or if the file is damaged: the defaults are safe
         for key, value in saved.items():
@@ -445,18 +447,11 @@ class Settings:
     def set_wall_frames(self, hosts: list) -> list[str]:
         """Save the pages allowed to show the wall screen inside themselves (e.g. Home Assistant).
 
-        Each entry is tidied by check_frame_host(); a bad one raises ValueError and nothing is saved.
+        Each entry is tidied by check_frame_hosts(); a bad one raises ValueError and nothing is saved.
         """
         if not isinstance(hosts, list):
             raise ValueError("Send a list of addresses.")
-        tidy = []
-        for host in hosts:
-            if str(host or "").strip():
-                checked = check_frame_host(host)
-                if checked not in tidy:
-                    tidy.append(checked)
-        if len(tidy) > MAX_FRAME_HOSTS:
-            raise ValueError(f"Up to {MAX_FRAME_HOSTS} addresses can show the wall screen.")
+        tidy = check_frame_hosts(hosts)
         self.values["wall"]["frame_from"] = tidy
         self.save()
         return tidy
@@ -476,6 +471,16 @@ class Settings:
             https["addresses"] = check_addresses(addresses if addresses is not None else https["addresses"])
         https["enabled"] = bool(on)
         self.save()
+
+    def https_address(self) -> str:
+        """The first address people use that the certificate is good for, or "" when there isn't one."""
+        return next((a for a in self.values["https"]["addresses"] if self.certificate_covers(a)), "")
+
+    def set_own_certificate(self, used: bool) -> None:
+        """Remember that somebody's own certificate is the one to use, or that they've gone back to Box Beacon's."""
+        if self.values["https"]["own"] != used:
+            self.values["https"]["own"] = used
+            self.save()
 
     def set_entra(self, on: bool, tenant: str, client_id: str, secret: str = "", allowed=None) -> None:
         """Check and save Microsoft Entra sign-in. An empty secret box keeps the saved secret."""
@@ -613,8 +618,8 @@ class Settings:
     # ------------------------------------------------------------ alerts on phones and in chat
     def link(self) -> str:
         """The address of this Box Beacon, for messages to point to. Without one saved, its local https address if that's on."""
-        https = self.values["https"]
-        return self.values["alerts"]["link"] or (f"https://{https['addresses'][0]}:{os.environ.get('BOXBEACON_HTTPS_PORT') or 8444}" if https["enabled"] and https["addresses"] else "")
+        on = self.values["https"]["enabled"] and self.https_address()
+        return self.values["alerts"]["link"] or (f"https://{on}:{os.environ.get('BOXBEACON_HTTPS_PORT') or 8444}" if on else "")
 
     def set_alerts(self, given: dict) -> None:
         """Save when to tell people, and the address messages point to. Anything left out stays as it is."""
@@ -1231,13 +1236,14 @@ class Settings:
         lines += ["", "## Sign-in on site", "",
                   f"- Local HTTPS address: **{'on' if https['enabled'] else 'off'}**",
                   f"- Addresses: {cell(', '.join(https['addresses']) or 'none')}",
+                  f"- Certificate: {'your own, read from its files when Box Beacon starts' if https['own'] else 'made by Box Beacon'}",
                   f"- Microsoft Entra sign-in: **{'on' if entra['enabled'] else 'off'}**",
                   f"- Tenant ID: {cell(entra['tenant'] or 'not set')}",
                   f"- Client ID: {cell(entra['client_id'] or 'not set')}",
                   f"- Client secret: {saved(bool(entra['secret']))}",
                   f"- Who may sign in: {cell(', '.join(entra['allowed']) or 'anyone in the organisation')}",
-                  "- The local certificate is not in this file: a rebuilt Box Beacon makes a new one, "
-                  "which devices need to trust again."]
+                  "- No certificate is in this file. " + ("Copy your own back to where it was." if https["own"] else
+                                                          "A rebuilt Box Beacon makes a new one, which devices need to trust again.")]
         lines += ["", "## Users and roles", ""]
         if people:
             lines += ["| Name | Email | Role | Password |", "| --- | --- | --- | --- |"]

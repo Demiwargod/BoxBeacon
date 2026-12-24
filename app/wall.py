@@ -20,8 +20,9 @@ What it does:
          in Settings → Wall screen (for example a Home Assistant dashboard).
 
     It can also be opened over HTTPS (8445 inside the container;
-    BOXBEACON_WALL_HTTPS_PORT on your network) once the local HTTPS address is
-    switched on in Settings → Sign-in on site. A page opened over HTTPS, such
+    BOXBEACON_WALL_HTTPS_PORT on your network), with your own certificate (see
+    app/own_certificate.py) or once the local HTTPS address is switched on in
+    Settings → Sign-in on site. A page opened over HTTPS, such
     as Home Assistant at an https:// address, can only show the HTTPS one.
 
     Routes on this port (nothing else is served here):
@@ -79,33 +80,57 @@ HEADERS = {
 POLICY = ("default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; "
           "connect-src 'self'; base-uri 'none'; form-action 'none'; ")
 
-# A name or IPv4 address, then an optional :port. Kept this strict because it goes
-# straight into a header: no spaces, quotes or semicolons can get through.
-FRAME_HOST = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::(\d{1,5}))?$")
+# A name or IPv4 address, then an optional :port (:* is any port). Kept this strict because
+# it goes straight into a header: no spaces, quotes or semicolons can get through.
+FRAME_HOST = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::(\d{1,5}|\*))?$")
+SECURE = "https://"
 
 
 def check_frame_host(text: str) -> str:
     """Tidy one "allowed to show the wall screen" entry, or raise ValueError saying what to type.
 
     Takes what people paste: a whole address such as
-    http://192.168.1.101:8123/lovelace/0 becomes 192.168.1.101:8123.
+    http://192.168.1.101:8123/lovelace/0 becomes 192.168.1.101:8123, which lets
+    that page in however it's opened. An https:// address keeps its https://,
+    and then only that exact address is let in.
     """
     text = str(text or "").strip().lower()
+    secure = SECURE if text.startswith(SECURE) else ""
     if "://" in text:
         text = urlsplit(text).netloc
     text = text.split("/")[0].rsplit("@", 1)[-1]
     found = FRAME_HOST.match(text)
-    if not found or (found.group(1) and not 0 < int(found.group(1)) < 65536):
+    if not found or (found.group(1) not in (None, "*") and not 0 < int(found.group(1)) < 65536):
         raise ValueError(f"\"{text or '(empty)'}\" isn't an address: type a name or IP address, "
                          "with its port if it has one, e.g. 192.168.1.101:8123 or homeassistant.local:8123.")
-    return text
+    return secure + text if secure else text.removesuffix(":*")
+
+
+def check_frame_hosts(given: list) -> list[str]:
+    """Tidy the whole list, in the order it was typed.
+
+    A finished "frame-ancestors 'self' http://… https://…" line can be pasted as it
+    is, and any line of whole addresses is taken apart. The https:// half of a page that's let in both ways
+    already isn't kept twice.
+    """
+    tidy: list[str] = []
+    for line in given:
+        line = str(line or "").strip()
+        for one in re.split(r"[\s,;]+", re.sub(r"(?i)^frame-ancestors\s|'self'", " ", line)) if "://" in line else [line]:
+            checked = check_frame_host(one) if one else ""
+            if checked and checked not in tidy and checked.removeprefix(SECURE).removesuffix(":*") not in tidy:
+                tidy.append(checked)
+    if len(tidy) > MAX_FRAME_HOSTS:
+        raise ValueError(f"Up to {MAX_FRAME_HOSTS} addresses can show the wall screen.")
+    return tidy
 
 
 def headers_for(frame_hosts: list[str]) -> dict:
     """The headers for every answer. With no hosts, no other page may show the wall screen.
 
     A host without a port is allowed on any port, so Home Assistant's :8123 works.
-    Both http and https are listed so the page works whichever way it's opened.
+    Both http and https are listed so the page works whichever way it's opened,
+    unless it was given as an https:// address: then it's that one and no other.
     """
     headers = dict(HEADERS)
     if not frame_hosts:
@@ -114,6 +139,9 @@ def headers_for(frame_hosts: list[str]) -> dict:
         return headers
     sources = []
     for host in frame_hosts:
+        if host.startswith(SECURE):
+            sources.append(host)
+            continue
         where = host if ":" in host else f"{host}:*"
         sources += [f"http://{where}", f"https://{where}"]
     # X-Frame-Options can't name more than one page, so only frame-ancestors is sent.

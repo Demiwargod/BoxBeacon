@@ -140,6 +140,15 @@ def test_every_script_is_on_the_page_and_in_these_tests():
     assert page == ["circle.js", *SCRIPTS]
 
 
+def test_no_two_scripts_give_something_the_same_name():
+    """The scripts share one page. If two of them use a name, the browser refuses the whole of the second, and its pages never open."""
+    where = {}
+    for script in SCRIPTS:
+        for name in re.findall(r"^(?:async )?(?:const|let|class|function\*?) (\w+)", read(script), re.M):
+            where.setdefault(name, []).append(script)
+    assert not {name: scripts for name, scripts in where.items() if len(scripts) > 1}
+
+
 def test_the_overview_and_the_wall_screen_are_drawn_by_the_same_code():
     """They have to look the same, so neither may draw the boxes, the circle's place or the lists for itself."""
     assert "frontPage(" in read("app.js") and "frontPage(" in read("wall.js")

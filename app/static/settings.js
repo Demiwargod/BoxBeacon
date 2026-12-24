@@ -886,11 +886,16 @@ function wallAddress() {
     || (!host.includes(".") && host !== "localhost");
   const shownHost = local ? host : "BOX-BEACON-ADDRESS";
   // The HTTPS address must use a name or IP address in Box Beacon's certificate.
-  const secureHost = wall.https_addresses.includes(host) ? host : (wall.https_addresses[0] || shownHost);
+  const secureHost = wall.https_addresses.includes(host) ? host : (wall.https_addresses[0] || (wall.own ? "" : shownHost));
   const bracket = (h) => (h.includes(":") ? `[${h}]` : h);
   return { local, link: `http://${shownHost}:${wall.port}${wall.path}`,
-           secure: `https://${bracket(secureHost)}:${wall.https_port}${wall.path}` };
+           secure: secureHost && `https://${bracket(secureHost)}:${wall.https_port}${wall.path}` };
 }
+
+/** What a certificate of your own covers, as a name to try: "beacon.example.com" for *.example.com. */
+const nameToTry = (own) => { const star = own.names.find((n) => n.startsWith("*.")); return star ? `beacon${star.slice(1)}` : own.names[0] || ""; };
+/** The day a certificate runs out, such as 24 Mar 2027. */
+const runsOutOn = (seconds) => new Date(seconds * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 
 /** The part of the wall screen's Settings that lets pages such as Home Assistant show it. */
 function wallFramesPart() {
@@ -904,7 +909,7 @@ function wallFramesPart() {
   return `<b class="wall-sub">Show it inside another page</b>
     <p class="note">Other pages can't show the wall screen inside themselves unless you name them here, for example a
       Home Assistant dashboard with a <b>Webpage</b> card. One per line: an address with its port, such as
-      <code>192.168.1.101:8123</code>. ${list.length ? "" : "None yet."}</p>
+      <code>192.168.1.101:8123</code>. Start it with <code>https://</code> to allow only that exact address. ${list.length ? "" : "None yet."}</p>
     <div class="form"><label>Pages allowed to show the wall screen
       <textarea id="wall-frames" rows="3" spellcheck="false" placeholder="192.168.1.101:8123">${esc(list.join("\n"))}</textarea></label></div>
     ${https}
@@ -946,16 +951,18 @@ function drawWall(message) {
       ? `<table class="type-table"><thead><tr><th>Screen</th><th>Address</th><th>Last seen</th></tr></thead><tbody>
           ${wall.screens.map((s) => `<tr><td>${esc(s.browser)}</td><td>${esc(s.address)}</td><td>${ago(s.seen)}</td></tr>`).join("")}</tbody></table>`
       : `<p class="note">No screen has opened it in the last day.</p>`;
-    const { secure } = wallAddress();
-    const secureBox = wall.https_running
-      ? `<div class="form"><label>Or over HTTPS, for pages at an https:// address (the screen must trust Box Beacon's certificate)
-          <input type="text" id="wall-link-https" readonly value="${esc(secure)}" spellcheck="false"></label></div>` : "";
+    const { secure } = wallAddress(), own = wall.own;
+    const secureBox = !wall.https_running ? ""
+      : !secure ? `<p class="note">${pill("warn", "Name needed")} Your certificate covers ${esc(own.names.join(", "))}. In <a href="#settings/signin">Sign-in</a>, type the name your network gives this Box Beacon, such as <code>${esc(nameToTry(own))}</code>, and its https address shows here.</p>`
+        : `<div class="form"><label>${own ? "Open this address on the TV or screen, or in another page" : "Or over HTTPS, for pages at an https:// address (the screen must trust Box Beacon's certificate)"}
+          <input type="text" id="wall-link-https" readonly value="${esc(secure)}" spellcheck="false"></label></div>`;
+    const yours = own && wall.https_running && secure;  // it works on every screen, so it's the one to give people
+    const plainBox = yours && !local ? "" : `<div class="form"><label>${yours ? "Or without https" : "Open this address on the TV or screen"}
+        <input type="text" id="wall-link" readonly value="${esc(link)}" spellcheck="false"></label></div>`;
     section.innerHTML = `<h3 id="wall-title">Wall screen ${state}</h3>
       ${wall.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(wall.problem)}</p>` : ""}
-      <div class="form"><label>Open this address on the TV or screen
-        <input type="text" id="wall-link" readonly value="${esc(link)}" spellcheck="false"></label></div>
-      ${secureBox}
-      <p class="note">${local ? "Tap the box to select it." : `You opened this dashboard from outside your network, so use your Box Beacon's address on your local network in place of <code>BOX-BEACON-ADDRESS</code> (for example 192.168.1.10).`}
+      ${yours ? secureBox + plainBox : plainBox + secureBox}
+      <p class="note">${local || yours ? "Tap the box to select it." : `You opened this dashboard from outside your network, so use your Box Beacon's address on your local network in place of <code>BOX-BEACON-ADDRESS</code> (for example 192.168.1.10).`}
         Keep the address to yourself: anyone on your network who has it can look.</p>
       <b class="wall-sub">Screens seen in the last day</b>${screens}
       ${wallFramesPart()}
@@ -1024,6 +1031,16 @@ async function loadSignin() {
 const copyBox = (value, label) =>
   `<input type="text" class="copy" readonly value="${esc(value)}" aria-label="${esc(label)}" spellcheck="false">`;
 
+/** What's known about a certificate of your own: what it covers and until when, or which file is wrong. */
+function ownCertificatePart(own) {
+  if (!own.expires) {
+    return `<p class="note">${pill("crit", "Can't be used")} ${esc(own.problem)}</p>
+      ${own.gone ? `<div class="buttons"><button type="button" class="btn" data-signin="own-forget">Use Box Beacon's own certificate</button></div>` : ""}`;
+  }
+  return `<p class="note">${own.problem ? `${pill("crit", "Run out")} ${esc(own.problem)}` : `${pill("ok", "Your certificate")} For ${esc(own.names.join(", "))}, until ${esc(runsOutOn(own.expires))}.`}
+    Read from <code>${esc(own.files[0])}</code>.</p>`;
+}
+
 /** Part 1, the local HTTPS address; part 2, Microsoft Entra sign-in. */
 function drawSignin(message, where) {
   const section = document.getElementById("settings-signin");
@@ -1033,7 +1050,7 @@ function drawSignin(message, where) {
   const addresses = https.addresses.join("\n") || suggest;
   const httpsState = !https.enabled ? pill("off", "Off") : https.running ? pill("ok", "On") : pill("crit", "Port closed");
   const entraState = entra.ready ? pill("ok", "On") : entra.enabled ? pill("warn", "Needs HTTPS") : pill("off", "Off");
-  const expires = https.expires ? new Date(https.expires * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "";
+  const expires = https.expires ? runsOutOn(https.expires) : "", own = https.own;
   const trust = `<details class="more"><summary>How to make devices trust it (stops the browser warning)</summary>
       <ol class="note steps">
         <li><b>Windows:</b> open the downloaded file, choose <b>Install Certificate</b> → <b>Local Machine</b> → <b>Place all certificates in the following store</b> → <b>Trusted Root Certification Authorities</b>.</li>
@@ -1045,21 +1062,24 @@ function drawSignin(message, where) {
       <p class="note">Check the fingerprint matches what your device shows: <code>${esc(https.fingerprint)}</code></p></details>`;
   const httpsPart = `<div class="signin-part">
       <b class="wall-sub">1. Local HTTPS address ${httpsState}</b>
-      <p class="note">Box Beacon on your network over HTTPS, with its own certificate. Microsoft only signs people in to https addresses, so this comes first.</p>
-      ${https.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(https.problem)}</p>` : ""}
+      <p class="note">Box Beacon on your network over HTTPS, with ${own ? "the certificate you gave it" : "its own certificate"}. Microsoft only signs people in to https addresses, so this comes first.</p>
+      ${own ? ownCertificatePart(own) : ""}
+      ${https.problem && !own ? `<p class="note">${pill("crit", "Problem")} ${esc(https.problem)}</p>` : ""}
+      ${https.problem && own && https.problem !== own.problem ? `<p class="note">${pill("crit", "Problem")} ${esc(https.problem)}</p>` : ""}
       <form class="form" id="https-form" autocomplete="off">
         <label>Addresses people use to reach Box Beacon on site
-          <textarea name="addresses" rows="2" placeholder="192.168.1.50&#10;boxbeacon.local">${esc(addresses)}</textarea>
-          <span class="note">One per line: its IP address, and any name your network gives it. No port.</span></label>
+          <textarea name="addresses" rows="2" placeholder="${own?.names.length ? esc(nameToTry(own)) : "192.168.1.50&#10;boxbeacon.local"}">${esc(addresses)}</textarea>
+          <span class="note">One per line: ${own?.names.length ? `the name your network gives it, that your certificate covers, such as ${esc(nameToTry(own))}` : "its IP address, and any name your network gives it"}. No port.</span></label>
+          ${own?.names.length && https.not_covered.length ? `<p class="note">${pill("warn", "Not covered")} Browsers will warn about ${esc(https.not_covered.join(" and "))}, because your certificate isn't for ${https.not_covered.length === 1 ? "it" : "them"}.</p>` : ""}
         <div class="buttons">
           <button type="submit" class="btn primary">${https.enabled ? "Save" : "Save and switch on"}</button>
           ${https.enabled ? `<button type="button" class="btn danger" data-signin="https-off">Switch off</button>` : ""}
         </div>
       </form>
       <p class="note result" role="status" data-result="https">${where === "https" ? message : ""}</p>
-      ${https.enabled ? `<p class="note">Open it at: ${https.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener">${esc(l)}</a>`).join(" · ")}
-          ${expires ? ` · certificate renews itself before ${esc(expires)}` : ""}</p>
-        <p class="note"><a class="btn" href="/api/signin/certificate" download>Download certificate</a></p>${trust}` : ""}
+      ${https.enabled && https.links.length ? `<p class="note">Open it at: ${https.links.map((l) => `<a href="${esc(l)}" target="_blank" rel="noopener">${esc(l)}</a>`).join(" · ")}
+          ${expires && !own ? ` · certificate renews itself before ${esc(expires)}` : ""}</p>` : ""}
+      ${https.enabled && !own ? `<p class="note"><a class="btn" href="/api/signin/certificate" download>Download certificate</a></p>${trust}` : ""}
     </div>`;
   const redirects = entra.redirects.length
     ? entra.redirects.map((r) => copyBox(r, "Redirect URI")).join("")
@@ -1224,6 +1244,9 @@ document.getElementById("main").addEventListener("click", (ev) => {
       .then((worked) => say(worked ? "It has another go the next time it reports." : "That didn't work. Reload the page and try again.", !worked));
   }
   const signinPressed = ev.target.closest("[data-signin]");
+  if (signinPressed?.dataset.signin === "own-forget" && confirm("Go back to Box Beacon's own certificate? Every device has to be told to trust it.")) {
+    signinAction("DELETE", "/api/signin/own-certificate", undefined, "https", `${pill("ok", "Done")} Box Beacon's own certificate is in use.`);
+  }
   if (signinPressed?.dataset.signin === "https-off" && confirm("Switch off the HTTPS address? Microsoft sign-in stops working until it's back on.")) {
     signinAction("PUT", "/api/signin/https", { enabled: false }, "https", `${pill("ok", "Switched off")} Its port is closed.`);
   }

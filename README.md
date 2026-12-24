@@ -910,7 +910,9 @@ Other pages can't show the wall screen inside themselves (in an *iframe*) unless
 
 3. Reload the Home Assistant page.
 
-**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. Switch on the local HTTPS address in **Settings → Sign-in** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`; it is only open while the wall screen and the local HTTPS address are both switched on. **Never point a Cloudflare tunnel or a router port-forward at it.**
+An address on its own is let in whether it's opened with `http://` or `https://`. Start one with `https://`, such as `https://home.example.com`, and only that exact address is. You can also paste a finished line that starts with `frame-ancestors`.
+
+**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. The best way is [your own certificate](#your-own-certificate): nothing has to be installed on the screens, and the `https://…:8445/wall/…` address opens by itself. Without one, switch on the local HTTPS address in **Settings → Sign-in** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`. **Never point a Cloudflare tunnel or a router port-forward at it.**
 
 Either way the wall screen still only answers screens on your local network, so a Home Assistant dashboard opened from outside (for example through Home Assistant Cloud) shows the "only works on site" message in its place.
 
@@ -965,6 +967,8 @@ Staff can sign in to Box Beacon on your network with their Microsoft work accoun
 2. Press **Save and switch on**. Box Beacon makes its own certificate for those addresses and opens `https://<address>:8444/` (change `BOXBEACON_HTTPS_PORT` in `.env` if 8444 is in use, then run `docker compose up -d`).
 3. Browsers warn about the certificate until a device trusts it. Press **Download certificate** and install it once on each PC and phone: Settings shows the steps for Windows, Mac, iPhone and Android, and the fingerprint to check. MSPs can push it to many PCs as a trusted root certificate with Intune or group policy. The certificate renews itself before it runs out.
 
+Have a certificate that browsers trust already? Use [your own](#your-own-certificate) and skip step 3.
+
 **2. Sign in with Microsoft**
 
 1. In the Microsoft Entra admin centre, open **App registrations → New registration**. Name it **Box Beacon** and choose **Accounts in this organizational directory only**.
@@ -978,6 +982,23 @@ On the HTTPS address, people then see a **Sign in with Microsoft** page. A sign-
 **Sign-in didn't work?** The page says why and what to do. The usual causes: the redirect URI in Entra doesn't exactly match the address you opened (add it in Entra's **Authentication**), the client secret has expired (make a new one and save it in Settings), or you're not assigned to the app in Entra.
 
 Signing in with Microsoft on site is part of the free edition.
+
+### Your own certificate
+
+If you own a domain name, you can get a certificate that every browser trusts already, from Let's Encrypt for example. Box Beacon then uses it for both https addresses, the dashboard's (8444) and the wall screen's (8445), and nothing has to be installed on anybody's device.
+
+1. Make a folder called `certs` inside Box Beacon's `config` folder, and put two files in it: `fullchain.pem`, the certificate with whoever signed it, and `privkey.pem`, its private key. Box Beacon runs as user 1000, which has to be able to read them.
+2. Give Box Beacon a name on your own network that the certificate covers, such as `beacon.example.com` for a certificate for `*.example.com`. AdGuard Home, Pi-hole and most routers can do this. It doesn't need to be a name the internet knows.
+3. Restart Box Beacon with `docker restart boxbeacon`.
+4. In **Settings → Sign-in**, type that name in place of the addresses there and press **Save**. **Settings → Wall screen** then shows the wall screen's address with that name.
+
+Box Beacon only reads the two files. It never asks for a certificate or renews one, so whatever gets yours has to copy the new files in and run `docker restart boxbeacon` each time. If it can't restart Box Beacon, the new files are noticed within the hour. **Certificates**, in the menu, warns you two weeks before it runs out.
+
+**If a file is missing or can't be read**, the https addresses stay closed, and `docker logs boxbeacon` and Settings say which file and why. Box Beacon never puts its own certificate in place of yours without telling you. To go back to Box Beacon's on purpose, take the `certs` folder away, restart, and press **Use Box Beacon's own certificate** in **Settings → Sign-in**.
+
+Keep `privkey.pem` private. The `certs` folder is left out of the code Box Beacon updates and of what it's built from. To keep the files elsewhere in the `config` folder, name them with `BOXBEACON_CERT_FILE` and `BOXBEACON_KEY_FILE` in `.env`.
+
+Using your own certificate is part of the free edition.
 
 ## Settings
 

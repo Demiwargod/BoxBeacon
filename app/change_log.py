@@ -82,6 +82,7 @@ WORDS = {
     ("PUT", "/api/wall/frames"): "Changed which pages can show the wall screen",
     ("POST", "/api/wall/new-address"): "Gave the wall screen a new address",
     ("PUT", "/api/signin/https"): "Changed the local HTTPS address",
+    ("DELETE", "/api/signin/own-certificate"): "Went back to Box Beacon's own certificate",
     ("PUT", "/api/signin/entra"): "Changed signing in with Microsoft",
     ("DELETE", "/api/signin/entra"): "Cleared signing in with Microsoft",
     ("POST", "/api/users"): "Added a person",
