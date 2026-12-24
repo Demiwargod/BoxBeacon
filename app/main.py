@@ -54,6 +54,7 @@ Endpoints:
     app/api_cloud.py        cloud storage and costs, and Settings → Cloud
     app/api_network.py      switches and what's on their ports, finding them, and the Map
     app/api_patches.py      what's waiting to be updated, on everything
+    app/api_internet.py     dropouts and speed tests
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -98,12 +99,13 @@ from html import escape
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import psutil
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_cloud, api_help_desk, api_network, api_new_devices, api_patches, api_people, api_watch, arrivals as who_is_that, containers, printers_3d
+from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_network, api_new_devices, api_patches, api_people, api_watch, arrivals as who_is_that, containers, printers_3d
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
@@ -111,9 +113,11 @@ from .agents import ID_PATTERN, build_device
 from .arrivals import Arrivals
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
+from .collectors.internet import InternetCollector
 from .collectors.qnap import QNAPCollector
 from .collectors.switch import SwitchCollector
 from .collectors.told import ToldCollector
+from .collectors.ups import UpsCollector, look_for_one
 from .collectors.watched import WatchedCollector, device_id_of
 from .config import load_config
 from .certs import Certificates
@@ -123,26 +127,30 @@ from .episodes import episode
 from .entra import COOKIE, PENDING_SECONDS, SESSION_SECONDS, STARTED_COOKIE, EntraSignIn, Sessions, SignInRefused
 from .catalogue import CATALOGUE
 from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, Sorted, area_of, comes_and_goes, host_in, maker_and_model, short_name, sort_device
+from .forecast import WARN_WITHIN, Forecasts, in_words as full_in_words
 from .hardware import build_pc_device
 from .history import History
+from .internet import FINE, GONE, NOT_KNOWN, InternetRecord
 from .issues import STRANGER, Alert, Issues, Problem
 from .local_tls import LocalCertificates
-from .mailer import GETS, emails_for, letter, send as send_email
+from .mailer import GETS, Story, emails_for, letter, send as send_email
 from .messages import Channels
 from .network import Network, host_of
 from .outbox import Outbox
 from .patches import Patches
 from .pi_installer import PiCodes, program
 from .port_listener import PortListener
+from .power import PowerCuts, Seen, news as power_news
 from .reports import RECEIPT, fit_in, is_changes, may_be_quiet_for, with_receipt
 from .scan import KINDS, NetworkScan, group_of, made_up, maker_of, tidy_mac
-from .models import CATEGORIES, Device, Status, natural_key
+from .models import CATEGORIES, Check, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
 from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
 from .passwords import matches
 from .users import MAIN_ADMIN, SavedSessions, SlowDown, TooManyTries, Users, may
 from .sso import ACCESS_HEADER, CloudflareAccess
+from .snmp import Snmp
 from .store import Store
 from .switch_finder import SwitchFinder
 from .switches import SwitchBook, ports_id
@@ -160,6 +168,9 @@ agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received ti
 settings = Settings(cfg["general"]["data_dir"])
 history = History(cfg["general"]["data_dir"], lambda: settings.values["history"])
 store.on_reading = history.record
+forecasts = Forecasts(history)
+store.more_checks = lambda device: filling_up(device)
+power_cuts = PowerCuts(store.db)
 issues = Issues(store.db, lambda: settings.values["maintenance"]["windows"])
 outbox = Outbox(store.db, lambda: settings.values["email"], send_email)
 channels = Channels(store.db, lambda: settings.values["alerts"]["channels"])
@@ -183,6 +194,8 @@ network = Network(store, settings, book, scan, wired_to, classified=lambda now: 
 issues.behind = network.connected_through
 finder = SwitchFinder(settings, scan)
 patches = Patches(store.db, settings, network)
+internet_record = InternetRecord(store.db, lambda: settings.values["internet"], router=lambda: own_router())
+internet_collector = InternetCollector(internet_record, cfg)
 qnap_clashes: list[str] = []  # Settings QNAPs not used because config.yaml has one with the same name
 
 # Secure Windows agents. Inside Docker the agent port is always 8443; BOXBEACON_AGENT_PORT
@@ -264,7 +277,7 @@ async def run_collector(collector: Collector) -> None:
 async def collect_from(collector: Collector) -> None:
     """Ask one collector for its devices, or show why it couldn't get them."""
     try:
-        devices = await asyncio.wait_for(collector.collect(), timeout=collector.interval)
+        devices = leave_out_internet(collector, await asyncio.wait_for(collector.collect(), timeout=collector.interval))
         store.replace_source(collector.source, devices)
         learn_from(collector.neighbours, collector.networks)
         if collector.source not in heard_from:
@@ -274,6 +287,22 @@ async def collect_from(collector: Collector) -> None:
         message = friendly_error(exc)
         print(f"[{collector.source}] {message}")
         store.source_failed(collector.source, collector.name, collector.category, message[:200])
+
+
+def leave_out_internet(collector: Collector, devices: list[Device]) -> list[Device]:
+    """UniFi can have a card for the internet too. Two would mean two alerts, so only what it knows about the provider is kept."""
+    if collector is internet_collector or not settings.values["internet"]["on"]:
+        return devices
+    for device in devices:
+        if device.id.endswith(":internet"):
+            internet_record.told_by_unifi = device.info
+    return [device for device in devices if not device.id.endswith(":internet")]
+
+
+def own_router(now: float | None = None) -> str:
+    """How your own router or firewall is, for the internet record: it says whose fault a dropout was."""
+    stages = {row[3] for row in classified(now) if row[1].type in ("firewall", "router")} - {"unknown", "offline"}
+    return NOT_KNOWN if not stages else GONE if stages == {"down"} else FINE
 
 
 def learn_from(neighbours: list[dict], networks: list[dict]) -> None:
@@ -317,7 +346,7 @@ async def watchdog() -> None:
     most: whatever goes wrong with the others, the alerts still go out.
     """
     while True:
-        for part in (look_at_agents, record_areas, look_for_issues, look_for_arrivals, store.write_reports):
+        for part in (look_at_agents, record_areas, look_for_issues, look_for_arrivals, look_for_power_cuts, store.write_reports):
             try:
                 part()
             except Exception as problem:
@@ -340,7 +369,10 @@ async def housekeeping() -> None:
                 store.prune()
                 issues.prune(keep)
                 cloud.prune()
+                internet_record.prune(keep)
+                power_cuts.prune(keep)
                 await asyncio.to_thread(history.tidy)
+                await asyncio.to_thread(forecasts.look)
             else:
                 await asyncio.to_thread(history.flush)
         except Exception as problem:  # a full disk, say: try again next minute
@@ -361,9 +393,32 @@ async def send_messages() -> None:
     await asyncio.gather(keep_sending("email", outbox.send_due), keep_sending("messages", channels.send_due))
 
 
+async def look_for_ups(hosts: list[str] | None = None) -> int:
+    """See whether a NAS, a server or a UPS itself has a battery backup that can be asked. Watch any that's found. Returns how many."""
+    named = {}  # address -> what the UPS there is called, if it has no name of its own
+    for device, kind, *_ in classified():
+        if kind.type in ("storage", "server", "ups") and not device.id.startswith("ups:") and (address := host_of(device)):
+            named[address] = device.name if kind.type == "ups" else f"UPS on {device.name}"
+    for item in scan_view()["new"]:
+        if item["kind"] in ("storage", "ups", "linux", "pi"):
+            named.setdefault(item["address"], item["name"] if item["kind"] == "ups" else f"UPS on {item['name']}")
+    asked, switches = hosts or list(named)[:100], settings.values["switches"]
+    snmp, added = Snmp(timeout=1, tries=1), 0
+    try:
+        for found in await asyncio.gather(*(look_for_one(host, snmp, [n for n in (switches["snmp"], *switches["also"], "public") if n]) for host in asked)):
+            added += sum(settings.add_ups(one, named.get(one["host"], "UPS"), wanted=bool(hosts)) for one in found)
+    finally:
+        snmp.close()
+    if added:
+        print(f"[ups] {added} battery backup(s) found")
+        await apply_settings()
+    return added
+
+
 async def check_certificates_and_scan() -> None:
-    """Read certificates as they fall due, and scan the network every hour if that's switched on."""
+    """Read certificates as they fall due, scan the network every hour if that's switched on, and look for battery backups."""
     await asyncio.sleep(5)
+    looked = 0.0
     while True:
         try:
             await site_certificates.check()
@@ -371,9 +426,23 @@ async def check_certificates_and_scan() -> None:
             if settings.values["scan"]["auto"] and due and not scan.progress:
                 await scan.scan()
                 follow_addresses()
+            if time.time() - looked >= 3600 and len(heard_from) >= len(running) - 1:  # once everything has had a chance to say what it is
+                looked = time.time()
+                await look_for_ups()
         except Exception as problem:
             trouble("checks", problem)
         await asyncio.sleep(60)
+
+
+async def test_speed() -> None:
+    """Test the internet's speed as often as it's set to on the Internet page."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            if internet_record.test_due():
+                await internet_record.test()
+        except Exception as problem:
+            trouble("speed test", problem)
 
 
 async def read_clouds() -> None:
@@ -492,6 +561,33 @@ def tell_people(alerts: list[Alert], now: float) -> None:
     channels.alert(alerts, network.connected_through, link, now)
 
 
+def tell_news(subject: str, stories: list[Story], now: float) -> None:
+    """Tell everyone who gets everything about something that isn't a fault: something new on the network, or a power cut that's over."""
+    channels.news(subject, stories, now)
+    email = settings.values["email"]
+    if email["enabled"]:
+        outbox.add([(person["email"], subject, *letter(stories)) for person in email["recipients"] if GETS[person["gets"]] == GETS["all"]], now)
+
+
+# ------------------------------------------------------------------ disks filling up, and power cuts
+def filling_up(device: Device) -> list[Check]:
+    """A warning for each of a device's disks that will be full within two weeks, unless the disk is already amber or red."""
+    fine = {check.name for check in device.checks if check.status == Status.OK}
+    return [Check(f"{label} filling up", Status.WARN, full_in_words(days)) for label, days in forecasts.of(device.id).items() if days <= WARN_WITHIN and label in fine]
+
+
+def look_for_power_cuts(now: float | None = None) -> None:
+    """Notice when things started again together, and tell the story once it has settled."""
+    now, seen, battery = now or time.time(), [], None
+    for device, kind, _, st, _, _ in classified(now):
+        seen.append(Seen(device.id, device.name, kind.type, st not in ("down", "offline", "unknown"), device.booted, network.connected_through(device.id)))
+        if kind.type == "ups" and "on_battery" in device.extra:
+            battery = bool(battery) or device.extra["on_battery"]
+    for cut in power_cuts.look(seen, now, battery):
+        story = power_news(cut, settings.link())
+        tell_news(story.title, [story], now)
+
+
 # ------------------------------------------------------------------ who's that?
 def look_for_arrivals(now: float | None = None) -> None:
     """Notice anything that has just joined the network, and say so to everyone who gets everything."""
@@ -501,11 +597,7 @@ def look_for_arrivals(now: float | None = None) -> None:
     joined = arrivals.look(network.unwatched_now(now) + scan.without_mac(), now)
     if not joined or not settings.values["alerts"]["new_devices"]:
         return
-    subject, stories = who_is_that.news(joined, settings.link(), now)
-    channels.news(subject, stories, now)
-    email = settings.values["email"]
-    if email["enabled"]:
-        outbox.add([(person["email"], subject, *letter(stories)) for person in email["recipients"] if GETS[person["gets"]] == GETS["all"]], now)
+    tell_news(*who_is_that.news(joined, settings.link(), now), now)
 
 
 def arrivals_view() -> list[dict]:
@@ -581,6 +673,10 @@ def wanted_collectors() -> list[Collector]:
     wanted += [SwitchCollector(entry, book, cfg) for entry in switches["watch"]]
     if switches["told"]:
         wanted.append(ToldCollector(switches["told"], network, cfg))
+    if settings.values["ups"]["watch"]:
+        wanted.append(UpsCollector(settings.values["ups"]["watch"], cfg))
+    if settings.values["internet"]["on"]:
+        wanted.append(internet_collector)
     return wanted
 
 
@@ -633,6 +729,7 @@ async def lifespan(_app: FastAPI):
     # Python allows 8 of them, so a few slow ones could keep someone waiting to sign in.
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(32, thread_name_prefix="helper"))
     bring_back_agents()
+    power_cuts.awake(psutil.boot_time())
 
     if not cfg["agents"]["token"]:
         print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
@@ -644,11 +741,11 @@ async def lifespan(_app: FastAPI):
     await listener.start()
     await start_https()  # also opens the wall screen's ports, when it's switched on
     background = [asyncio.create_task(loop()) for loop in
-                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds)]
+                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds, test_speed)]
     yield
     for task in background:
         task.cancel()
-    for last_job in (store.write_reports, history.flush):
+    for last_job in (store.write_reports, history.flush, power_cuts.asleep):
         try:
             last_job()
         except sqlite3.Error as problem:
@@ -1244,7 +1341,7 @@ def state_payload() -> dict:
              "area": area, "stage": st, "key": short_key(device.id),
              "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": st == "down",
              "history": bars.get(device.id, []), "address": address_of(device), **made_by(device, kind.type), "behind": network.connected_through(device.id), "link_found": network.found_link(device.id),
-             "connected": None, "running": None, **tabs.get(device.id, {}), "containers": inside.get(device.id),
+             "full_in": forecasts.of(device.id), "connected": None, "running": None, **tabs.get(device.id, {}), "containers": inside.get(device.id),
              "issues": issues.for_device(device.id), "quiet": issues.quiet(device.id, area, now)}
             for device, kind, area, st, since, crit_since in rows
         ],
@@ -1304,6 +1401,9 @@ def choose_check_type(check: dict, type_key: str) -> None:
 async def stop_watching(dev_id: str) -> bool:
     """Stop a simple check, or a switch, from its device page. True if this device was one."""
     if dev_id.startswith(("switch:", "told:")) and settings.remove_switch(dev_id.partition(":")[2]):
+        await apply_settings()
+        return True
+    if dev_id.startswith("ups:") and settings.remove_ups(dev_id.partition(":")[2]):
         await apply_settings()
         return True
     for check in settings.values["watch"]["checks"]:
@@ -1999,12 +2099,13 @@ app.include_router(api_network.routes(
     unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""},
     hosts=lambda: containers.hosts_view(classified(), every_report())))
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
+app.include_router(api_internet.routes(settings, internet_record, watch_changed=apply_settings, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
     users, password_sessions, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object, is_right=is_right,
     cookie_of=lambda request: request.cookies.get(PASSWORD_COOKIE, "")))
 app.include_router(api_new_devices.routes(
-    settings, scan, pi_codes, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,
+    settings, scan, pi_codes, look_for_ups=look_for_ups, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,
     dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "", agent_token=lambda: cfg["agents"]["token"], token_can_be_guessed=token_can_be_guessed, read_json=json_object))
 app.include_router(api_alerts.routes(
     settings, channels, outbox, who=lambda request: request.state.user["name"], whose_is_it=whose_is_it,

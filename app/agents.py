@@ -16,7 +16,7 @@ import re
 import time
 
 from .models import CATEGORIES, Check, Device, Status
-from .thresholds import human_bytes, human_uptime, metric, number, objects
+from .thresholds import human_bytes, human_uptime, metric, number, objects, started_at
 
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 LEVELS = {"ok": Status.OK, "warn": Status.WARN, "crit": Status.CRIT, "unknown": Status.UNKNOWN}
@@ -91,6 +91,7 @@ def build_device(agent_id: str, payload: dict, received: float, cfg: dict) -> De
     }
     info.update({str(k)[:40]: v for k, v in list(_dict(payload.get("info")).items())[:50]})
     dev.info = {k: str(v)[:120] for k, v in info.items() if v not in (None, "", "-")}
+    dev.booted = started_at(received, payload.get("uptime_s"))
     notes = payload.get("notes")
     dev.notes = [str(n)[:300] for n in (notes if isinstance(notes, list) else [])[:20]]
     return dev

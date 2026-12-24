@@ -68,6 +68,8 @@ class Store:
         self.may_be_off = lambda device: False
         # Called with every device as its readings arrive. app/main.py points this at the history.
         self.on_reading = lambda device: None
+        # Checks that come from somewhere other than the device itself, such as a disk that's filling up (app/forecast.py).
+        self.more_checks = lambda device: []
         self.unsaved: dict[str, tuple[dict, float]] = {}  # agent reports not written to the file yet
 
     # ---------------------------------------------------------------- devices
@@ -80,6 +82,8 @@ class Store:
         old = self.devices.get(device.id)
         # Use the remembered word, not the old device: a collector may have changed that same device in place.
         old_state = self.states.get(device.id) or (self.state_of(old) if old else None)
+        more = self.more_checks(device)
+        device.checks = [check for check in device.checks if check.name not in {one.name for one in more}] + more
         new_state = self.state_of(device)
         self.devices[device.id] = device
         self.states[device.id] = new_state

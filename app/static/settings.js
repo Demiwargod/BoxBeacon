@@ -13,7 +13,7 @@
 
 // Each page: its place in the address, its name, a line about it, the parts it's made of, and what fetches them.
 const SETTINGS = [
-  ["connections", "Connections", "What Box Beacon watches by asking it directly.", ["unifi", "homeassistant", "qnap"], () => loadConnections()],
+  ["connections", "Connections", "What Box Beacon watches by asking it directly.", ["line", "unifi", "homeassistant", "qnap"], () => { loadLinePart(); loadConnections(); }],
   ["agents", "Agents", "Small programs that report from each Windows PC, Mac, Raspberry Pi and Linux machine.", ["agents"], () => loadAgents()],
   ["types", "Device types", "Which list each device goes in, and the short name in its bubble.", ["types"], () => loadTypes()],
   ["alerts", "Alerts", "One message when something fails and one when it's back. Nothing in between.", ["ways", "email", "when"], () => loadAlerts()],

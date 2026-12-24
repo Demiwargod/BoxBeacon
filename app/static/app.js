@@ -254,7 +254,7 @@ function parts() {
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
 /** Pages of their own that live under an area in the menu, by the start of their address. */
-const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime" };
+const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime", "internet/connection": "connection" };
 /** The page to draw: an area by its own name, or one from PAGES. */
 function pageFor(first) {
   const inside = PAGES[INSIDE[`${first}/${parts()[1].split("/")[0]}`]];
@@ -271,7 +271,8 @@ function pageFor(first) {
  * Other has no types to choose from. The menu never goes deeper than this.
  */
 function insideArea(area) {
-  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), devicesUnder(area.key, t)]);
+  // There's one internet connection, so Connection is its page and not a list of one.
+  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), t.key === "connection" && t.count === 1 ? [] : devicesUnder(area.key, t)]);
   // Switches is there from the start for admins, as it's the way to add the first one.
   if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, "", []]);
   const { hosts: machines, bad, worst, machines: each } = state.menu.containers;
@@ -550,12 +551,21 @@ function modelPicker(d) {
   return `<select class="pick" id="model" aria-label="Model"><option value="">${models.by_name ? `${esc(models.by_name)} (from its name)` : "Choose its model"}</option>${lists}</select>`;
 }
 
+/** Internet → Connection: the page of the one connection there is. */
+PAGES.connection = {
+  one: () => state.devices.find((d) => d.type === "connection"),
+  async load() { const d = this.one(); if (d) await PAGES.device.load(d.id); },
+  draw(second, first) { const d = this.one(); return d ? PAGES.device.draw(d.id) : PAGES.area.draw(second, first); },
+  after() { const d = this.one(); if (d) PAGES.device.after(d.id); },
+};
+
 PAGES.device = {
   /** Fetch the open device's graph and its own changes, and what's connected to it or running on it. */
   async load(id, asSwitch = false) {
     const d = state.devices.find((x) => x.id === id);
     if (!d) return;
     if (d.type === "switch" && !asSwitch) { await PAGES.switches.load(`switch/${id}`); return; } // it has a page of its own kind
+    if (d.type === "connection") await loadLine();
     if (!asSwitch) await loadConnected(d);
     if (d.type === "printer3d" && can.admin) models = await ask("GET", `/api/printers-3d?${new URLSearchParams({ device: id })}`);
     if (graph.id !== id) { graph = { id, label: firstReading(d), span: graph.span, data: null }; deviceEvents = []; }
@@ -575,6 +585,7 @@ PAGES.device = {
     }
     if (graph.id !== id) graph = { id, label: firstReading(d), span: graph.span, data: null };
     if (HUBS.includes(d.type)) return this.hub(d);
+    if (d.type === "connection") return internetPage(d);
     const area = state.areas.find((a) => a.key === d.area), problems = state.devices.filter(isProblem).sort(byWorst);
     const items = problems.slice(0, 12).map((p) => `<a class="item" href="${deviceLink(p.id)}"${p.id === id ? ' aria-current="true"' : ""}>${dot(p.stage)}
         <span style="min-width:0"><b>${esc(p.name)}</b><span class="s">${esc(p.summary)}</span></span><span class="for ${esc(p.stage)}">${p.since ? lasted(p.since) : ""}</span></a>`).join("");
@@ -624,7 +635,7 @@ PAGES.device = {
     const choose = `<select class="pick" id="behind" data-of="${esc(id)}" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (worked out)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
       .sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${esc(x.id)}"${x.id === d.behind && d.behind !== d.link_found ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
     const model = d.type === "printer3d" && can.admin ? modelPicker(d) : esc(d.model), extra = Object.entries(d.info).filter(([k]) => k !== "Make" && k !== "Model");
-    const facts = [["Type", esc(oneOf(d.type_label))], ...(d.maker ? [["Make", esc(d.maker)]] : []), ...(model ? [["Model", model]] : []), ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...extra.map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
+    const facts = [["Type", esc(oneOf(d.type_label))], ...(d.maker ? [["Make", esc(d.maker)]] : []), ...(model ? [["Model", model]] : []), ...(d.type === "connection" ? [] : [["Connected through", can.admin ? choose : esc(through?.name || "Not set")]]), ...extra.map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
     const watched = d.id.startsWith("watched:");
     const remove = can.admin && d.removable ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
     return `${readingsBox}${more}

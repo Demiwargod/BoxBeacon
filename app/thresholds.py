@@ -65,6 +65,12 @@ def metric(
     return gauge, Check(name, status, detail)
 
 
+def started_at(when: float, uptime) -> float | None:
+    """When something last started, from how long it had been on at a certain time. None if it didn't say."""
+    seconds = number(uptime)
+    return when - seconds if seconds and seconds > 0 else None
+
+
 def human_uptime(seconds: float | None) -> str:
     if not seconds:
         return "-"

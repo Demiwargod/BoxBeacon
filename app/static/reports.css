@@ -1,0 +1,40 @@
+/*
+  Box Beacon dashboard - the pages made to be kept or sent to someone: the
+  internet record and the reports.
+
+  What it does: lays those pages out on screen, and says how any page looks on
+  paper or saved as a PDF: no menu or buttons, black on white, and nothing cut
+  in half between two sheets.
+  What uses it: app/static/index.html, after network.css.
+  What it needs: the colours in front.css, and the boxes in style.css.
+*/
+
+/* ---- the Internet page ---- */
+.line-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; } .line-head h2 { padding: 0; } .line-head .note { padding-top: 4px; }
+.day-blocks { display: flex; gap: 3px; height: 34px; margin-top: 14px; } .day-blocks.fine { gap: 0; }
+.day-blocks i { flex: 1; min-width: 1px; border-radius: 3px; background: var(--ok); } .day-blocks.fine i { border-radius: 0; }
+.day-blocks i.warn, .day-key i.warn { background: var(--warn); } .day-blocks i.crit, .day-key i.crit { background: var(--crit); } .day-blocks i.none { background: #e6ebf2; }
+.day-ends { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-top: 8px; font-size: 12.5px; color: var(--muted); } .day-ends span { white-space: nowrap; }
+.rest { display: contents; }
+.day-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 5px 0 10px; } .day-key i.ok { background: var(--ok); }
+.speed-words { margin: 0; padding: 0 16px 10px; line-height: 1.55; } .line-speed .hint { margin: 0 16px 12px; }
+.speed-graph { display: block; width: 100%; height: auto; padding: 0 6px; font-size: 12px; }
+.speed-graph .grid { stroke: #e4e9f0; } .speed-graph text { fill: var(--muted); } .speed-graph polyline { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.speed-graph .down { stroke: var(--link); } .speed-graph .up { stroke: #6b7a90; } .speed-graph circle { fill: #fff; stroke-width: 2; } .speed-graph .end { stroke: none; font-weight: 600; fill: var(--text); }
+.speed-graph line.promised { stroke-dasharray: 5 5; stroke-width: 1.5; opacity: .65; } .graph-key { padding: 0 16px 14px; } .graph-key .dash { display: inline-block; width: 22px; border-top: 2px dashed #6b7a90; margin-right: 8px; vertical-align: middle; }
+.empty-side { padding: 10px 16px 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; } .empty-side p { margin: 0; }
+.tall-list { max-height: 330px; overflow: auto; } .tall-list thead th { position: sticky; top: 0; z-index: 1; }
+
+/* ---- on paper ---- */
+.print-only { display: none; }
+@media print {
+  @page { margin: 14mm; }
+  body, main, .app { display: block; background: #fff; color: #000; font-size: 10.5pt; }
+  .print-only { display: block; margin: 0 0 10px; }
+  .menu, .side, nav, .skip, #said, dialog, .buttons, .btn, .crumb, .back, .find, input[type="search"], .no-print, .title .text { display: none !important; }
+  .tall-list { max-height: none; overflow: visible; }
+  .box { border: 1px solid #c9d2de; box-shadow: none; break-inside: avoid; margin-bottom: 10px; } .box:has(tbody tr:nth-child(12)) { break-inside: auto; }
+  tr, h1, h2, h3 { break-inside: avoid; break-after: auto; } h1, h2, h3 { break-after: avoid; } thead { display: table-header-group; }
+  .cols, .cols.even { display: block; } a { color: inherit; text-decoration: none; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none !important; }
+}

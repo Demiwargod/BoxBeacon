@@ -142,7 +142,9 @@ def known_type(device: Device) -> Sorted | None:
     """What Box Beacon knows for certain from where the device came from."""
     ident = device.id
     if ident.endswith(":internet"):
-        return Sorted("connection", "UniFi internet health", True)
+        return Sorted("connection", "It's the internet connection", True)
+    if ident.startswith("ups:"):
+        return Sorted("ups", "It answers as a UPS", True)
     if ident.endswith(":site"):
         return Sorted("app", "UniFi Network application", True)
     if ident.startswith("switch:"):

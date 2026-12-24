@@ -89,6 +89,10 @@ DEFAULTS = {
     "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": [], "named": [], "way_out": {}},
     # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
     "patches": {"skipped": {}, "looked": {}},
+    # Battery backups that were found (app/collectors/ups.py), and ones a person has removed, so they aren't found again.
+    "ups": {"watch": [], "not": []},
+    # The Internet page (app/internet.py). The speeds are what the provider promised, in Mb/s, or None.
+    "internet": {"on": True, "tests_a_day": 0, "provider": "", "promised_down": None, "promised_up": None},
     "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
 }
 MAX_CHECKS = 500
@@ -996,6 +1000,49 @@ class Settings:
             when[device_id] = time.time()
         self.save()
 
+    # ------------------------------------------------------------ battery backups
+    def add_ups(self, found: dict, name: str, wanted: bool = False) -> bool:
+        """Watch a UPS that was found. False if it's known already, or a person removed it. `wanted` is for one they're asking for again."""
+        ups, place = self.values["ups"], f"{found['host']}|{found['ups'] if found['how'] == 'nut' else 'snmp'}"
+        if any((u["host"], u["how"], u["ups"]) == (found["host"], found["how"], found["ups"]) for u in ups["watch"]) or len(ups["watch"]) >= 20:
+            return False
+        if place in ups["not"]:
+            if not wanted:
+                return False
+            ups["not"].remove(place)
+        ups["watch"].append({"id": "u-" + secrets.token_hex(4), **found, "name": found["name"] or name})
+        self.save()
+        return True
+
+    def remove_ups(self, ident: str) -> bool:
+        """Stop watching a UPS, and don't find it again. True if it was there."""
+        ups = self.values["ups"]
+        gone = next((u for u in ups["watch"] if u["id"] == ident), None)
+        if gone:
+            ups["watch"].remove(gone)
+            ups["not"] = [*ups["not"], f"{gone['host']}|{gone['ups'] if gone['how'] == 'nut' else 'snmp'}"][-100:]
+            self.save()
+        return bool(gone)
+
+    # ------------------------------------------------------------ the internet record
+    def set_internet(self, given: dict) -> None:
+        """Save how often to test the speed, and what the provider promised. Anything left out stays as it is."""
+        from .internet import TESTS_A_DAY
+
+        new = {**self.values["internet"], **{name: given[name] for name in ("on", "tests_a_day", "provider", "promised_down", "promised_up") if name in given}}
+        if str(new["tests_a_day"]) not in map(str, TESTS_A_DAY):
+            raise ValueError("Choose how many times a day to test the speed from the list.")
+        for name in ("promised_down", "promised_up"):
+            text = str(new[name] if new[name] is not None else "").strip()
+            try:
+                new[name] = round(float(text), 1) if text else None
+            except ValueError:
+                new[name] = -1
+            if new[name] is not None and not 0.1 <= new[name] <= 100_000:  # also refuses "nan"
+                raise ValueError("Type the speed your provider promised in Mb/s, e.g. 500, or leave it empty.")
+        self.values["internet"] = {**new, "on": bool(new["on"]), "tests_a_day": int(new["tests_a_day"]), "provider": self._short_text(new["provider"], "provider's name", 60, needed=False)}
+        self.save()
+
     # ------------------------------------------------------------ cloud connections
     def save_cloud(self, given: dict) -> dict:
         """Add an Azure or AWS connection, or change the one with the same id. Empty secret boxes keep what was saved."""
@@ -1238,6 +1285,11 @@ class Settings:
         lines += [f"- {cell(c['name'])}: " + (cell(c["url"]) if c.get("url") else
                                              f"{cell(c['host'])}, port {c['port']}" if c.get("port") else f"{cell(c['host'])}, ping")
                   for c in checks]
+        internet = self.values["internet"]
+        lines += ["", "## Internet", "", f"- Dropouts recorded: **{'on' if internet['on'] else 'off'}**", f"- Speed tests a day: {internet['tests_a_day'] or 'none'}",
+                  f"- Provider: {cell(internet['provider'] or 'not given')}, promised {internet['promised_down'] or '–'} Mb/s down and {internet['promised_up'] or '–'} up"]
+        if self.values["ups"]["watch"]:
+            lines += ["", "## Battery backups", ""] + [f"- {cell(u['name'])}: {cell(u['host'])}, asked with {'NUT' if u['how'] == 'nut' else 'SNMP'}" for u in self.values["ups"]["watch"]]
         lines += ["", "## Cloud", ""]
         for c in self.values["cloud"]["connections"]:
             reads = " and ".join(part for part in ("storage", "costs") if c[part])
