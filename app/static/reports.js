@@ -10,7 +10,8 @@
 */
 "use strict";
 
-// Each report by its place in the address: its name in the menu, what fetches it, and what draws it.
+// Each report by its place in the address: its name in the menu, what fetches it, what draws it, and true to leave it
+// out of the menu. office.js and labels.js add theirs.
 const REPORTS = {
   week: ["This week", () => ask("GET", "/api/reports/week"), (r) => weekPage(r)],
   power: ["Power cuts", () => ask("GET", "/api/reports/power"), (r) => powerPage(r)],

@@ -55,9 +55,9 @@ EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$")
 # The dashboard's data that anyone signed in may read. Anything not listed here is for
 # admins only, so a new page is private until it is added on purpose.
 READABLE = ("/api/state", "/api/events", "/api/history/", "/api/issues", "/api/maintenance",
-            "/api/certificates", "/api/scan", "/api/cloud/", "/api/network/", "/api/containers", "/api/patches", "/api/internet", "/api/reports/", "/api/export/", "/api/me")
+            "/api/certificates", "/api/scan", "/api/cloud/", "/api/network/", "/api/containers", "/api/patches", "/api/internet", "/api/reports/", "/api/export/", "/api/v1/", "/api/too-old", "/api/reported/", "/api/me")
 # What a power user may also change.
-POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance", "/api/patches", "/api/arrivals", "/api/internet/test")
+POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance", "/api/patches", "/api/arrivals", "/api/internet/test", "/api/too-old/", "/api/notes/")
 
 
 def may(role: str, method: str, path: str) -> bool:
@@ -67,8 +67,8 @@ def may(role: str, method: str, path: str) -> bool:
     looking = method in ("GET", "HEAD", "OPTIONS")
     if not path.startswith("/api/"):
         return looking  # the page itself and its own files
-    if path == "/api/me/password":
-        return True  # anyone may change their own password
+    if path.startswith("/api/me/") or path == "/api/reported":
+        return True  # anyone may change how they sign in themselves, and anyone may say that something is broken
     if looking:
         return path.startswith(READABLE)
     return role == "power" and path.startswith(POWER_CHANGES)
@@ -81,6 +81,7 @@ class Users:
         """Load the list, or start with nobody in it."""
         self.path = Path(data_dir) / "users.json"
         self.people: dict[str, dict] = {}
+        self.main_two_step: dict = {}  # the main admin's second step (app/two_step.py). Everyone else's is kept with them
         self.new_people = "reader"  # what happens to someone new from Microsoft or Cloudflare: "reader" or "refuse"
         saved, self.damaged = read_json(self.path)
         try:
@@ -90,6 +91,7 @@ class Users:
             self.damaged = True
         if self.damaged:
             print("[users] the list of people can't be used, so only the name and password in the .env file work. Sign in with those and add people again.")
+        self.main_two_step = saved["main_two_step"] if isinstance(saved.get("main_two_step"), dict) else {}
         self.new_people = "refuse" if self.damaged or saved.get("new_people") == "refuse" else "reader"
         self.checked: dict[str, str] = {}  # logins already checked, so scrypt isn't run for every picture on a page
         self._pepper = secrets.token_bytes(32)
@@ -97,7 +99,7 @@ class Users:
 
     def save(self) -> None:
         """Write the list, readable only by Box Beacon."""
-        write_private(self.path, json.dumps({"new_people": self.new_people, "people": list(self.people.values())}, indent=2))
+        write_private(self.path, json.dumps({"new_people": self.new_people, "people": list(self.people.values()), "main_two_step": self.main_two_step}, indent=2))
         self.damaged = False
         self.checked.clear()  # a changed password or a removed person takes effect at once
 
@@ -226,7 +228,7 @@ class Users:
     def view(self) -> list[dict]:
         """The list for Settings. Never a password or its hash, only whether there is one."""
         return [{"id": p["id"], "name": p["name"], "email": p["email"], "role": p["role"],
-                 "has_password": bool(p["password"]), "last_seen": p.get("last_seen"), "via": p.get("via", "")}
+                 "has_password": bool(p["password"]), "two_step": bool((p.get("two_step") or {}).get("secret")), "last_seen": p.get("last_seen"), "via": p.get("via", "")}
                 for p in sorted(self.people.values(), key=lambda p: p["name"].casefold())]
 
 

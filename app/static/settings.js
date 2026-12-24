@@ -4,7 +4,8 @@
   What it does: one page for each part of Settings, chosen from a list down the
   side: connections (UniFi, Home Assistant, QNAP), agents, device types,
   alerts (drawn by alerts.js), users and roles, history, the wall screen,
-  sign-in, and updates with the settings backup.
+  sign-in, other programs (programs.js), the change log (changes.js), and
+  updates with the settings backup.
   What uses it: app/static/index.html, after app.js and pages.js.
   What it needs: app.js for the shared helpers. Passwords, keys and tokens are
   never sent here: the server only says whether one is saved.
@@ -21,6 +22,8 @@ const SETTINGS = [
   ["history", "History", "How long Box Beacon keeps what your devices report. The oldest goes first when a limit is reached.", ["history"], () => loadHistory()],
   ["wall", "Wall screen", "A view-only screen for a TV, with no sign-in.", ["wall"], () => loadWall()],
   ["signin", "Sign-in", "Signing in with Microsoft, at an https address on your own network.", ["signin"], () => loadSignin()],
+  ["programs", "Other programs", "Let a dashboard, a help desk or a script read what Box Beacon knows.", ["keys"], () => loadKeys()],
+  ["changes", "Change log", "Who changed what, and who signed in.", ["changes"], () => { changeLog.search = ""; loadChanges(); }],
   ["updates", "Updates and backup", "Keep Box Beacon up to date, and keep a copy of your settings.", ["updates", "backup"], () => loadUpdates()],
 ];
 
@@ -132,9 +135,10 @@ async function loadUsers() {
 function drawUsers() {
   const box = document.getElementById("settings-users");
   if (!box) return;
+  const code = '<span class="s">and a code from their phone</span>';
   const how = (p) => [p.has_password ? "Password" : "", p.email ? "Microsoft or Cloudflare" : ""].filter(Boolean).join(", ");
-  const main = folk.main_admin ? `<tr><th scope="row">${esc(folk.main_admin)}<span class="s">The main admin, set in the .env file</span></th><td>Admin</td><td>Password</td><td></td><td></td></tr>` : "";
-  const rows = folk.people.map((p) => `<tr><th scope="row">${esc(p.name)}<span class="s">${esc(p.email)}</span></th><td>${esc(folk.roles[p.role])}</td><td>${how(p)}</td>
+  const main = folk.main_admin ? `<tr><th scope="row">${esc(folk.main_admin)}<span class="s">The main admin, set in the .env file</span></th><td>Admin</td><td>Password${folk.main_two_step ? code : ""}</td><td></td><td></td></tr>` : "";
+  const rows = folk.people.map((p) => `<tr><th scope="row">${esc(p.name)}<span class="s">${esc(p.email)}</span></th><td>${esc(folk.roles[p.role])}</td><td>${how(p)}${p.two_step ? code : ""}</td>
       <td class="nowrap muted">${p.last_seen ? when(p.last_seen) : "Not yet"}</td><td class="r"><button type="button" class="text" data-person="${esc(p.id)}" aria-label="Change ${esc(p.name)}">Change</button></td></tr>`).join("");
   const yes = `<span class="pill ok">${mark("ok")}Yes</span>`, no = `<span class="muted">No</span>`;
   const start = folk.switched_on ? "" : `<p class="note" style="background:#fdf3d9;color:#7a5300;border-radius:8px;padding:10px 12px">Until you add the first person, everyone who can sign in is an admin. After that, each person has only their own role.${folk.you.email ? ` You'll be added as an admin too, as ${esc(folk.you.email)}.` : ""}</p>`;
@@ -153,6 +157,7 @@ function personWindow(id) {
     <label>Role<select name="role">${Object.entries(folk.roles).map(([k, v]) => `<option value="${k}" ${k === p.role ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
     <label>Email<input type="email" name="email" value="${esc(p.email)}" placeholder="sam@example.com"><small>For signing in with Microsoft or Cloudflare. Leave empty if they only use a password.</small></label>
     <label>Password<input type="password" name="password" autocomplete="new-password" minlength="12" placeholder="${p.has_password ? "Saved. Leave empty to keep it" : ""}"><small>12 characters or more, or leave empty if they only use Microsoft or Cloudflare. They can change it themselves.</small></label>
+    ${p.two_step ? `<p class="note">They type a code from their phone too. If they've lost it, <button type="button" class="text" data-person-code="${esc(id)}" data-name="${esc(p.name)}">turn that off</button>, and they can set it up again.</p>` : ""}
     <div class="buttons"><button class="btn primary">${id ? "Save" : "Add"}</button><button type="button" class="btn" data-window-close>Cancel</button>${id ? `<button type="button" class="btn danger" data-person-remove="${esc(id)}" data-name="${esc(p.name)}">Remove</button>` : ""}</div></form>`);
 }
 FORMS.person = async (form) => {
@@ -1260,6 +1265,11 @@ document.addEventListener("click", async (ev) => {
   const gone = on("person-remove");
   if (gone && confirm(`Remove ${gone.dataset.name}? They're signed out straight away.`)) {
     try { folk = await ask("DELETE", `/api/users/${encodeURIComponent(gone.dataset.personRemove)}`); closeWindow(); say("Removed"); drawUsers(); } catch (err) { windowProblem(err.message); }
+    return;
+  }
+  const lost = on("person-code");
+  if (lost && confirm(`Turn off two-step sign-in for ${lost.dataset.name}? Their password is enough until they set it up again. Be sure it's really them asking.`)) {
+    try { folk = await ask("DELETE", `/api/users/${encodeURIComponent(lost.dataset.personCode)}/two-step`); closeWindow(); say("Turned off"); drawUsers(); } catch (err) { windowProblem(err.message); }
     return;
   }
   const strangers = on("strangers");

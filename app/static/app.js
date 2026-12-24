@@ -79,7 +79,7 @@ const HELP = {
   hardware: "Add Windows PCs, Macs, Pis and printers in New devices, or a QNAP in Settings.",
   phones: "Add phones and tablets in New devices.",
   cctv: "Add cameras and recorders in New devices.",
-  iot: "Add smart plugs, doorbells, speakers and more in New devices.",
+  iot: "Smart plugs, doorbells, alarms and the rest turn up here once Box Beacon has looked at your network.",
   internet: "Connect UniFi for internet health, or add a website in Certificates.",
   software: "Connect Home Assistant in Settings. Docker containers appear by themselves, from the agent on each Pi or Linux machine.",
   other: "Devices Box Beacon couldn't place. Choose their type in Settings, Device types.",
@@ -255,15 +255,28 @@ function parts() {
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
 /** Pages of their own that live under an area in the menu, by the start of their address. */
-const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime", "internet/connection": "connection" };
+const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime", "maintenance/old": "tooOld", "internet/connection": "connection" };
 /** The page to draw: an area by its own name, or one from PAGES. */
 function pageFor(first) {
   const inside = PAGES[INSIDE[`${first}/${parts()[1].split("/")[0]}`]];
   if (inside && (first !== "network" || can.admin || !parts()[1].startsWith("find"))) return inside;
-  if (state?.areas.some((a) => a.key === first)) return PAGES.area;
+  if (state && menuAreas().some((a) => a.key === first)) return PAGES.area;
   if (first === "software") return PAGES.containers; // containers are the only software there is
   if (first === "settings" && !can.admin) return PAGES.overview;
   return PAGES[first] || PAGES.overview;
+}
+
+/**
+ * The areas in the menu, in order, each with its types: whatever has something watched in it, and also phones, cameras and
+ * smart devices that have been found but aren't watched yet. IoT is there from the start for admins, like Cloud.
+ */
+function menuAreas() {
+  return state.headings.map((heading) => {
+    const area = state.areas.find((a) => a.key === heading.key), lately = state.menu.found.filter((f) => f.area === heading.key);
+    const count = (t) => area?.types.find((x) => x.key === t.key)?.count || 0;
+    return { ...heading, shown: area || lately.length || (heading.key === "iot" && can.admin) || (heading.key === "software" && state.menu.containers.hosts),
+      types: state.types.filter((t) => t.area === heading.key && (count(t) || lately.some((f) => f.type === t.key))).map((t) => ({ ...t, count: count(t) })) };
+  }).filter((area) => area.shown);
 }
 
 /**
@@ -273,7 +286,7 @@ function pageFor(first) {
  */
 function insideArea(area) {
   // There's one internet connection, so Connection is its page and not a list of one.
-  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), t.key === "connection" && t.count === 1 ? [] : devicesUnder(area.key, t)]);
+  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), t.key === "connection" && t.count === 1 ? [] : area.key === "iot" ? makersUnder(t) : devicesUnder(area.key, t)]);
   // Switches is there from the start for admins, as it's the way to add the first one.
   if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, "", []]);
   const { hosts: machines, bad, worst, machines: each } = state.menu.containers;
@@ -281,6 +294,18 @@ function insideArea(area) {
   return types.length > 1 ? [["all", "All", 0, "", []], ...types] : types;
 }
 const MOST_IN_MENU = 10;
+const NO_MAKER = "Other makes"; // for things whose maker isn't known
+/** Smart devices of one type, for the menu, a line for each maker: [address, name, how bad, "", how many]. One on its own goes by its name. */
+function makersUnder(type) {
+  const makers = groupBy(state.devices.filter((d) => d.type === type.key), (d) => d.maker || NO_MAKER), lately = state.menu.found.filter((f) => f.type === type.key);
+  for (const f of lately) if (!makers.has(f.maker || NO_MAKER)) makers.set(f.maker || NO_MAKER, []);
+  return [...makers].sort(([a], [b]) => (a === NO_MAKER) - (b === NO_MAKER) || a.localeCompare(b)).map(([maker, own]) => {
+    const more = lately.find((f) => (f.maker || NO_MAKER) === maker), bad = own.filter(isProblem), link = `iot/${type.key}/${encodeURIComponent(maker)}`;
+    if (own.length + (more?.count || 0) === 1) return own.length ? [pageOf(own[0]), own[0].name, bad.length ? (worstOf(bad) === "warn" ? "warn" : "crit") : ""] : [link, more.name, "", "", "+1", "found, not watched yet"];
+    const counted = [own.length ? `${own.length} watched` : "", more ? `${more.count} found, not watched yet` : ""].filter(Boolean).join(", ");
+    return [link, maker, bad.length ? (worstOf(bad) === "warn" ? "warn" : "crit") : "", "", [own.length || "", more ? `+${more.count}` : ""].join(" ").trim(), counted];
+  });
+}
 /** Every device of one type, for the menu, as [address, name, how bad]. With a lot of them, only the first ones, and always those with a problem. */
 function devicesUnder(areaKey, type) {
   const all = state.devices.filter((d) => d.type === type.key), order = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
@@ -291,6 +316,8 @@ function devicesUnder(areaKey, type) {
     show = [...bad, ...all.filter((d) => !bad.includes(d)).slice(0, MOST_IN_MENU - bad.length)].sort(order);
   }
   const rows = show.map((d) => [pageOf(d), d.name, isProblem(d) ? (worstOf([d]) === "warn" ? "warn" : "crit") : ""]);
+  const lately = state.menu.found.filter((f) => f.type === type.key).reduce((sum, f) => sum + f.count, 0);
+  if (lately) rows.push([`${areaKey}/${type.key}`, `${lately} ${all.length ? "more " : ""}found`, "", "more"]);
   return show.length < all.length ? [...rows, [`${areaKey}/${type.key}`, `Show all ${all.length}`, "", "more"]] : rows;
 }
 /** The address of a device's page, without the #. A switch's page has its ports, so it's with the other switches. */
@@ -313,29 +340,24 @@ function drawMenu() {
   // The second level, and the third under it: each device of that type by name, in gold.
   const second = (key, [page, name, bad, worst, own], words) => {
     const line = `<a class="nav sub" href="#${esc(key)}/${esc(page)}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`;
-    return !own?.length ? line : `<div class="branch">${line}<div class="under"><div class="leaves">${own.map(([address, called, how, more]) =>
-      `<a class="nav leaf${more ? " more" : ""}" href="#${esc(address)}" title="${esc(called)}"><span class="t">${esc(called)}</span>${how ? `<b class="${how}"><span aria-hidden="true">!</span><span class="sr"> has a problem</span></b>` : ""}</a>`).join("")}</div></div></div>`;
+    return !own?.length ? line : `<div class="branch">${line}<div class="under"><div class="leaves">${own.map(([address, called, how, more, many, counted]) =>
+      `<a class="nav leaf${more ? " more" : ""}" href="#${esc(address)}" title="${esc(called)}"><span class="t">${esc(called)}</span>${how ? `<b class="${how}"><span aria-hidden="true">!</span><span class="sr"> has a problem</span></b>` : many ? `<span class="many" title="${esc(counted)}">${esc(many)}<span class="sr"> ${esc(counted)}</span></span>` : ""}</a>`).join("")}</div></div></div>`;
   };
-  // Containers aren't devices, so on their own they don't make Software appear in the server's list.
-  const listed = [...state.areas], last = listed.at(-1)?.key === "other" ? listed.length - 1 : listed.length;
-  if (m.containers.hosts && !listed.some((a) => a.key === "software")) listed.splice(last, 0, { key: "software", label: "Software", icon: "apps", types: [] });
-  const areas = listed.map((a) => group(a.key, a.label, a.icon, insideArea(a), ...problemsIn((d) => d.area === a.key), "with problems"));
+  const areas = menuAreas().map((a) => group(a.key, a.label, a.icon, insideArea(a), ...problemsIn((d) => d.area === a.key), "with problems"));
   // Without a cloud connected, only admins see Cloud: they can connect one.
   const cloud = !m.cloud_on && !can.admin ? "" : group("cloud", "Cloud", "cloud", [["storage", "Storage"], ["costs", "Costs"]], m.cloud, "warn", "needs attention");
   const html = [entry("overview", "Overview", "overview"), entry("map", "Map", "map", can.admin ? m.map || "" : "", "", "to check"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
-    entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), group("maintenance", "Maintenance", "maintenance", [["updates", "Updates", m.security, "warn"], ["downtime", "Downtime"]], m.security, "warn", "for security"),
+    entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), group("maintenance", "Maintenance", "maintenance", [["updates", "Updates", m.security, "warn"], ["downtime", "Downtime"], ["old", "Too old", m.old, "warn"]], m.security + m.old, "warn", "for security"),
     m.arrivals ? entry("new", "New devices", "new", m.arrivals, "warn", "just joined") : entry("new", "New devices", "new", m.new_devices || "", "", "found"),
     entry("certificates", "Certificates", "certificate", m.certificates || "", m.certificates_worst, "running out"),
-    group("reports", "Reports", "report", Object.entries(REPORTS).map(([key, [name]]) => [key, name])),
+    group("reports", "Reports", "report", Object.entries(REPORTS).filter(([, one]) => !one[3]).map(([key, [name]]) => [key, name])),
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
   const menu = document.getElementById("menu");
   if (menu.dataset.html !== html) { keepFocus(menu, () => { menu.innerHTML = html; }); menu.dataset.html = html; }
   markMenu(menu);
   const user = state.user || {};
-  // Only people with a password kept in Box Beacon can change it here; the main admin's is in the .env file.
-  const own = user.via === "password" && user.id !== "main";
   const who = document.getElementById("who"), about = `<span title="${esc(user.name)}">${esc(user.name)}</span>
-    ${own ? '<button type="button" data-window="password">Password</button>' : ""}<a href="/auth/signout">Sign out</a>`;
+    ${user.via === "password" ? '<button type="button" data-window="signin">Sign-in</button>' : ""}<a href="/auth/signout">Sign out</a>`;
   // Only when it's different, or every refresh would take the keyboard off these two.
   if (who.dataset.html !== about) { who.innerHTML = about; who.dataset.html = about; }
 }
@@ -350,13 +372,16 @@ function markMenu(menu) {
     const open = part.dataset.part === on, pages = [...part.querySelectorAll(".sub")];
     part.classList.toggle("open", open);
     part.firstElementChild.setAttribute("aria-expanded", open);
-    if (open) now = pages.find((one) => one.getAttribute("href") === `#${on}/${inside}`) || pages[0]; // the first, unless another is chosen
+    // The first, unless another is chosen. A report that isn't in the menu, like port labels, only lights up its heading.
+    if (open) now = pages.find((one) => one.getAttribute("href") === `#${on}/${inside}`) || (on === "reports" && inside in REPORTS ? part.firstElementChild : pages[0]);
   });
   menu.querySelectorAll(".branch").forEach((branch) => {
     const open = branch.contains(now);
     branch.classList.toggle("open", open);
     branch.firstElementChild.setAttribute("aria-expanded", open);
-    const own = open && device && [...branch.querySelectorAll(".leaf")].find((leaf) => leaf.getAttribute("href") === `#${first === "software" ? `software/containers/${encodeURIComponent(device.id)}` : pageOf(device)}`);
+    // The device that's open, or for smart devices the maker it's listed under.
+    const wanted = !open ? [] : device ? [`#${first === "software" ? `software/containers/${encodeURIComponent(device.id)}` : pageOf(device)}`, `#iot/${device.type}/${encodeURIComponent(device.maker || NO_MAKER)}`] : [`#${on}/${page}/${encodeURIComponent(id)}`];
+    const own = [...branch.querySelectorAll(".leaf")].find((leaf) => wanted.includes(leaf.getAttribute("href")));
     if (own) now = own;
   });
   menu.querySelector("[aria-current]")?.removeAttribute("aria-current");
@@ -430,6 +455,7 @@ async function refresh() {
     document.getElementById("title").textContent = state.title;
     document.getElementById("version").textContent = `v${state.version}`;
     render(!first);
+    if (first) showInMenu(); // opened by a link or a bookmark, further down the menu than fits
     loadPage(!first);
   } catch (err) {
     lost.textContent = `Can't reach Box Beacon (${err.message}). ${state ? `This is how things were at ${clock(state.generated)}. ` : ""}It keeps trying by itself.`;
@@ -497,10 +523,13 @@ function groupRows(key, name, members, wide, row, always) {
 }
 
 PAGES.area = {
-  /** One list, worst first: everything in an area, or only the type chosen in the menu. */
-  draw(typeKey, areaKey) {
-    const area = state.areas.find((a) => a.key === areaKey), type = area.types.find((t) => t.key === typeKey);
-    const here = state.devices.filter((d) => d.area === area.key && (!type || d.type === type.key));
+  /** What's been found and isn't watched yet, where there is any. */
+  async load() { if (state.menu.found.some((f) => f.area === parts()[0])) found = await ask("GET", "/api/scan"); },
+  /** One list, worst first: everything in an area, or only the type chosen in the menu, or only one maker's. */
+  draw(second, areaKey) {
+    const [typeKey, ...rest] = second.split("/"), area = menuAreas().find((a) => a.key === areaKey), type = area.types.find((t) => t.key === typeKey), maker = type ? rest.join("/") : "";
+    const here = state.devices.filter((d) => d.area === area.key && (!type || d.type === type.key) && (!maker || (d.maker || NO_MAKER) === maker));
+    const lately = foundUnder(area.key, type?.key, maker), called = !maker ? (type || area).label : here[0]?.group || lately[0]?.group || `${maker} ${type.label.toLowerCase()}`;
     const bad = here.filter(isProblem).length;
     const wanted = { all: () => true, problems: isProblem, offline: (d) => d.stage === "offline" }[areaShow];
     const show = here.filter((d) => wanted(d) && matchesSearch(d)).sort((a, b) => byWorst(a, b) * (isProblem(a) || isProblem(b) ? 1 : 0) || RANK[b.stage] - RANK[a.stage]);
@@ -528,9 +557,12 @@ PAGES.area = {
       ? `<div class="scroll"><table class="list-table"><thead${allFolded ? " hidden" : ""}><tr><th scope="col">Status</th><th scope="col">Device</th><th scope="col">What's happening</th><th scope="col">For</th>
           ${columns.map((c) => `<th scope="col" class="r">${c.label}</th>`).join("")}<th scope="col">Last 24 hours</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty">${searchText || areaShow !== "all" || type ? "Nothing here matches." : esc(HELP[area.key] || "Nothing here yet.")}</div>`;
-    return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${sheetButton("devices")}${searchBox("Name, address or problem")}</header>
+    const about = !here.length ? (lately.length ? `${lately.length} on your network, not watched yet` : "Nothing yet") : bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`;
+    const head = `<header class="head"><div><h1>${esc(called)}</h1><p>${about}</p></div>${here.length ? sheetButton("devices") : ""}${here.length || lately.length ? searchBox("Name, address or problem") : ""}</header>`;
+    if (!here.length) return `${head}${lately.length ? notWatched(area.key, lately) : `<section class="box empty"><h2>Nothing here yet</h2>${esc(HELP[area.key] || "")}${can.admin ? '<div class="buttons" style="justify-content:center;margin-top:16px"><a class="btn primary" href="#new">Look for them</a></div>' : ""}</section>`}`;
+    return `${head}
       <section class="box"><div class="bar-row" role="group" aria-label="Show">${button("all", "Everything")}${button("problems", "Problems only")}${button("offline", "Offline only")}<span class="note">Worst first. Press a device to open it.</span></div>
-        ${list}</section>`;
+        ${list}</section>${lately.length ? notWatched(area.key, lately) : ""}`;
   },
 };
 
@@ -648,7 +680,7 @@ PAGES.device = {
             <section class="box"><h2>Checks</h2><div class="scroll"><table><tbody>${checks}</tbody></table></div></section>
             <section class="box"><div class="title"><h2>Errors and events</h2><span>Press one to see what it means</span></div>${log ? `<div class="scroll"><table><tbody>${log}</tbody></table></div>` : '<p class="empty">Nothing has changed yet.</p>'}</section></div>
           <section class="box" style="flex:2 1 270px"><h2>About</h2><dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
-            ${d.notes.length ? `<h2>Notes</h2><ul class="notes">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${remove}</section></div>`;
+            ${d.notes.length ? `<h2>Notes</h2><ul class="notes">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${writtenPart(d)}${remove}</section></div>`;
   },
 };
 
@@ -780,7 +812,6 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (on("window-close")) { closeWindow(); return; }
-  if (on("window")?.dataset.window === "password") { passwordWindow(); return; }
   // Anywhere on a device's row or bubble opens it, unless it's already a link or button being pressed.
   const device = on("device");
   if (device && !ev.target.closest("a, button")) location.hash = deviceLink(device.dataset.device);
@@ -821,20 +852,8 @@ function redrawSearch() {
   if (now) { now.value = typed; now.focus(); now.setSelectionRange(at, at); }
 }
 
-/** Change your own password. */
-function passwordWindow() {
-  openWindow("Change your password", `<form class="form" data-form="password"><label>Current password<input type="password" name="old" autocomplete="current-password" required></label>
-    <label>New password<input type="password" name="new" autocomplete="new-password" minlength="12" required><small>12 characters or more. Three random words work well.</small></label>
-    <div class="buttons"><button class="btn primary">Change it</button><button type="button" class="btn" data-window-close>Cancel</button></div></form>`);
-}
-
-/** What each form in the window does when it's sent. pages.js and settings.js add theirs. A refusal is shown in the window. */
-const FORMS = {
-  async password(form) {
-    await ask("PUT", "/api/me/password", { old: form.old.value, new: form.new.value });
-    say("Your password has been changed. Other browsers have been signed out.");
-  },
-};
+/** What each form in the window does when it's sent. The other files add theirs. A refusal is shown in the window. */
+const FORMS = {};
 document.addEventListener("submit", async (ev) => {
   const name = ev.target.dataset.form;
   if (!name) return;
@@ -856,7 +875,7 @@ window.addEventListener("hashchange", () => {
   if (document.getElementById("window").open) closeWindow();
   popOpen = "";
   showAll = false;
-  if (!["overview", ...(state?.areas.map((a) => a.key) || [])].includes(parts()[0]) || parts()[1] === "containers" || INSIDE[parts()[0] + "/" + parts()[1].split("/")[0]]) searchText = "";
+  if (!["overview", ...(state ? menuAreas().map((a) => a.key) : [])].includes(parts()[0]) || parts()[1] === "containers" || INSIDE[parts()[0] + "/" + parts()[1].split("/")[0]]) searchText = "";
   render();
   loadPage();
   window.scrollTo(0, 0);

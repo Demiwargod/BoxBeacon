@@ -15,7 +15,7 @@ from app.weekly import WEEK, and_list, due, email, write_week
 
 NOW = time.mktime((2026, 12, 21, 8, 5, 0, 0, 0, -1))  # a Monday
 HOUR, DAY = 3600, 86400
-QUIET = {"issues": [], "watching": 12, "certificates": [], "filling": [], "arrivals": [], "updates": [], "power": [], "internet": None, "internet_before": None}
+QUIET = {"issues": [], "watching": 12, "certificates": [], "filling": [], "arrivals": [], "updates": [], "too_old": [], "power": [], "internet": None, "internet_before": None}
 
 
 def issue(name, level="down", ago=2.0, lasted=None, number=1, detail="No answer", check="Reachable"):
@@ -60,6 +60,13 @@ def test_jobs_come_most_pressing_first():
                                      "Install the security updates on Pi 5 and Office PC. Pi 5 has waited more than two weeks.",
                                      "Renew the certificate for shop.example.com: it runs out on 2 January.", "Make some room on File server: Disk /data is full in about 9 days.",
                                      "Restart Bench PC to finish its updates."]
+
+
+def test_what_its_maker_has_stopped_fixing_is_a_job():
+    old = {"devices": [{"name": "Workshop PC"}], "what": "Windows 10 Pro", "why": "Microsoft stopped fixing security holes in it on 14 October 2025.", "state": "ended", "ends": "2025-10-14", "days": 0}
+    soon = {**old, "devices": [{"name": "Old server"}], "what": "Windows Server 2016 Standard", "why": "Microsoft stops fixing security holes in it on 12 January 2027.", "state": "soon", "ends": "2027-01-12", "days": 19}
+    jobs = [job["text"] for job in write_week({**QUIET, "too_old": [old, soon, {**soon, "days": 300}, {**soon, "state": "ok"}]}, NOW)["jobs"]]
+    assert jobs == ["Replace or upgrade Workshop PC (Windows 10 Pro). Microsoft stopped fixing security holes in it on 14 October 2025.", "Plan for Old server. Microsoft stops fixing security holes in it on 12 January 2027."]
 
 
 def test_an_update_is_one_job_not_two():

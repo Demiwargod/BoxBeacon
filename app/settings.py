@@ -89,6 +89,10 @@ DEFAULTS = {
     "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": [], "named": [], "way_out": {}},
     # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
     "patches": {"skipped": {}, "looked": {}},
+    "keys": {"all": []},  # keys for other programs, as fingerprints (app/keys.py)
+    "too_old": {},  # what people found out about things whose maker may have stopped fixing them (app/too_old.py)
+    # What people have written down: where things are, who to call and what the next person should know (app/written_down.py).
+    "written": {"devices": {}, "people": [], "provider_phone": "", "first": "", "wall": False, "passwords": "", "handover": ""},
     "reports": {"weekly_sent": ""},  # which week's report has gone out, e.g. "2026-W52" (app/weekly.py)
     # Battery backups that were found (app/collectors/ups.py), and ones a person has removed, so they aren't found again.
     "ups": {"watch": [], "not": []},

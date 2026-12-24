@@ -44,4 +44,6 @@ async def json_object(request: Request, most: int = MOST) -> dict:
         raise HTTPException(400, f"That isn't JSON Box Beacon can read: {problem}") from None
     if not isinstance(body, dict):
         raise HTTPException(400, "expected a JSON object")
+    # For the change log: what someone called the thing they added or changed. Nothing else that was typed is kept.
+    request.state.named = body["name"] if isinstance(body.get("name"), str) else ""
     return body

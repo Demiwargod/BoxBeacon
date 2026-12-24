@@ -6,7 +6,8 @@ What it does:
     the way a person would: what went wrong and for how long, how the internet
     and the power were, and what's new on the network. Then a short list of
     jobs, most pressing first: things still broken, updates that have waited
-    too long, certificates and disks about to run out.
+    too long, systems their makers have stopped fixing, certificates and disks
+    about to run out.
 
     It goes by email on Monday at 8:00 to everyone ticked for it in Settings,
     Alerts, and it's always on the Reports page. Good weeks are short.
@@ -28,6 +29,7 @@ WEEK = 7 * 86400
 SEND_AT = 8                 # o'clock, on Monday
 OVERDUE = 14 * 86400        # a security update that has waited longer than this has waited too long
 CERTIFICATE_SOON = 30       # days
+PLAN_AHEAD = 60             # days before a maker stops fixing something
 MOST_JOBS = 12
 ABOUT_UPDATES = {"Firmware", "Updates", "Restart", "Reboot"}
 
@@ -146,6 +148,11 @@ def to_do(facts: dict, issues: list[dict], now: float) -> list[dict]:
     if security:
         text = f"Install the security updates on {and_list([u['name'] for u in security])}."
         add(2 if late else 3, "crit" if late else "warn", text + (f" {and_list([u['name'] for u in late])} {'has' if len({u['name'] for u in late}) == 1 else 'have'} waited more than two weeks." if late else ""), "maintenance/updates")
+    for r in facts["too_old"]:
+        if r["state"] == "ended":
+            add(3, "warn", f"Replace or upgrade {and_list([d['name'] for d in r['devices']])}{f' ({plain})' if (plain := r['what']) else ''}. {r['why']}", "maintenance/old")
+        elif r["state"] == "soon" and r["ends"] and r["days"] <= PLAN_AHEAD:
+            add(5, "warn", f"Plan for {and_list([d['name'] for d in r['devices']])}. {r['why']}", "maintenance/old")
     if restart := [u["name"] for u in facts["updates"] if u["why"] == "restart" and not u["skipped"]]:
         add(5, "warn", f"Restart {and_list(restart)} to finish {'its' if len(set(restart)) == 1 else 'their'} updates.", "maintenance/updates")
     for c in facts["certificates"]:

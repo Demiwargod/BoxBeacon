@@ -56,6 +56,9 @@ Endpoints:
     app/api_patches.py      what's waiting to be updated, on everything
     app/api_internet.py     dropouts and speed tests
     app/api_reports.py      the weekly report, power cuts, and lists as spreadsheets
+    app/api_keys.py         keys for other programs, and who changed what
+    app/api_outside.py      /api/v1/, the API for other programs
+    app/api_office.py       what's too old, Cyber Essentials, stickers, and the pages an office prints
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -106,7 +109,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_network, api_new_devices, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
+from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
@@ -122,17 +125,20 @@ from .collectors.ups import UpsCollector, look_for_one
 from .collectors.watched import WatchedCollector, device_id_of
 from .config import load_config
 from .certs import Certificates
+from .change_log import ChangeLog
 from .cloud import Cloud
+from .cyber import readiness
 from .incoming import json_object, read_body
 from .episodes import episode
 from .entra import COOKIE, PENDING_SECONDS, SESSION_SECONDS, STARTED_COOKIE, EntraSignIn, Sessions, SignInRefused
 from .catalogue import CATALOGUE
-from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, Sorted, area_of, comes_and_goes, host_in, maker_and_model, short_name, sort_device
+from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, Sorted, area_of, comes_and_goes, host_in, maker_and_model, on_your_network, short_name, sort_device
 from .forecast import WARN_WITHIN, Forecasts, in_words as full_in_words
 from .hardware import build_pc_device
 from .history import History
 from .internet import FINE, GONE, NOT_KNOWN, InternetRecord
 from .issues import STRANGER, Alert, Issues, Problem
+from .keys import OPEN_TO_KEYS, Keys
 from .lists import Lists
 from .local_tls import LocalCertificates
 from .mailer import GETS, Story, emails_for, letter, send as send_email
@@ -149,6 +155,8 @@ from .models import CATEGORIES, Check, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
 from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
+from .too_old import TooOld, end_of, system_of
+from .two_step import StartAgain, TwoStep
 from .passwords import matches
 from .users import MAIN_ADMIN, SavedSessions, SlowDown, TooManyTries, Users, may
 from .sso import ACCESS_HEADER, CloudflareAccess
@@ -156,6 +164,7 @@ from .snmp import Snmp
 from .store import Store
 from .switch_finder import SwitchFinder
 from .switches import SwitchBook, ports_id
+from .written_down import WrittenDown
 
 STATIC = Path(__file__).parent / "static"
 WINDOWS_AGENT = Path(__file__).parent.parent / "agents" / "windows" / "boxbeacon-secure-agent.ps1"
@@ -182,6 +191,11 @@ cloud = Cloud(store.db, lambda: settings.values["cloud"]["connections"], lambda:
 pi_codes = PiCodes()
 users = Users(cfg["general"]["data_dir"])
 slow_down = SlowDown()
+two_step = TwoStep(users, off=os.environ.get("BOXBEACON_TWO_STEP", "").strip().lower() == "off")
+changes = ChangeLog(store.db)
+keys = Keys(settings)
+too_old = TooOld(settings)
+written = WrittenDown(settings)
 password_helpers = ThreadPoolExecutor(2, thread_name_prefix="passwords")  # checking one is hard work on purpose: this keeps it away from everything else
 wired_to: dict[str, tuple[str, str]] = {}  # an IP or hardware address -> the switch or access point it's connected to and the port, from UniFi
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
@@ -373,6 +387,7 @@ async def housekeeping() -> None:
                 cloud.prune()
                 internet_record.prune(keep)
                 power_cuts.prune(keep)
+                changes.prune(keep)
                 await asyncio.to_thread(history.tidy)
                 await asyncio.to_thread(forecasts.look)
             else:
@@ -601,7 +616,7 @@ def write_weekly_report(now: float | None = None) -> dict:
     filling = [(device.name, f"device/{quote(device.id, safe='')}", label, days) for device, *_ in classified(now) for label, days in forecasts.of(device.id).items() if days <= WARN_WITHIN]
     return weekly.write_week({
         "issues": issues.listing(now), "watching": len(store.devices), "certificates": site_certificates.rows(now), "filling": filling, "arrivals": arrivals_view(),
-        "updates": patches.view(classified(now), every_report(), now)["rows"], "power": power_cuts.view(now - weekly.WEEK),
+        "updates": patches.view(classified(now), every_report(), now)["rows"], "power": power_cuts.view(now - weekly.WEEK), "too_old": too_old.rows(classified(now), made_by, now),
         "internet": internet_record.totals(now - weekly.WEEK, now) if internet_record.since else None,
         "internet_before": internet_record.totals(now - 2 * weekly.WEEK, now - weekly.WEEK) if internet_record.since else None}, now)
 
@@ -893,7 +908,7 @@ UI_PASS = os.environ.get("UI_PASSWORD", "")
 OPEN_PATHS = frozenset({"/api/agent/report", "/api/updater/instructions", "/api/updater/report", "/healthz", "/static/logo.svg",
                         "/api/enrol", "/api/enrol/windows", "/api/enrol/mac", "/api/enrol/linux"})
 # The sign-in pages themselves: they can't need a login to show (see "sign-in pages" below).
-SIGNIN_PATHS = ("/auth/signin", "/auth/password", "/auth/entra/start", "/auth/entra/callback", "/password-signin", "/auth/signout")
+SIGNIN_PATHS = ("/auth/signin", "/auth/password", "/auth/entra/start", "/auth/entra/callback", "/password-signin", "/auth/signout", "/auth/code")
 PASSWORD_COOKIE = "bb_login"
 MIN_PASSWORD_LENGTH = 12
 TOO_MANY = "Lots of passwords are being tried at once. Wait a few seconds, then try again."
@@ -993,6 +1008,14 @@ async def is_right(password: str, kept: str, request: Request) -> bool:
     return right
 
 
+async def is_mine(request: Request, password: str) -> bool:
+    """Whether a password belongs to whoever is asking, before something that matters."""
+    who = request.state.user.get("id", "")
+    if who == MAIN_ADMIN:
+        return known_at_once(UI_USER, password) is not None or await is_right(password, "", request)
+    return await is_right(password, users.people.get(who, {}).get("password", ""), request)
+
+
 def address_of_visitor(request: Request) -> str:
     """Where a request came from, as far as anyone can tell."""
     return request.client.host if request.client else ""
@@ -1040,7 +1063,7 @@ async def who_is_asking(request: Request) -> dict | None:
             person = await person_for(*given, address_of_visitor(request))
         except TooManyTries:
             return None
-        if not person:
+        if not person or two_step.on(person["id"]):  # a name and password alone aren't enough: this way in has nowhere to ask for a code
             return None
     return {"id": person["id"], "name": person["name"], "email": person.get("email", ""), "role": person["role"], "via": "password"}
 
@@ -1080,6 +1103,9 @@ async def require_login(request: Request, call_next):
         return await call_next(request)
     if not passwords_in_use() and SSO is None and entra is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
+    if path.startswith(OPEN_TO_KEYS) and request.method == "GET" and (key := keys.whose(request.headers)):
+        request.state.user = {"id": key["id"], "name": key["name"], "email": "", "role": "reader", "via": "key"}
+        return await call_next(request)
     person = await who_is_asking(request)
     if person is None:
         return ask_to_sign_in(request)
@@ -1093,7 +1119,22 @@ async def require_login(request: Request, call_next):
         return JSONResponse({"detail": "Your role can't do that. Ask a Box Beacon admin if you need to."}, status_code=403)
     request.state.user = person
     users.seen(person["id"], person["via"])
-    return await call_next(request)
+    changing = request.method not in ("GET", "HEAD", "OPTIONS")
+    names = names_now() if changing else {}  # looked up first: afterwards, something that was removed has no name
+    response = await call_next(request)
+    if changing and response.status_code < 400:
+        given = " ".join(filter(None, (names.get(str(value)) for value in request.scope.get("path_params", {}).values())))
+        changes.request(request.method, getattr(request.scope.get("route"), "path", path), person, given or getattr(request.state, "named", ""))
+    return response
+
+
+def names_now() -> dict[str, str]:
+    """What everything with an id is called now, so the change log can say "Main NAS" and not "qnap:main-nas"."""
+    names = {"unifi": "UniFi", "homeassistant": "Home Assistant", **{device.id: device.name for device in store.devices.values()}}
+    names |= {pc_id: pc.get("name", "") for pc_id, pc in secure.pcs().items()} | {person_id: person["name"] for person_id, person in users.people.items()}
+    for things in (settings.values["alerts"]["channels"], settings.values["maintenance"]["windows"], settings.values["certificates"]["sites"], settings.values["cloud"]["connections"], keys.all):
+        names |= {thing["id"]: thing["name"] for thing in things}
+    return names
 
 
 # What a page may load and run: only Box Beacon's own files. The names on the dashboard come from whatever is plugged into the
@@ -1147,6 +1188,7 @@ h1{{font-size:22px;font-weight:600;margin:14px 0 6px}}p{{font-size:15px;line-hei
 form{{display:flex;flex-direction:column;gap:14px;margin:18px 0 6px}}label{{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}}
 input[type=text],input[type=password]{{font:inherit;font-weight:400;font-size:16px;padding:0 12px;min-height:46px;border:1px solid #c9d2de;border-radius:8px}}
 input:focus-visible,button:focus-visible,a:focus-visible{{outline:2px solid #F5B400;outline-offset:2px}}
+summary{{cursor:pointer;font-size:14px;min-height:32px;line-height:32px;color:#2458c6}}
 .keep{{flex-direction:row;align-items:center;font-weight:400;min-height:32px}}.keep input{{width:18px;height:18px;margin:0}}
 .go{{font:inherit;font-weight:600;font-size:16px;min-height:46px;display:grid;place-items:center;border-radius:8px;border:1px solid #14202f;background:#14202f;color:#fff;text-decoration:none;cursor:pointer}}
 .go.plain{{background:#fff;color:#14202f;border-color:#c9d2de}}.or{{display:flex;align-items:center;gap:12px;color:#56627a;font-size:13px;margin:18px 0}}
@@ -1213,12 +1255,55 @@ async def signin_password(request: Request):
     except TooManyTries:
         return signin_form(request, then, TOO_MANY, name[:60], status=429)
     if not person:
+        changes.wrong_password(name, address_of_visitor(request))
         return signin_form(request, then, "That name and password don't match. Check both and try again.", name[:60], status=401)
-    cookie, lasts = password_sessions.open(person["id"], bool(given.get("keep")))
+    if two_step.on(person["id"]):
+        return code_form(two_step.ask(person["id"], bool(given.get("keep"))), then)
+    return let_in(request, person["id"], bool(given.get("keep")), then)
+
+
+def let_in(request: Request, who: str, keep: bool, then: str) -> Response:
+    """Everything was right: give this browser its cookie, and go to the page that was asked for."""
+    changes.note(UI_USER if who == MAIN_ADMIN else users.people[who]["name"], "Signed in", f"from {address_of_visitor(request)}", "password")
+    cookie, lasts = password_sessions.open(who, keep)
     response = RedirectResponse(safe_then(then), status_code=303)
     response.set_cookie(PASSWORD_COOKIE, cookie, max_age=lasts, httponly=True, secure=request.url.scheme == "https",
                         samesite="lax", path="/")
     return response
+
+
+def code_form(token: str, then: str, wrong: str = "", status: int = 200) -> HTMLResponse:
+    """The page that asks for the six digits. The token stands for a password that has already been right."""
+    said = f'<p class="wrong" role="alert">{escape(wrong)}</p>' if wrong else ""
+    return signin_page("One more step", f"""{said}<p>Type the 6-digit code from your authenticator app.</p>
+<form method="post" action="/auth/code"><input type="hidden" name="token" value="{escape(token)}"><input type="hidden" name="then" value="{escape(safe_then(then))}">
+<label>Code<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" autofocus></label>
+<button class="go">Sign in</button>
+<details><summary>Haven't got your phone?</summary><label>Recovery code<input type="text" name="recovery" autocomplete="off" maxlength="20" autocapitalize="off" spellcheck="false"></label></details></form>
+<script>{KEEP_THE_PLACE}</script>""", status=status)
+
+
+@app.post("/auth/code")
+async def signin_code(request: Request):
+    """The second step: a code from their phone, or a recovery code."""
+    if from_another_site(request):
+        return signin_page("Refused", "<p>That came from another site. Open Box Beacon and sign in there.</p>", status=403)
+    body = await read_body(request, 4096)
+    given = {key: values[0] for key, values in parse_qs(body.decode(errors="ignore"), keep_blank_values=True).items()}
+    token, then = given.get("token", ""), given.get("then", "/")
+    try:
+        with slow_down.one_try():
+            who = two_step.waiting.get(token, [""])[0]
+            passed = two_step.answer(token, given.get("recovery") or given.get("code", ""))
+            if passed is None:
+                changes.wrong_password(UI_USER if who == MAIN_ADMIN else users.people.get(who, {}).get("name", ""), address_of_visitor(request))
+                await slow_down.after_wrong(address_of_visitor(request))
+                return code_form(token, then, "That code isn't right. Wait for the next one and try again.", status=401)
+    except StartAgain:
+        return signin_form(request, then, "That took too long, or too many codes were wrong. Sign in again.", status=401)
+    except TooManyTries:
+        return code_form(token, then, TOO_MANY, status=429)
+    return let_in(request, *passed, then)
 
 
 @app.get("/password-signin")
@@ -1260,6 +1345,7 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
     response.set_cookie(COOKIE, sessions.open(email), max_age=SESSION_SECONDS, httponly=True, secure=True,
                         samesite="lax", path="/")
     print(f"[entra] {email} signed in")
+    changes.note((users.by_email(email) or {}).get("name", email), "Signed in", f"from {address_of_visitor(request)}", "Microsoft")
     return response
 
 
@@ -1372,28 +1458,117 @@ def state_payload() -> dict:
              "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": st == "down",
              "history": bars.get(device.id, []), "address": address_of(device), **made_by(device, kind.type), "behind": network.connected_through(device.id), "link_found": network.found_link(device.id),
              "full_in": forecasts.of(device.id), "connected": None, "running": None, **tabs.get(device.id, {}), "containers": inside.get(device.id),
-             "issues": issues.for_device(device.id), "quiet": issues.quiet(device.id, area, now)}
+             "written": written.about(device.id), "issues": issues.for_device(device.id), "quiet": issues.quiet(device.id, area, now)}
             for device, kind, area, st, since, crit_since in rows
         ],
         "menu": {**menu_counts(now), "containers": containers.counts(hosts)},
         "types": [{"key": key, "label": label, "area": area} for key, (label, area, _) in TYPES.items()],
+        "headings": [{"key": key, "label": label, "icon": icon} for key, (label, icon) in AREAS.items()],
         "issues_by_hand": issues.opened_by_hand(),
     }
+
+
+FOUND_IN_MENU = ("phones", "cctv", "iot")  # areas whose things need nothing installed, so one press starts watching them
+
+
+def found_in_menu(items: list[dict]) -> list[dict]:
+    """What's on the network under these headings and isn't watched yet, counted by type and maker, so the menu has a place for it already."""
+    groups: dict[tuple, list[str]] = {}
+    for item in items:
+        if item["area"] in FOUND_IN_MENU and item["steps"] == "watch":
+            groups.setdefault((item["area"], item["suggested"], item["maker"]), []).append(item["name"])
+    return [{"area": area, "type": kind, "maker": maker, "count": len(names), "name": names[0]} for (area, kind, maker), names in groups.items()]
 
 
 def menu_counts(now: float) -> dict:
     """The numbers beside Map, Cloud, Issues, New devices and Certificates in the menu."""
     bad = [row["level"] for row in site_certificates.rows(now) if row["level"] in ("warn", "crit")]
     try:
-        security = patches.view(classified(now), every_report(), now)["counts"]["security"]
-    except Exception as problem:  # the menu is on every page: better without this number than no pages at all
+        security, old = patches.view(classified(now), every_report(), now)["counts"]["security"], too_old.count(too_old.rows(classified(now), made_by, now))
+    except Exception as problem:  # the menu is on every page: better without these numbers than no pages at all
         trouble("updates", problem)
-        security = 0
+        security, old = 0, 0
     found = scan_view()
-    return {"issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]),
+    return {"issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]), "found": found_in_menu(found["new"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
             "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
-            "security": security}
+            "security": security, "old": old}
+
+
+class OfficeFacts:
+    """Everything the pages in app/api_office.py need to know, each by a name of its own."""
+
+    @staticmethod
+    def title() -> str:
+        """What this Box Beacon is called."""
+        return cfg["general"]["title"]
+
+    @staticmethod
+    def too_old() -> list[dict]:
+        """The Too old page's lines."""
+        return too_old.rows(classified(), made_by)
+
+    @staticmethod
+    def devices() -> list[tuple[str, str, str]]:
+        """Everything you could put a sticker on: (id, name, type)."""
+        return [(device.id, device.name, kind.type) for device, kind, area, *_ in classified() if area not in ("internet", "software")]
+
+    @staticmethod
+    def device(device_id: str) -> dict | None:
+        """One device, and how it is now."""
+        found = next((row for row in classified() if row[0].id == device_id), None)
+        return {"id": found[0].id, "name": found[0].name, "area": found[2], "type": found[1].type, "stage": found[3], "summary": found[0].summary} if found else None
+
+    @staticmethod
+    def somebody_is_told() -> bool:
+        """Whether anyone gets a message about something that isn't urgent, like a report from a sticker."""
+        email = settings.values["email"]
+        return any(c["on"] and c["gets"] == "all" for c in settings.values["alerts"]["channels"]) or (email["enabled"] and any(p["gets"] == "all" for p in email["recipients"]))
+
+    @staticmethod
+    def main_switch() -> str:
+        """The switch everything goes through, if there is one."""
+        return network.picture()[0].centre
+
+    @staticmethod
+    def wall_link() -> str:
+        """The wall screen's address, or "" when it's off or nobody has said which address this machine has."""
+        if not settings.values["wall"]["enabled"]:
+            return ""
+        if settings.values["https"]["enabled"] and settings.values["https"]["addresses"]:
+            return f"https://{settings.values['https']['addresses'][0]}:{os.environ.get('BOXBEACON_WALL_HTTPS_PORT') or 8445}/wall/{settings.wall_secret()}/"
+        here = urlsplit(settings.link()).hostname or ""
+        host = secure.address_parts()[0] or (here if on_your_network(here) else "")
+        return f"http://{host}:{os.environ.get('BOXBEACON_WALL_PORT') or 8082}/wall/{settings.wall_secret()}/" if host else ""
+
+    @staticmethod
+    def cyber() -> dict:
+        """What the Cyber Essentials page is made from."""
+        now, rows, joined = time.time(), classified(), arrivals_view()
+        weak = [UI_USER] if login_configured() and not two_step.on(MAIN_ADMIN) else []
+        weak += [p["name"] for p in users.people.values() if p["password"] and not two_step.on(p["id"])]
+        return readiness({"devices": rows, "too_old": too_old.rows(rows, made_by, now), "updates": patches.view(rows, every_report(), now)["rows"], "made_by": made_by, "sign_in": weak,
+                          "strangers": [a["name"] for a in joined if a["unknown"]], "waiting": [a["name"] for a in joined if not a["unknown"]]}, now)
+
+    @staticmethod
+    def handover() -> dict:
+        """What the handover pack lists. Nothing in it is a secret."""
+        rows, alerts, email = classified(), settings.values["alerts"], settings.values["email"]
+        called = lambda device: end.name if (end := end_of(system_of(device))) else system_of(device)  # noqa: E731
+        devices = []
+        for device, kind, area, *_ in rows:
+            made, place = made_by(device, kind.type), network.place_of(device.id)
+            if not (address_of(device) or made["maker"]):
+                continue  # the internet, or a site as a whole: nothing anyone could go and look at
+            devices.append({"id": device.id, "name": device.name, "type": TYPES[kind.type][0], "area": AREAS[area][0], "make": " ".join(filter(None, (made["maker"], made["model"].removeprefix(made["maker"]).strip()))),
+                            "address": address_of(device), "mac": mac_of(device), "system": called(device), "to": place["to_name"], "port": place["port"], **written.about(device.id)})
+        switches = [{"name": s["name"], "model": s["model"], "address": s["address"], "ports": [[p["number"], s["on"].get(p["number"], {}).get("name", ""), bool(s["on"].get(p["number"], {}).get("filled"))] for p in s["ports"]]}
+                    for s in network.switches_view()["switches"] if s.get("ports")]
+        told = [{"name": c["name"], "how": c["kind"], "gets": c["gets"]} for c in alerts["channels"] if c["on"]] + [{"name": p["email"], "how": "email", "gets": p["gets"]} for p in email["recipients"] if email["enabled"]]
+        line = settings.values["internet"]
+        return {"office": cfg["general"]["title"], "devices": devices, "switches": switches, "told": told, "link": settings.link(),
+                "internet": {"provider": line["provider"], "phone": written.all["provider_phone"], "down": line["promised_down"], "up": line["promised_up"]},
+                "certificates": [{"name": c["name"], "where": c["where"], "expires": c["expires"]} for c in site_certificates.rows()]}
 
 
 def every_report() -> dict[str, dict]:
@@ -1533,6 +1708,7 @@ def forget_everything(dev_id: str) -> None:
     book.forget(dev_id)
     issues.forget_device(dev_id)
     settings.forget_behind(dev_id)
+    written.forget(dev_id)
 
 
 # ------------------------------------------------------------------ settings and updates
@@ -2131,10 +2307,15 @@ app.include_router(api_network.routes(
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
 lists = Lists(classified, issues, store, lambda: patches.view(classified(), every_report()), network, internet_record, history, made_by, mac_of)
 app.include_router(api_reports.routes(settings, week=lambda: write_weekly_report(), power_cuts=power_cuts.view, lists=lists.all(), read_json=json_object))
+app.include_router(api_office.routes(settings, issues, too_old, written, OfficeFacts, read_json=json_object))
+app.include_router(api_keys.routes(keys, changes, read_json=json_object))
+app.include_router(api_outside.routes(
+    state=state_payload, mac_of=lambda device_id: mac_of(store.devices[device_id]), place_of=network.place_of, about=written.about, issues=lambda: issues.listing(),
+    switches=lambda: network.switches_view()["switches"], internet=lambda days: internet_record.view(days=days), version=__version__))
 app.include_router(api_internet.routes(settings, internet_record, watch_changed=apply_settings, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
-    users, password_sessions, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object, is_right=is_right,
+    users, password_sessions, two_step, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object, is_right=is_right, is_mine=is_mine,
     cookie_of=lambda request: request.cookies.get(PASSWORD_COOKIE, "")))
 app.include_router(api_new_devices.routes(
     settings, scan, pi_codes, look_for_ups=look_for_ups, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,

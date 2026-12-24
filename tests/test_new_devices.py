@@ -47,6 +47,16 @@ def test_everything_found_has_a_heading_and_a_group(client, auth, found):
     assert set(view["headings"]) == set(AREAS) and all(i["area"] in view["headings"] for i in view["new"])
 
 
+def test_smart_devices_have_a_place_in_the_menu_before_theyre_watched(client, auth, found):
+    """IoT, then smart plugs, then Meross: nobody has to add anything to see it."""
+    menu = lambda: client.get("/api/state", headers=auth).json()["menu"]["found"]  # noqa: E731
+    assert menu() == [{"area": "iot", "type": "plug", "maker": "Meross", "count": 4, "name": "Meross Smart Plug"}], "a printer has its own place, a Pi needs a line pasted on it, and the last isn't recognised"
+    client.post("/api/checks/many", headers=auth, json={"addresses": list(PLUGS)[:3]})
+    assert [(f["maker"], f["count"]) for f in menu()] == [("Meross", 1)]
+    state = client.get("/api/state", headers=auth).json()
+    assert [h["key"] for h in state["headings"]] == list(AREAS) and all(h["label"] and h["icon"] for h in state["headings"])
+
+
 # ------------------------------------------------------------------ several at once
 def test_add_a_whole_group(client, auth, found):
     told = client.post("/api/checks/many", headers=auth, json={"addresses": [*PLUGS, "192.168.88.99"]})  # one of them isn't there

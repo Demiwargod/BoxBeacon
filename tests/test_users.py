@@ -50,10 +50,12 @@ def test_poor_passwords_are_refused(poor):
 READERS_MAY = {("GET", p) for p in (
     "/", "/api/state", "/api/events", "/api/events/{event_id}", "/api/containers", "/api/issues", "/api/issues/{issue_id}", "/api/maintenance", "/api/certificates", "/api/scan", "/api/cloud/storage", "/api/cloud/costs",
     "/api/history/{device_id:path}", "/api/network/switches", "/api/network/map", "/api/network/port",
-    "/api/network/connected/{device_id:path}", "/api/patches", "/api/internet", "/api/reports/week", "/api/reports/power", "/api/export/{what}")} | {("PUT", "/api/me/password")}
+    "/api/network/connected/{device_id:path}", "/api/patches", "/api/internet", "/api/reports/week", "/api/reports/power", "/api/export/{what}", "/api/me/two-step", "/api/v1/summary", "/api/v1/devices",
+    "/api/v1/devices/{device_id:path}", "/api/v1/issues", "/api/v1/switches", "/api/v1/internet",
+    "/api/too-old", "/api/reports/cyber", "/api/reports/away", "/api/reports/handover", "/api/reports/stickers", "/api/reported/{device_id:path}")} | {("PUT", "/api/me/password"), ("POST", "/api/me/two-step/start"), ("POST", "/api/me/two-step/confirm"), ("POST", "/api/me/two-step/off"), ("POST", "/api/reported")}
 POWER_MAY = READERS_MAY | {("POST", "/api/issues/{issue_id}/{what}"), ("POST", "/api/mutes"), ("DELETE", "/api/mutes/{mute_id}"),
                            ("PUT", "/api/maintenance"), ("DELETE", "/api/maintenance/{window_id}"),
-                           ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked"), ("POST", "/api/arrivals"), ("POST", "/api/internet/test")}
+                           ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked"), ("POST", "/api/arrivals"), ("POST", "/api/internet/test"), ("PUT", "/api/too-old/{key:path}"), ("PUT", "/api/notes/{device_id:path}")}
 
 
 def every_route():

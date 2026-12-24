@@ -14,7 +14,7 @@ from pathlib import Path
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "internet.js", "settings.js", "alerts.js", "cloud.js")
+SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
 
 
 def read(name: str) -> str:
@@ -97,7 +97,7 @@ def test_every_entry_in_the_menu_opens_a_page():
 
 def test_the_menu_folds_every_area_the_same_way():
     script, css = read("app.js"), read("style.css")
-    assert "listed.map((a) => group(" in script and 'group("cloud"' in script  # areas and Cloud are made by the same few lines
+    assert "menuAreas().map((a) => group(" in script and 'group("cloud"' in script  # areas and Cloud are made by the same few lines
     assert 'class="tabs"' not in script  # an area's types are in the menu, and only there
     # Folded away has to mean out of reach too, or the keyboard would stop at things nobody can see.
     folded = re.search(r"^\.under \{(.*?)\}", css, re.M)[1]
@@ -107,8 +107,9 @@ def test_the_menu_folds_every_area_the_same_way():
 
 def test_every_form_does_something_when_it_is_sent():
     everything = "\n".join(read(name) for name in SCRIPTS)
-    used = set(re.findall(r'data-form="([a-z-]+)"', everything))
-    ready = set(re.findall(r"^FORMS\.(\w+) = ", everything, re.M)) | set(re.findall(r'^FORMS\["([a-z-]+)"\] = ', everything, re.M)) | {"password"}
+    used = set(re.findall(r'data-form="([A-Za-z-]+)"', everything)) | {"twoStepOff", "twoStepStart"}  # one form has either name
+    ready = set(re.findall(r"^FORMS\.(\w+) = ", everything, re.M)) | set(re.findall(r'^FORMS\["([a-z-]+)"\] = ', everything, re.M))
+    ready |= set(re.findall(r"^  async (\w+)\(form\)", read("signin.js"), re.M))
     assert len(used) > 8 and used <= ready, used - ready
 
 

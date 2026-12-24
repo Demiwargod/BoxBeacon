@@ -32,6 +32,7 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 - [Reports](#reports)
 - [Cloud storage and costs](#cloud-storage-and-costs)
 - [Users and roles](#users-and-roles)
+- [Reading it from another program](#reading-it-from-another-program)
 - [History](#history)
 - [Wall screen](#wall-screen)
 - [Remote access](#remote-access)
@@ -394,7 +395,7 @@ The menu down the left has the **Overview**, the [**Map**](#the-map-and-your-swi
 | Software | Automation, Apps, Backups, [Containers](#docker-containers) |
 | Other | Anything Box Beacon couldn't place |
 
-Only the ones you have are shown.
+Only the ones you have are shown. Smart devices, phones and cameras are there as soon as Box Beacon has [found them](#finding-whats-on-your-network), before you've added anything: their page lists them, with **Watch all** to start watching them. **IoT** is sorted by type and then by maker, so your Meross plugs are together, and so are your Lightwave ones.
 
 **The Overview** shows:
 
@@ -408,9 +409,9 @@ The [wall screen](#wall-screen) has the same layout.
 
 **An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem. Under **IoT**, things of the same sort that are all fine share one line, which you press to open. An admin can stop watching a whole group from there.
 
-**The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
+**The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page, or under **IoT**, everything from one maker. A number such as **5 +4** there means 5 are watched and 4 more have been found. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
 
-**A device's page** has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone. The page also has:
+**A device's page** has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. **Write it down** is for what Box Beacon can't know: where the device is, and what someone should know about it. Its address can be bookmarked or sent to someone. The page also has:
 
 - **What's connected to it**, for an access point, a firewall or anything else with something behind it: each device with its address, hardware address and who made it. Press one with more behind it to go on from there.
 - **Containers**, on a machine with Docker. They're also under **Software → Containers**, for each machine.
@@ -552,7 +553,16 @@ Where the answers come from:
 
 Checks carry on during planned downtime; only the alerts stop. If something is still wrong when it ends, you're told then.
 
-Updates is part of the free edition. Planning downtime is part of the paid edition.
+### Too old
+
+A hole found after a maker stops fixing something stays open for good. **Maintenance → Too old** lists what's past that day, what soon will be, and what to do about each one.
+
+![The Too old page: a PC past its last day, a server that ends next year, and what to do about it](docs/too-old.png)
+
+- **Computers and servers** are worked out by themselves, from the version each one runs and the dates on Microsoft's, Canonical's and Debian's own pages. Apple doesn't give dates, so a Mac is judged by which versions Apple is still fixing. The page says when the dates were last checked; each release of Box Beacon brings them up to date.
+- **Switches, cameras, printers and the like** can't be worked out, because most makers don't publish it in one place. Each model is listed once. Press **Look it up**, then say what you found: **Still looked after**, with the month it ends if there is one, or **Too old**. Without a month, Box Beacon asks again after a year.
+
+Too old and Updates are part of the free edition. Planning downtime is part of the paid edition.
 
 ## Alerts
 
@@ -713,11 +723,43 @@ Not found? Press **New devices → Something else**, choose the type **UPS** and
 
 Box Beacon watches how fast each disk fills. One that will be full within a month says so above its graph. One that will be full within two weeks gets a warning, while there's still time to do something.
 
+### Cyber Essentials
+
+**Reports → Cyber Essentials** helps you get ready for the UK government's scheme, against its requirements version 3.3 (April 2026).
+
+![The Cyber Essentials page: for each of the five things, what Box Beacon sees and what to check yourself](docs/cyber.png)
+
+For each of the five things it asks about, the page says what Box Beacon can see, and what to check yourself. Under that are the lists the form asks for, already counted: which systems your computers and servers run, your phones and tablets, and your network equipment.
+
+It isn't a certificate, and a good page isn't a pass. Box Beacon can't see passwords, accounts, programs or cloud services. How long an update has waited is counted from when Box Beacon first saw it, which can be later than the day it came out.
+
+### If it breaks and you're not there
+
+**Reports → If it breaks** is one page to print and put on the wall, for whoever is there when the network goes. It says what to try and in what order, from the internet inwards, with the names and places of your own equipment, and which things must never be switched off at the wall. The steps write themselves, and change when your network does.
+
+![If it breaks and I'm not here: six steps, who to call, and what not to switch off](docs/if-it-breaks.png)
+
+Two things only you know: press **Who to call** to add people and your internet provider's number, and **Write it down** on a device's page to say where it is. Each person has a code that calls them when it's scanned. You can also put the [wall screen](#wall-screen) on it as a code, but then anyone holding the page can open that screen.
+
+### Handover pack
+
+**Reports → Handover pack** is everything the next person would need: what's in each port, every device with its address and where it is, what to know about each one, certificates, and who gets told. It fills itself in. **What they should know** is for the rest, and for where the passwords are kept. Say where; never write one there. Nothing Box Beacon keeps secret is ever in it.
+
+### Stickers
+
+A sticker on a printer or an access point lets anyone say it's broken. They scan it, see what's already known, say what's wrong, and it becomes an [issue](#issues-and-mutes). Anyone who can sign in may do that, Readers too, and they only sign in once on that phone.
+
+**Reports → Stickers** prints them for a whole type at a time, on ordinary paper or on sheets of 21 labels (63.5 × 38.1 mm). For one device, press **Print a sticker for it** on its page. They open the address in **Settings → Alerts**, so set that to one people's phones can reach.
+
+### Port labels
+
+**Print port labels**, on a switch's page, makes strips to cut out and stick above its ports, with what's in each one. Measure from the middle of one socket to the middle of the next and type it in. Print at 100%.
+
 ### Spreadsheets
 
 **Spreadsheet** downloads what you're looking at as a file for Excel, Google Sheets or Numbers. It's on every list of devices, and on Issues, Updates, Switches, the internet record and each graph.
 
-Power cuts, battery backups, disk warnings and spreadsheets are part of the free edition. The weekly report is part of the paid edition.
+Power cuts, battery backups, disk warnings, If it breaks, port labels and spreadsheets are part of the free edition. The weekly report, Cyber Essentials, the handover pack and stickers are part of the paid edition.
 
 ## Cloud storage and costs
 
@@ -780,7 +822,46 @@ Give someone a password, an email for signing in with Microsoft or Cloudflare, o
 
 The username and password in `.env` always work and are always an admin, so you can't be locked out.
 
-One admin is part of the free edition. Adding more people is part of the paid edition.
+### Two-step sign-in
+
+With this on, signing in takes a 6-digit code from your phone as well as your password, so a stolen password isn't enough. Press **Sign-in**, beside your name in the menu, then **Turn it on**, and scan the code with any authenticator app: Microsoft Authenticator, Google Authenticator and most password managers all work.
+
+You're then given eight **recovery codes**. Each one gets you in once without your phone, and they're never shown again, so keep them somewhere that isn't that phone.
+
+- **Someone has lost their phone and their codes:** an admin opens **Settings → Users and roles**, presses **Change** beside them, and turns it off. They can set it up again.
+- **The admin in `.env` has lost everything:** add `BOXBEACON_TWO_STEP=off` to `.env` and run `docker compose up -d`. Nobody is asked for a code while that line is there. Sign in, press **Sign-in** and turn it off for that account, then take the line out and run the command again.
+- **A program that signs in with your name and password** can't type a code. Give it a [key](#reading-it-from-another-program) instead.
+
+People who sign in with Microsoft or Cloudflare use the second step those have.
+
+### Who changed what
+
+**Settings → Change log** has a line for every change made in Box Beacon: who, when, and to what. It also has every sign-in, and wrong passwords with the address they came from. Search it, or download it as a spreadsheet. What was typed is never kept, in case it was a password. It's kept for as long as events are.
+
+One admin and two-step sign-in are part of the free edition. Adding more people and the change log are part of the paid edition.
+
+## Reading it from another program
+
+A dashboard, a help desk or a script can read what Box Beacon knows, with a key of its own. In **Settings → Other programs**, press **Make a key** and copy it; it's only shown once. A key can only look, never change anything, and only at the addresses below. Remove it and it stops working at once.
+
+```bash
+curl -H "X-Api-Key: bb_your-key" http://192.168.1.50:8080/api/v1/summary
+```
+
+`Authorization: Bearer bb_your-key` works too. Every answer is JSON, and times look like `2026-12-24T14:02:00Z`.
+
+| Address | What's there |
+|---|---|
+| `/api/v1/summary` | `devices`, `open_issues`, `internet_up`, and `status`: how many are `ok`, `warning`, `critical`, `down`, `offline` and `unknown` |
+| `/api/v1/devices` | Every device: `id`, `name`, `type`, `area`, `make`, `model`, `address`, `mac`, `status`, `problem`, `since`, `last_seen`, `connected_to`, `port`, `where`, `readings` and `checks` |
+| `/api/v1/devices/{id}` | One of them |
+| `/api/v1/issues` | What's wrong now: `id`, `device`, `check`, `detail`, `level`, `opened`, `owner`, `muted`. Add `?status=all` for the last month's resolved ones too |
+| `/api/v1/switches` | Every switch and its `ports`: `number`, `in_use`, `speed_mbps`, `device`, `address`, `mac`, `vlan`, `errors_24h`, and `guessed` when the port isn't known for sure |
+| `/api/v1/internet` | `up`, `since`, `response_ms`, `dropouts` and `speed_tests`. Add `?days=30` for how far back |
+
+New parts may be added. Nothing here will be renamed or taken away without a new `/api/v2/`.
+
+Keys for other programs are part of the paid edition.
 
 ## History
 
@@ -972,6 +1053,8 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 
 - **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Guessing passwords gets nowhere.** Every wrong one takes longer to be answered, up to 5 seconds, wherever it comes from, and only 20 can be tried at the same moment. Nobody is ever locked out by it.
+- **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once, and five wrong ones send whoever it is back to the password.
+- **Keys for other programs can only look.** Box Beacon keeps a fingerprint of each one, never the key, and none of them opens anything but the addresses made for programs.
 - **Nothing on your network can run code in the dashboard.** Names come from whatever is plugged in, so each one is made safe before it's shown. As a second lock, the page tells your browser to run nothing but Box Beacon's own scripts.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
