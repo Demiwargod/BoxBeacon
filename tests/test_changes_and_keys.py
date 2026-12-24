@@ -54,6 +54,14 @@ def test_wrong_passwords_are_noted_but_not_again_and_again():
     assert [(c["who"], c["about"]) for c in log.listing()] == [("Someone at 192.168.1.66", "admin"), ("Someone at 192.168.1.67", "admin"), ("Someone at 192.168.1.66", "Admin")]
 
 
+def test_a_name_typed_at_the_sign_in_page_cant_do_anything_in_a_spreadsheet(client, auth):
+    """A stranger chooses that name, and an admin opens it in Excel."""
+    from app import main
+    main.changes.wrong_password('=HYPERLINK("http://evil.example")', "192.168.1.66")
+    sheet = client.get("/api/settings/changes/sheet", headers=auth).content.decode("utf-8-sig")
+    assert "HYPERLINK" in sheet and not any(cell.startswith(("=", "+", "-", "@")) for row in csv.reader(io.StringIO(sheet)) for cell in row)
+
+
 def test_searching_and_turning_the_page():
     log = ChangeLog(sqlite3.connect(":memory:"))
     for number in range(30):

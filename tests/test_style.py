@@ -11,6 +11,8 @@ isn't there.
 import re
 from pathlib import Path
 
+import pytest
+
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
@@ -153,6 +155,30 @@ def test_the_coloured_square_in_every_box_can_be_seen():
     """A square without its class has no size."""
     for name in SCRIPTS:
         assert not re.search(r'<span class="k"><i (?!class="sq)', read(name)), name
+
+
+def dressed(name: str) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """What one style sheet sets for each class name: when it stands on its own, and when it's a part of something else."""
+    rules = re.sub(r"/\*.*?\*/", "", read(name), flags=re.S).split("@media print")[0]
+    alone, inside = {}, {}
+    for names, body in re.findall(r"([^{}]+)\{([^{}]*)\}", rules):
+        settings = {line.split(":")[0].strip() for line in body.split(";") if ":" in line}
+        for one in (part.strip() for part in names.split(",")):
+            if match := re.fullmatch(r"\.([a-z][\w-]*)", one):
+                alone.setdefault(match[1], set()).update(settings)
+            elif match := re.search(r"\s>?\s*\.([a-z][\w-]*)$", one):
+                inside.setdefault(match[1], set()).update(settings)
+    return alone, inside
+
+
+@pytest.mark.parametrize("newer", ["network.css", "reports.css"])
+def test_a_new_page_never_changes_how_an_older_one_looks(newer):
+    """A name dressed everywhere by one style sheet may also be a small part of a box in another, and that box changes too."""
+    alone, _ = dressed(newer)
+    for older in ("front.css", "style.css", "network.css"):
+        its_own, inside = dressed(older)
+        changed = {name: sorted(alone[name] - inside[name]) for name in alone.keys() & inside.keys() - its_own.keys() if alone[name] - inside[name]}
+        assert older == newer or not changed, f"{newer} changes how {older} looks: {changed}"
 
 
 def test_the_shared_front_page_never_writes_a_style():

@@ -9,6 +9,9 @@ What it does:
 
       * Each code works once. Someone who sees it typed can't use it again.
       * Five wrong codes, or five minutes, and it's back to the password.
+      * Twenty wrong codes in an hour, and only a recovery code gets into that
+        account until some of them are an hour old. Without that, someone who
+        had the password could try codes all day, and be lucky in the end.
       * Eight recovery codes are for a lost phone. Each works once too.
 
     It's for people who sign in with a password kept here, the main admin
@@ -35,6 +38,7 @@ DIGITS = 6
 EITHER_SIDE = 1         # codes before and after the current one that still count: clocks aren't perfect
 MINUTES = 5             # to type a code, or to finish setting it up
 MOST_WRONG = 5
+MOST_WRONG_AN_HOUR = 20
 MANY_RECOVERY = 8
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # none that look like another
 
@@ -60,6 +64,10 @@ class StartAgain(Exception):
     """It took too long, or too many codes were wrong: back to the password."""
 
 
+class TooManyCodes(Exception):
+    """Too many wrong codes for this account in the last hour: only a recovery code will do for now."""
+
+
 class TwoStep:
     """Everyone's second step. `who` is a person's id, or MAIN_ADMIN for the name in the .env file."""
 
@@ -68,6 +76,7 @@ class TwoStep:
         self.users, self.off = users, off
         self.waiting: dict[str, list] = {}      # someone whose password was right -> [who, keep signed in, until when, wrong codes so far]
         self.starting: dict[str, tuple] = {}    # who is setting it up -> (the new secret, until when)
+        self.wrong: dict[str, list[float]] = {}  # who -> when their wrong codes were, in the last hour
 
     def _kept(self, who: str) -> dict:
         """What's saved for someone, or {} when it isn't on."""
@@ -135,14 +144,19 @@ class TwoStep:
         kept, now = self._kept(who), now or time.time()
         if not kept.get("secret"):
             return False
-        step = self._matching(kept["secret"], code, kept.get("last", 0), now)
-        if step is not None:
-            self._keep(who, {**kept, "last": step})
-            return True
+        # A recovery code always works. There are far too many of those to guess one, so an attacker can't shut anyone out.
         if (used := scrambled(code)) in kept.get("recovery", []):
             self._keep(who, {**kept, "recovery": [c for c in kept["recovery"] if c != used]})
             return True
-        return False
+        lately = self.wrong[who] = [at for at in self.wrong.get(who, []) if now - at < 3600]
+        if len(lately) >= MOST_WRONG_AN_HOUR:
+            raise TooManyCodes
+        step = self._matching(kept["secret"], code, kept.get("last", 0), now)
+        if step is None:
+            lately.append(now)
+            return False
+        self._keep(who, {**kept, "last": step})
+        return True
 
     def ask(self, who: str, keep: bool, now: float | None = None) -> str:
         """Their password was right. Returns a token that stands for that while they find their phone."""

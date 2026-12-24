@@ -9,6 +9,20 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-24
+
+A page for every switch, messages on your phone, and the pages an office has to keep: what to
+do if it breaks, a handover pack, Cyber Essentials, and a record of your internet connection.
+
+**After updating:**
+
+- **Who's that?** spends its first day learning what belongs on your network, so it says
+  nothing until tomorrow.
+- Dropouts are written down from now on. The speed is only tested once you choose how often,
+  under **Internet → Connection**, because each test uses some of your data.
+- **Email alerts**, in Settings, is now **Alerts**. What you'd set up is still there.
+- Choose **Settings → Alerts → Add a phone** to get messages on yours.
+
 ### Added
 
 - **A page for each switch.** Every switch opens on its own, with its front, what's plugged

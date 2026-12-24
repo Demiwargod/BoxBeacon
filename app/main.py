@@ -156,7 +156,7 @@ from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
 from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
 from .too_old import TooOld, end_of, system_of
-from .two_step import StartAgain, TwoStep
+from .two_step import StartAgain, TooManyCodes, TwoStep
 from .passwords import matches
 from .users import MAIN_ADMIN, SavedSessions, SlowDown, TooManyTries, Users, may
 from .sso import ACCESS_HEADER, CloudflareAccess
@@ -1296,11 +1296,14 @@ async def signin_code(request: Request):
             who = two_step.waiting.get(token, [""])[0]
             passed = two_step.answer(token, given.get("recovery") or given.get("code", ""))
             if passed is None:
-                changes.wrong_password(UI_USER if who == MAIN_ADMIN else users.people.get(who, {}).get("name", ""), address_of_visitor(request))
+                name = UI_USER if who == MAIN_ADMIN else users.people.get(who, {}).get("name", "")
+                changes.wrong_password(name, address_of_visitor(request), what="Had the right password, but not the code")
                 await slow_down.after_wrong(address_of_visitor(request))
                 return code_form(token, then, "That code isn't right. Wait for the next one and try again.", status=401)
     except StartAgain:
         return signin_form(request, then, "That took too long, or too many codes were wrong. Sign in again.", status=401)
+    except TooManyCodes:
+        return code_form(token, then, "Too many wrong codes for this account in the last hour. Wait a while, or use a recovery code.", status=429)
     except TooManyTries:
         return code_form(token, then, TOO_MANY, status=429)
     return let_in(request, *passed, then)

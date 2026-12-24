@@ -40,7 +40,7 @@ REPORTS.away = ["If it breaks", () => ask("GET", "/api/reports/away"), (r) => {
     <div class="one-sheet">${r.first ? `<p class="read-first">${paragraphs(r.first)}</p>` : ""}
     ${can.admin && (!r.people.length || noPlaces) ? `<p class="hint no-print">${r.people.length ? "" : "Nobody is on it to call yet. Press <b>Who to call</b>. "}${noPlaces ? "It's more use with where things are: open a device and press <b>Write it down</b>, under About." : ""}</p>` : ""}
     <div class="cols"><section class="box pad" style="flex:3 1 420px"><h2>Try these, in order</h2><ol class="steps big">${steps}</ol></section>
-      <div class="stack">${call ? `<section class="box pad"><h2>Who to call</h2><ul class="call-list">${call}</ul></section>` : ""}
+      <div class="beside">${call ? `<section class="box pad"><h2>Who to call</h2><ul class="call-list">${call}</ul></section>` : ""}
         ${r.careful.length ? `<section class="box pad careful"><h2>Don't switch these off at the wall</h2><p class="note">They can lose files if the power goes while they're working. Call someone first.</p><ul class="where-list">${r.careful.map(thing).join("")}</ul></section>` : ""}
         ${r.wall_code ? `<section class="box pad"><h2>See what's wrong now</h2><div class="scan-code">${r.wall_code}<p class="note">Scan this with a phone on the office Wi-Fi. What's red is what's broken.</p></div></section>` : ""}</div></div></div>`;
 }];
@@ -66,7 +66,7 @@ REPORTS.handover = ["Handover pack", () => ask("GET", "/api/reports/handover"), 
   return `${reportTop("Handover pack", `Everything the next person needs, as of ${dayOf(r.made)}`, can.admin ? '<button type="button" class="btn primary" data-handover>What they should know</button>' : "")}
     ${can.admin && !r.handover ? '<p class="hint no-print">The lists below fill themselves in. Press <b>What they should know</b> to add the things only you know.</p>' : ""}
     <div class="cols">${r.handover ? `<section class="box pad" style="flex:3 1 380px"><h2>Start here</h2><p class="plain">${paragraphs(r.handover)}</p></section>` : ""}
-      <div class="stack"><section class="box pad"><h2>Where the passwords are</h2><p class="plain">${r.passwords ? paragraphs(r.passwords) : "Nobody has said yet."}</p><p class="note">This pack never holds a password.</p></section>
+      <div class="beside"><section class="box pad"><h2>Where the passwords are</h2><p class="plain">${r.passwords ? paragraphs(r.passwords) : "Nobody has said yet."}</p><p class="note">This pack never holds a password.</p></section>
         ${facts.length ? `<section class="box pad"><h2>The internet</h2><dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></section>` : ""}
         ${r.people.length ? `<section class="box pad"><h2>Who to call</h2><dl class="facts calls">${r.people.map((p) => `<div><dt>${esc(p.name)}${p.about ? `<span class="s">${esc(p.about)}</span>` : ""}</dt><dd>${esc(p.phone)}</dd></div>`).join("")}</dl></section>` : ""}</div></div>
     ${noted.length ? `<section class="box pad"><h2>What to know about each one</h2><dl class="to-know">${noted.map((d) => `<div><dt>${esc(d.name)}</dt><dd>${paragraphs(d.note)}</dd></div>`).join("")}</dl></section>` : ""}

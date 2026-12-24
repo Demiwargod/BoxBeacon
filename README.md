@@ -411,6 +411,8 @@ The [wall screen](#wall-screen) has the same layout.
 
 **The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page, or under **IoT**, everything from one maker. A number such as **5 +4** there means 5 are watched and 4 more have been found. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
 
+![IoT in the menu: smart plugs, then Meross in gold, with five watched and four more found](docs/iot.png)
+
 **A device's page** has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. **Write it down** is for what Box Beacon can't know: where the device is, and what someone should know about it. Its address can be bookmarked or sent to someone. The page also has:
 
 - **What's connected to it**, for an access point, a firewall or anything else with something behind it: each device with its address, hardware address and who made it. Press one with more behind it to go on from there.
@@ -1031,7 +1033,7 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.3.1          # the version you want
+git checkout v2.4.0          # the version you want
 docker compose build --pull  # --pull gets the newest Python too, with its security fixes
 docker compose up -d
 ```
@@ -1053,7 +1055,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 
 - **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Guessing passwords gets nowhere.** Every wrong one takes longer to be answered, up to 5 seconds, wherever it comes from, and only 20 can be tried at the same moment. Nobody is ever locked out by it.
-- **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once, and five wrong ones send whoever it is back to the password.
+- **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once. Five wrong ones send whoever it is back to the password, and after twenty in an hour only a recovery code gets into that account.
 - **Keys for other programs can only look.** Box Beacon keeps a fingerprint of each one, never the key, and none of them opens anything but the addresses made for programs.
 - **Nothing on your network can run code in the dashboard.** Names come from whatever is plugged in, so each one is made safe before it's shown. As a second lock, the page tells your browser to run nothing but Box Beacon's own scripts.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
