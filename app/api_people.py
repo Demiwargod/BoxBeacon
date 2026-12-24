@@ -17,12 +17,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
-from .passwords import check_password, make_hash, matches
+from .passwords import check_password, make_hash
 from .users import ROLES, SavedSessions, Users
 
 
-def routes(users: Users, saved: SavedSessions, main_admin, read_json, cookie_of) -> APIRouter:
-    """The routes. `main_admin()` is the name in the .env file, or "" when none is set there."""
+def routes(users: Users, saved: SavedSessions, main_admin, read_json, is_right, cookie_of) -> APIRouter:
+    """The routes. `main_admin()` is the name in the .env file, or "" when none is set there. `is_right()` checks a password, and slows down wrong ones."""
     api = APIRouter()
 
     def view(request: Request) -> dict:
@@ -106,7 +106,7 @@ def routes(users: Users, saved: SavedSessions, main_admin, read_json, cookie_of)
         body, person = await read_json(request), users.people.get(request.state.user.get("id", ""))
         if not person or not person["password"]:
             raise HTTPException(400, "You don't sign in with a password kept here, so there's nothing to change.")
-        if not matches(str(body.get("old") or ""), person["password"]):
+        if not await is_right(str(body.get("old") or ""), person["password"], request):
             raise HTTPException(400, "Your current password isn't right.")
         try:
             person["password"] = make_hash(check_password(str(body.get("new") or "")))

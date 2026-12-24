@@ -35,6 +35,7 @@ from cryptography import x509
 
 from . import pki
 from .files import read_json, write_private
+from .pi_installer import NOT_OURS, checked_line, fingerprint_of
 
 CODE_LIFETIME = 60 * 60          # a one-time code works for an hour
 MAX_WRONG_CODES = 10             # after this many wrong codes in WRONG_CODE_WINDOW, enrolment pauses
@@ -431,16 +432,19 @@ class SecureAgents:
             "listener": listener or {},
         }
 
-    def install_line(self, code: str, system: str = "windows") -> str:
-        """The one line to paste: into Terminal on a Mac, or PowerShell (as administrator) on a PC."""
-        server = self.dashboard_url()
-        fingerprint = self.state["fingerprint"]
+    def install_line(self, code: str, system: str, program: str) -> str:
+        """The one line to paste: into Terminal on a Mac, or PowerShell (as administrator) on a PC.
+
+        `program` is the agent, as it will be sent. It's about to be trusted with the
+        whole computer, and it comes over the network unencrypted, so its
+        fingerprint is in the line: if anyone changed it on the way, it isn't run.
+        The other fingerprint is Box Beacon's own, so that it only ever reports here.
+        """
+        server, own, sent = self.dashboard_url(), self.state["fingerprint"], fingerprint_of(program)
         if system == "mac":
             # Run straight from the network, never from a file in /tmp that someone else could swap.
-            return (f"curl -fsS -H 'X-Enrol-Code: {code}' {server}/api/enrol/mac | "
-                    f"sudo python3 - install --server {server} --code {code} --fingerprint '{fingerprint}'")
+            return checked_line(f"{server}/api/enrol/mac", code, sent) + f" install --server {server} --code {code} --fingerprint '{own}' --program {sent}"
         # The file name is in double quotes because the Windows temp folder can contain spaces.
-        script = '"$env:TEMP\\boxbeacon-agent.ps1"'
-        return (f"$c='{code}'; iwr {server}/api/enrol/windows -Headers @{{'X-Enrol-Code'=$c}} -UseBasicParsing "
-                f"-OutFile {script}; powershell -ExecutionPolicy Bypass -File {script} "
-                f"-Install -Server {server} -Code $c -Fingerprint '{fingerprint}'")
+        return (f"$c='{code}'; $f=\"$env:TEMP\\boxbeacon-agent.ps1\"; iwr {server}/api/enrol/windows -Headers @{{'X-Enrol-Code'=$c}} -UseBasicParsing "
+                f"-OutFile $f; if ((Get-FileHash $f).Hash -eq '{sent}') {{ powershell -ExecutionPolicy Bypass -File $f "
+                f"-Install -Server {server} -Code $c -Fingerprint '{own}' }} else {{ throw '{NOT_OURS}' }}")

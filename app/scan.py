@@ -38,7 +38,7 @@ import sqlite3
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 import httpx
@@ -51,6 +51,7 @@ AT_ONCE = 64               # addresses looked at together
 KEEP_DAYS = 30             # forget something not seen for this long
 SAME_BOX = 4               # hardware addresses this close together belong to one machine
 SCAN_EVERY = 3600
+MOST_KNOWN = 20_000        # addresses remembered: several times what can be scanned. An agent someone wrote could make up millions
 MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 # Ports that give away what something is, or that are often open: Windows sharing, web pages,
 # printers (three ways to print), remote desktop, an iPhone's sync port, and secure shell.
@@ -150,7 +151,7 @@ def made_up(mac: str) -> bool:
     return bool(mac) and mac[1] in "26ae"
 
 
-@cache
+@lru_cache(maxsize=20_000)
 def maker_of(mac: str) -> str:
     """The company that made it, or "" when it isn't known or the address is a random one."""
     if not mac or made_up(mac):
@@ -253,7 +254,7 @@ def about(name, mac: str, address: str = "", stored: str = "unknown", model: str
 
 def check_networks(given) -> list[str]:
     """Check the networks typed in, e.g. 192.168.1.0/24, or raise ValueError saying what to type."""
-    parts = re.split(r"[\s,;]+", given.strip()) if isinstance(given, str) else [str(g).strip() for g in given or []]
+    parts = re.split(r"[\s,;]+", given.strip()) if isinstance(given, str) else [str(g).strip() for g in given] if isinstance(given, list) else []
     networks, total = [], 0
     for part in filter(None, parts):
         try:
@@ -377,6 +378,8 @@ class NetworkScan:
                 if not mac or not ipaddress.ip_address(address).is_private:
                     continue
             except ValueError:
+                continue
+            if address not in self.macs and len(self.macs) >= MOST_KNOWN:
                 continue
             self.macs[address] = mac
             if unifi:

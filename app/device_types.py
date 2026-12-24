@@ -110,6 +110,14 @@ def on_your_network(host: str) -> bool:
         return bool(host) and ("." not in host or host.casefold().endswith(ON_SITE))
 
 
+def host_in(address: str) -> str:
+    """The name or IP address in a web address, or "" when nobody could make sense of it. An agent someone wrote can say anything."""
+    try:
+        return urlsplit(str(address)).hostname or ""
+    except ValueError:
+        return ""
+
+
 def address_of(device: Device) -> str:
     """The device's address, for "Address starts with" rules: its IP, host or web address."""
     for key in ("IP", "Address", "URL"):
@@ -158,7 +166,7 @@ def known_type(device: Device) -> Sorted | None:
         return Sorted("server", "Linux agent", True)
     if device.info.get("URL"):
         # A page on your own network belongs to a program on one of your machines: it isn't out on the web.
-        here = on_your_network(urlsplit(str(device.info["URL"])).hostname or "")
+        here = on_your_network(host_in(device.info["URL"]))
         return Sorted("app", "Web page on your own network", True) if here else Sorted("website", "Web check", True)
     return None
 

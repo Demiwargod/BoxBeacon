@@ -11,13 +11,16 @@ What it checks:
     3. the agent that comes with it has put this machine on the dashboard,
        with readings, knows it's kept up to date by Docker, and from inside its
        container finds the same updates waiting as this machine does itself;
-    4. what's saved is still there after it's stopped and started again.
-What it needs: Docker, with its compose part.
+    4. what's saved is still there after it's stopped and started again;
+    5. the updater takes it to a newer version, and when a version doesn't
+       start, puts back the one there was, with everything still saved.
+What it needs: Docker, with its compose part, and git.
 """
 
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -72,6 +75,42 @@ def this_machine() -> dict | None:
     return next((d for d in ask("GET", "/api/state")[1].get("devices", []) if d["id"].startswith("agent:")), None)
 
 
+def git(*command) -> str:
+    """Run git here, as nobody in particular, and return what it said."""
+    return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *command], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def pretend_release(version: str, broken: bool = False) -> str:
+    """Make a release that's only here: this code with another number, and perhaps a mistake in it. Returns its tag."""
+    here, start = git("rev-parse", "HEAD"), ROOT / "app" / "main.py"
+    (ROOT / "app" / "__init__.py").write_text(f'__version__ = "{version}"\n')
+    if broken:
+        start.write_text('raise SystemExit("broken on purpose")\n' + start.read_text())
+    git("commit", "--quiet", "--all", "--message", f"a pretend {version}")
+    git("tag", f"v{version}")
+    git("checkout", "--quiet", "--detach", here)
+    return f"v{version}"
+
+
+def updates_itself() -> None:
+    """The updater, for real: once to a version that works, and once to one that doesn't."""
+    found = importlib.util.spec_from_file_location("boxbeacon_update", ROOT / "updater" / "boxbeacon_update.py")
+    updater = importlib.util.module_from_spec(found)
+    found.loader.exec_module(updater)
+    updater.HEALTH_WAIT_SECONDS = 90
+    good, bad = pretend_release("99.0.0"), pretend_release("99.0.1", broken=True)
+    for tag, wanted in ((good, "updated"), (bad, "failed")):
+        began = time.time()
+        state, words, _ = updater.update_to(tag, "8080", current="99.0.0")
+        version = ask("GET", "/healthz")[1].get("version")
+        saved = ask("GET", "/api/agents")[1].get("updates", {}).get("on")
+        if state != wanted or version != "99.0.0" or saved is not False:
+            sys.exit(f"WRONG updating to {tag}: {state}, {words} It's running {version}, and what was saved is {saved}\n{compose('logs', '--tail', '40')}")
+        print(f"ok    updating to {tag}: {words} ({time.time() - began:.0f} s)", flush=True)
+    if left := subprocess.run(["docker", "image", "ls", "--quiet", "boxbeacon:before"], capture_output=True, text=True).stdout.strip():
+        sys.exit(f"WRONG the version from before was left behind: {left}")
+
+
 def main() -> None:
     """Everything in the list at the top, in that order."""
     env, config = ROOT / ".env", ROOT / "config" / "config.yaml"
@@ -79,7 +118,7 @@ def main() -> None:
         sys.exit("There's already a .env or config/config.yaml here. This is for a fresh copy of the code.")
     shutil.copy(ROOT / ".env.example", env)
     shutil.copy(ROOT / "config" / "config.example.yaml", config)
-    env.write_text(re.sub(r"(?m)^UI_PASSWORD=$", f"UI_PASSWORD={PASSWORD}", env.read_text()).replace("change-me-to-a-long-random-string", "a-token-only-for-this-test"))
+    env.write_text(re.sub(r"(?m)^UI_PASSWORD=$", f"UI_PASSWORD={PASSWORD}", re.sub(r"(?m)^AGENT_TOKEN=$", "AGENT_TOKEN=a-token-only-for-this-test", env.read_text())))
 
     subprocess.run(["sudo", "apt-get", "update", "-qq"], check=False)  # GitHub's machines start without the lists of what's new
     compose("up", "-d", "--build")
@@ -114,6 +153,7 @@ def main() -> None:
     logs = compose("logs", "boxbeacon")
     if "Traceback" in logs:
         sys.exit(f"WRONG something went wrong inside:\n{logs[-5000:]}")
+    updates_itself()
     compose("down", "--volumes")
     print("All of it worked.")
 

@@ -15,6 +15,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/boxbeacon
+# Each version of Box Beacon fetches its packages afresh, so their security fixes come with it. Docker only does
+# a step again when something it copies has changed, so it's shown the version number first.
+COPY app/__init__.py /tmp/version
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

@@ -32,7 +32,7 @@ function whyPill(row, planned) {
   if (row.skipped) return pill("offline", "Skipped");
   if (planned) return pill("info", "Planned");
   if (row.why === "ok" || row.why === "unknown") return pill(row.why, WHY[row.why][0]);
-  return `<span class="pill why-${row.why}"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WHY_MARKS[WHY[row.why][3]]}</svg>${row.why === "update" ? "Update" : WHY[row.why][0]}</span>`;
+  return `<span class="pill why-${esc(row.why)}"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WHY_MARKS[WHY[row.why][3]]}</svg>${row.why === "update" ? "Update" : WHY[row.why][0]}</span>`;
 }
 /** How long something has been waiting, in days. */
 function waited(since) {

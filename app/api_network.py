@@ -159,10 +159,11 @@ def routes(settings: Settings, network: Network, finder: SwitchFinder, watch_cha
         """Add a switch that can't be asked."""
         body = await body_of(request)
         try:
-            if body.get("to") and body["to"] not in things_now():
+            to = str(body.get("to") or "")
+            if to and to not in things_now():
                 raise ValueError("Choose what it's plugged into from the list.")
             entry = settings.save_told_switch(body)
-            join(told_id(entry), str(body.get("to") or ""), str(body.get("port") or ""))
+            join(told_id(entry), to, str(body.get("port") or ""))
         except ValueError as why:
             raise HTTPException(400, str(why))
         network.changed()

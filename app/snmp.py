@@ -21,6 +21,7 @@ What it needs: the pysnmp library, and to reach the switch on UDP port 161.
 
 from __future__ import annotations
 
+from pyasn1.type.univ import OctetString
 from pysnmp.hlapi.v3arch.asyncio import (CommunityData, ContextData, ObjectIdentity, ObjectType, SnmpEngine, UdpTransportTarget,
                                          bulk_walk_cmd, get_cmd)
 
@@ -40,10 +41,8 @@ def plain(value):
         return None
     if kind in ("ObjectIdentifier", "ObjectIdentity", "IpAddress"):
         return value.prettyPrint()
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return bytes(value)
+    # Text stays as it is, even when it's all digits: a serial number can start with zeros, and they matter.
+    return bytes(value) if isinstance(value, OctetString) else int(value)
 
 
 def words(value) -> str:

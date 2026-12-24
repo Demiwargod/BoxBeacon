@@ -123,6 +123,17 @@ FIBRE = re.compile(r"sfp|fib(er|re)|xfp", re.IGNORECASE)
 ON_UNIT = re.compile(r"port\s*0*(\d+) on unit (\d+)", re.IGNORECASE)
 
 
+def numbers(found: dict) -> dict[str, int]:
+    """Only the answers that are whole numbers, where they all should be: something faulty can send anything."""
+    return {line: value for line, value in found.items() if isinstance(value, int)}
+
+
+def percent(value) -> int | None:
+    """How busy something is, from 0 to 100. A few switches say it in words: "12"."""
+    said = value if isinstance(value, int) else int(text) if (text := words(value)).isdecimal() and len(text) < 4 else -1
+    return said if 0 <= said <= 100 else None
+
+
 def by_number(index: str) -> tuple:
     """Sorts "2" before "10", and "1.9" before "1.10"."""
     return tuple(int(n) for n in re.findall(r"\d+", index))
@@ -239,7 +250,7 @@ def bits(value) -> set[int]:
 
 def add_vlans(ports: list[Port], sockets: dict[str, int], own: dict, everyone: dict, plain: dict) -> None:
     """Note each port's own VLAN, and any others it carries."""
-    socket_of = {str(port): int(socket) for socket, port in sockets.items()}
+    socket_of = {str(port): int(socket) for socket, port in sockets.items() if socket.isdecimal()}
     for port in ports:
         socket = socket_of.get(port.index)
         if socket is None:
@@ -266,14 +277,14 @@ async def read_about(snmp, host: str, name: str) -> About:
         port.note = words(notes.get(port.index))[:60]
         # When every port's description has "SFP" in it, that's the name of the switch, not of the port.
         port.fibre = port.fibre or (port.index in fibre and len(fibre) < len(ports))
-    sockets = await walk(SOCKET_PORT)
-    lines = await walk(SEEN_BY_VLAN) or await walk(SEEN)
+    sockets = numbers(await walk(SOCKET_PORT))
+    lines = numbers(await walk(SEEN_BY_VLAN)) or numbers(await walk(SEEN))
     seen = place_macs(lines, sockets, ports)
     if not seen and number == 9:
         # Cisco's larger switches keep a separate list for each VLAN, and give it to "name@vlan".
         for vlan in [v.split(".")[-1] for v, state in (await walk(CISCO_VLANS)).items() if state == 1][:60]:
-            seen.update(place_macs(await walk(SEEN, f"{name}@{vlan}"), await walk(SOCKET_PORT, f"{name}@{vlan}"), ports))
-    add_vlans(ports, sockets, await walk(PORT_VLAN), await walk(VLAN_PORTS), await walk(VLAN_PLAIN))
+            seen.update(place_macs(numbers(await walk(SEEN, f"{name}@{vlan}")), numbers(await walk(SOCKET_PORT, f"{name}@{vlan}")), ports))
+    add_vlans(ports, sockets, numbers(await walk(PORT_VLAN)), await walk(VLAN_PORTS), await walk(VLAN_PLAIN))
     neighbours = await walk(NEXT_TO_NAME)
     next_to = {tidy_mac(mac.hex()): words(neighbours.get(line)) for line, mac in (await walk(NEXT_TO_MAC)).items() if isinstance(mac, bytes) and len(mac) == 6}
 
@@ -310,26 +321,24 @@ async def read_now(snmp, host: str, name: str, ports: list[Port], maker: int = 0
     """What's happening on the ports at this moment."""
     cpu_at, memory_at = BUSY.get(maker, ("", ""))
     up_for, *busy = await snmp.get(host, name, UP_FOR, *filter(None, (cpu_at, memory_at)))
+    up_for = up_for if isinstance(up_for, int) else None
     now, wanted = Now(None if up_for is None else up_for / 100), {p.index for p in ports}
     up, since, speed, came, went, errors, power = [
-        await snmp.walk(host, name, h) for h in (PORT_UP, PORT_SINCE, PORT_SPEED, PORT_IN, PORT_OUT, PORT_ERRORS, POWER)]
+        numbers(await snmp.walk(host, name, h)) for h in (PORT_UP, PORT_SINCE, PORT_SPEED, PORT_IN, PORT_OUT, PORT_ERRORS, POWER)]
     if not any(speed.values()):  # an older switch: its speeds are in bits, and it counts bytes in small numbers
-        speed = {i: v // 1_000_000 for i, v in (await snmp.walk(host, name, PORT_SPEED_OLD)).items()}
+        speed = {i: v // 1_000_000 for i, v in numbers(await snmp.walk(host, name, PORT_SPEED_OLD)).items()}
     if not came:
-        came, went = await snmp.walk(host, name, PORT_IN_OLD), await snmp.walk(host, name, PORT_OUT_OLD)
+        came, went = numbers(await snmp.walk(host, name, PORT_IN_OLD)), numbers(await snmp.walk(host, name, PORT_OUT_OLD))
     now.up = {i for i, state in up.items() if state == 1 and i in wanted}
     now.speed, now.came_in, now.went_out, now.errors = ({i: v for i, v in found.items() if i in wanted} for found in (speed, came, went, errors))
     if up_for is not None:
-        now.since = {i: max(0.0, (up_for - v) / 100) for i, v in since.items() if i in wanted and isinstance(v, int)}
+        now.since = {i: max(0.0, (up_for - v) / 100) for i, v in since.items() if i in wanted}
     # Power has its own list, numbered by the port's inside number on some makes and its place on the front on others.
     giving = {line.split(".")[-1] for line, state in power.items() if state == 3}
     everyone = {line.split(".")[-1] for line in power}
     now.power = giving & wanted if everyone <= wanted else {p.index for place, p in enumerate(ports, 1) if str(place) in giving}
-    if busy and isinstance(busy[0], int) and 0 <= busy[0] <= 100:
-        now.cpu = busy[0]
-    if len(busy) > 1 and isinstance(busy[1], int) and 0 <= busy[1] <= 100:
-        now.memory = busy[1]
+    now.cpu, now.memory = [*map(percent, busy), None, None][:2]
     if now.cpu is None:
-        loads = [v for v in (await snmp.walk(host, name, PROCESSORS)).values() if isinstance(v, int) and 0 <= v <= 100]
+        loads = [v for v in map(percent, (await snmp.walk(host, name, PROCESSORS)).values()) if v is not None]
         now.cpu = round(sum(loads) / len(loads)) if loads else None
     return now

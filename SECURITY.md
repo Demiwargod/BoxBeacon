@@ -35,5 +35,10 @@ Beacon and its agents on it.
   releases. The address is built into the agent, and the file is only used if
   its fingerprint is the one your Box Beacon expects. Someone who took over your
   Box Beacon could not use it to run a program of their own on your computers.
+- The line you paste to install an agent has the program's fingerprint in it. If
+  the program was changed on the way, it isn't run.
 - Secrets stay on the Box Beacon machine, readable only by Box Beacon, and are
-  only used to sign in to the service they belong to.
+  only used to sign in to the service they belong to, at the address they were
+  saved for.
+- Every update is built on the newest Python and libraries, so their security
+  fixes arrive with it.

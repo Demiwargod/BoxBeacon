@@ -9,6 +9,56 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-24
+
+A full security check. Every line of the code was read again, and a running copy was
+attacked to see what gave way. These are the fixes.
+
+**After updating:**
+
+- Look at **Settings → Agents**. If the token your Pis and Linux machines use can be
+  guessed, it says so there, and how to change it.
+- This update takes a few minutes longer than most, because it fetches every library again.
+
+### Security
+
+- **Updates bring the security fixes for everything inside Box Beacon.** Each one is now
+  built on the newest Python and libraries. Before, a copy kept the ones from the day it
+  was installed. The Cloudflare tunnel that comes with Box Beacon is brought up to date as
+  well, if you use it. The newest Python comes with the update after this one; to have it
+  now, see [Updating by hand](README.md#updating-by-hand).
+- **The login check** goes by the page that opens, not by the address a visitor sends. With
+  an old enough web library, an odd address could have got past it. Box Beacon has always
+  come with a newer one, but now it doesn't matter.
+- **Guessing passwords.** Only 20 can be tried at the same moment, and the rest aren't
+  looked at. A flood of them no longer slows the dashboard down for everyone else. Guesses
+  at your current password, when you change it, are slowed down too.
+- **Your browser runs nothing but Box Beacon's own scripts** in the dashboard. Names from
+  your network are made safe before they're shown, and this is a second lock behind that.
+- **The lines you paste** to add a computer check that the program they fetch wasn't changed
+  on the way.
+- **Saved keys and passwords** are only sent to the address they were saved for. If you
+  change the address of UniFi, Home Assistant or a NAS, Box Beacon asks for the key or
+  password again.
+- **Signing in with Microsoft** only counts in the browser that started it.
+- The example settings no longer have an agent token in them. Anyone could look that one up.
+- The dashboard's scripts could be opened without a login, by way of an odd address. There's
+  nothing private in them.
+- There's a limit to how many devices, addresses and graphs agents can add.
+
+### Fixed
+
+- One agent with a badly formed report could stop the Overview, the wall screen and alerts
+  for everyone, and restarting didn't help.
+- One thing on the network that answered strangely could stop Find switches for the rest. On
+  large networks, some switches it knew about weren't asked.
+- An update that didn't work was slow to undo, and needed the internet. The version you had
+  is now kept until the new one is answering, so going back takes seconds.
+- A printer that says far too much can no longer fill its page.
+- A switch's serial number keeps the zeros it starts with.
+- "Add all" asked about the wrong number of devices when a NAS had several sockets.
+- Requests that make no sense get an answer in words, in place of "Internal Server Error".
+
 ## [2.3.0] - 2026-12-24
 
 Box Beacon now works out what nearly everything on your network is by itself, puts it in

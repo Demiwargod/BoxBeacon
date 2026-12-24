@@ -25,7 +25,8 @@ What it does:
     to be tidy: it is not what keeps them out.
 
     SavedSessions remembers which browsers are signed in with a password, and
-    SlowDown makes each wrong password take longer than the last.
+    SlowDown makes each wrong password take longer than the last, and stops a
+    program trying lots of them at the same moment.
 
 What uses it: app/main.py (the login check, and Settings → Users and roles).
 What it needs: app/passwords.py and app/files.py, and a data folder it can write to.
@@ -40,6 +41,7 @@ import json
 import re
 import secrets
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .files import read_json, write_private
@@ -105,19 +107,28 @@ class Users:
         return bool(self.people) or self.damaged
 
     # ------------------------------------------------------------------ signing in
+    def _login(self, name: str, password: str) -> str:
+        """A name and password as one scrambled line, to look up in `checked`."""
+        return hmac.new(self._pepper, f"{name.casefold()}\n{password}".encode(errors="replace"), hashlib.sha256).hexdigest()
+
+    def checked_before(self, name: str, password: str) -> dict | None:
+        """The person with this name and password, if they've signed in with it since Box Beacon started. This is quick."""
+        return self.people.get(self.checked.get(self._login(name, password), ""))
+
     def by_password(self, name: str, password: str) -> dict | None:
-        """The person with this name and password, or None.
+        """The person with this name and password, or None. This is slow on purpose.
 
         A name that isn't on the list is refused just as slowly as a wrong
         password, or the time it takes would tell someone which names are real.
         """
-        login = hmac.new(self._pepper, f"{name.casefold()}\n{password}".encode(), hashlib.sha256).hexdigest()
+        login = self._login(name, password)
         known = self.people.get(self.checked.get(login, ""))
         if known:
             return known
         person = next((p for p in self.people.values() if p["password"] and p["name"].casefold() == name.casefold()), None)
-        right = matches(password, person["password"] if person else self._nobody)
-        if not person or not right:
+        kept = person["password"] if person else self._nobody
+        right = matches(password, kept)
+        if not person or not right or person["password"] != kept:  # it may have been changed while this was being checked
             return None
         self.checked[login] = person["id"]
         return person
@@ -289,6 +300,10 @@ class SavedSessions:
             self._save()
 
 
+class TooManyTries(Exception):
+    """So many passwords are being tried at this moment that it can only be a program guessing."""
+
+
 class SlowDown:
     """Makes guessing passwords hopeless without ever locking anyone out.
 
@@ -299,12 +314,31 @@ class SlowDown:
     An address can be made up, so wrong ones from everywhere count a little too:
     someone who claims a new address each time soon waits as long as anyone. A
     right password never waits.
+
+    Waiting is no use against a program that tries hundreds at the same moment,
+    and checking them all would keep a small machine from anything else. So only
+    a few can be tried at once, counting those still waiting to hear they're
+    wrong, and the rest aren't looked at.
     """
 
-    MOST = 1000  # addresses remembered
+    MOST = 1000   # addresses remembered
+    AT_ONCE = 20  # more than any office ever has signing in at the same moment
 
     def __init__(self):
+        """Nobody has tried anything yet."""
         self.wrong: dict[str, tuple[int, float]] = {}  # address -> (how many wrong, when the last was)
+        self.trying = 0                                # passwords being checked, or waiting to be told they're wrong
+
+    @contextmanager
+    def one_try(self):
+        """Hold one of the places while a password is checked and, if it's wrong, made to wait. Raises TooManyTries when they're all taken."""
+        if self.trying >= self.AT_ONCE:
+            raise TooManyTries
+        self.trying += 1
+        try:
+            yield
+        finally:
+            self.trying -= 1
 
     async def after_wrong(self, address: str, now: float | None = None) -> None:
         """Count a wrong password and wait."""

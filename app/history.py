@@ -41,6 +41,7 @@ GB = 1024 ** 3
 # How far back each button on the device page goes, in seconds.
 RANGES = {"day": DAY, "week": 7 * DAY, "month": 30 * DAY, "year": 365 * DAY}
 MAX_POINTS = 300  # as many as a graph can show; more would only make the page slower
+MAX_GRAPHS = 200  # for one device. A machine has a couple of dozen, but one that's misbehaving could name a new disk every minute
 MAX_WAITING = 200_000  # readings held in memory if the disk is full; after that the oldest are let go
 # The day a reading belongs to, by the clock where Box Beacon runs, e.g. 20261223.
 LOCAL_DAY = "CAST(strftime('%Y%m%d', ts, 'unixepoch', 'localtime') AS INTEGER)"
@@ -123,6 +124,8 @@ class History:
         self.last_seen[device.id] = device.last_seen
         try:
             for gauge in device.gauges:
+                if (device.id, gauge.label) not in self.series and sum(one == device.id for one, _ in self.series) >= MAX_GRAPHS:
+                    continue
                 number = self._series_for(device.id, gauge.label, gauge.unit.strip(), gauge.max)
                 with self.lock:
                     self.waiting[(number, int(device.last_seen))] = round(float(gauge.value), 2)

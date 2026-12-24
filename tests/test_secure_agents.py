@@ -155,11 +155,13 @@ def test_adding_a_pc_needs_set_up_and_an_address(tmp_path):
 def test_install_line_has_everything_filled_in(tmp_path):
     agents = ready(tmp_path)
     _, code = agents.add_pc("Office PC")
-    line = agents.install_line(code)
+    line = agents.install_line(code, "windows", "the agent")
     assert f"$c='{code}'" in line
     assert "http://192.168.1.117:8090/api/enrol/windows" in line
     assert f"-Fingerprint '{agents.state['fingerprint']}'" in line
     assert '"$env:TEMP\\boxbeacon-agent.ps1"' in line  # quoted: the temp folder can have spaces
+    sent = hashlib.sha256(b"the agent").hexdigest()
+    assert line.index("iwr ") < line.index(f"if ((Get-FileHash $f).Hash -eq '{sent}')") < line.index("powershell -ExecutionPolicy")  # looked at before it's run
 
 
 # ------------------------------------------------------------------ which PC is reporting
