@@ -319,7 +319,7 @@ def test_each_disk_is_listed_once(monkeypatch):
 
 def test_docker_answering_oddly_does_not_stop_the_agent(monkeypatch, tmp_path):
     """Docker answers with an object when something's wrong, and a container being removed may have no name."""
-    answers = [{"message": "server error"}, [{"State": "restarting", "Names": [], "Id": "0123456789abcdef"}, {"State": "running", "Status": None}]]
+    answers = [{"message": "server error"}, [{"State": "restarting", "Names": [], "Id": "0123456789abcdef"}, {"State": "running", "Status": None}], None, {"message": "gone"}, []]
 
     class Docker:
         """Stands in for the connection to Docker."""
@@ -340,6 +340,7 @@ def test_docker_answering_oddly_does_not_stop_the_agent(monkeypatch, tmp_path):
     (tmp_path / "docker.sock").touch()
     monkeypatch.setenv("DOCKER_SOCKET", str(tmp_path / "docker.sock"))
     monkeypatch.setattr(linux, "_UnixHTTPConnection", Docker)
-    assert linux.docker_containers() == ([], {})
-    issues, info = linux.docker_containers()
+    assert linux.docker_containers() == ([], {}, None)
+    issues, info, found = linux.docker_containers()
     assert issues == [{"name": "Docker", "level": "crit", "detail": "Restarting: 0123456789ab"}] and info["Containers"] == "1 running / 2 total"
+    assert [(c["name"], c["state"], c["health"], c["addresses"], c["ports"]) for c in found] == [("0123456789ab", "restarting", "", [], []), ("?", "running", "", [], [])]

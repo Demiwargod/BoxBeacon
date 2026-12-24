@@ -61,7 +61,7 @@ def make_signin(fake: FakeMicrosoft, allowed=None) -> EntraSignIn:
 
 def begin(signin: EntraSignIn, fake: FakeMicrosoft, then="/") -> str:
     """Start a sign-in and note what Box Beacon sent to Microsoft; returns the state."""
-    query = parse_qs(urlparse(signin.start("https://192.168.10.50:8444/auth/entra/callback", then)).query)
+    query = parse_qs(urlparse(signin.start("https://192.168.1.50:8444/auth/entra/callback", then)).query)
     assert query["code_challenge_method"] == ["S256"] and query["client_id"] == [CLIENT]
     fake.challenge, fake.expected_nonce = query["code_challenge"][0], query["nonce"][0]
     return query["state"][0]

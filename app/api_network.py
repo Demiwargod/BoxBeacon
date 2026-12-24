@@ -1,10 +1,12 @@
 """
-The API behind the Switches page, Find switches and the Map.
+The API behind the Switches page, Find switches, the Map, and what's connected to a device or running on it.
 
 What it does:
     GET    /api/network/switches        every switch: its ports, and what's on each one
     GET    /api/network/map             the map, ready to draw. ?narrow=1 is the version for a phone
     GET    /api/network/port            ?switch=...&port=23: what would go under a switch added there
+    GET    /api/network/connected/{id}  what's connected to one device, and what runs on it
+    GET    /api/containers              every machine with Docker, and the containers on it
     GET    /api/switch-finder           Find switches: your read-only name, and the three lists
     POST   /api/switch-finder/look      look for switches now
     POST   /api/switch-finder/try       {"host": "192.168.1.2"}: ask one address
@@ -16,7 +18,7 @@ What it does:
     PUT    /api/joins/{id}              {"to", "port"}: what something is plugged into. An empty "to" works it out again
     POST   /api/joins/fine              {"switch", "port"}: there's no hidden switch on this port
 
-    Everyone signed in can look at the first three. The rest are for admins,
+    Everyone signed in can look at the first five. The rest are for admins,
     because the read-only name is a kind of password.
 
 What uses it: app/main.py adds these to the web server.
@@ -34,7 +36,7 @@ from .settings import PORT_SPEEDS, Settings
 from .switch_finder import EVERYONES, MODELS, SwitchFinder
 
 
-def routes(settings: Settings, network: Network, finder: SwitchFinder, watch_changed, forget_device, unifi_addresses, read_json) -> APIRouter:
+def routes(settings: Settings, network: Network, finder: SwitchFinder, watch_changed, forget_device, unifi_addresses, hosts, read_json) -> APIRouter:
     """The routes. The last few are functions from app/main.py, named after what they do."""
     api = APIRouter()
 
@@ -57,6 +59,16 @@ def routes(settings: Settings, network: Network, finder: SwitchFinder, watch_cha
     async def on_port(switch: str, port: str):
         """What's on one port now, by name."""
         return {"names": network.hidden_behind(switch, port)}
+
+    @api.get("/api/network/connected/{device_id:path}")
+    async def connected_to(device_id: str):
+        """What's connected to one device."""
+        return network.connected_view(device_id)
+
+    @api.get("/api/containers")
+    async def get_containers():
+        """Every machine with Docker, and the containers on it."""
+        return {"hosts": hosts()}
 
     # ------------------------------------------------------------ finding
     def leave_out() -> set[str]:

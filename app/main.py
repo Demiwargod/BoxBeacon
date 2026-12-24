@@ -100,10 +100,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_cloud, api_help_desk, api_network, api_patches, api_people, api_watch
+from . import __version__, api_cloud, api_help_desk, api_network, api_new_devices, api_patches, api_people, api_watch, containers, printers_3d
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
-from .wall import Screens, WallListener, build_wall_app, check_frame_host, wall_view
+from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
 from .agents import ID_PATTERN, build_device
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
@@ -115,8 +115,10 @@ from .config import load_config
 from .certs import Certificates
 from .cloud import Cloud
 from .incoming import json_object, read_body
+from .episodes import episode
 from .entra import COOKIE, SESSION_SECONDS, EntraSignIn, Sessions, SignInRefused
-from .device_types import AREAS, CATALOGUE, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, comes_and_goes, short_name, sort_device
+from .catalogue import CATALOGUE
+from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, comes_and_goes, maker_and_model, short_name, sort_device
 from .hardware import build_pc_device
 from .history import History
 from .issues import Issues, Problem
@@ -127,7 +129,7 @@ from .patches import Patches
 from .pi_installer import PiCodes, program
 from .port_listener import PortListener
 from .reports import RECEIPT, fit_in, is_changes, may_be_quiet_for, with_receipt
-from .scan import NetworkScan, tidy_mac
+from .scan import KINDS, NetworkScan, group_of, maker_of, tidy_mac
 from .models import CATEGORIES, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
@@ -161,10 +163,12 @@ wired_to: dict[str, tuple[str, str]] = {}  # an IP or hardware address -> the sw
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
 changing_collectors = asyncio.Lock()  # so two people saving Settings together can't start the same collector twice
 collector_tasks: dict[str, asyncio.Task] = {}  # each collector's source -> its running loop
+heard_from: set[str] = set()  # the sources of the collectors that have answered since Box Beacon started
 book = SwitchBook(store.db, history.note)  # what every switch says about its ports
 network = Network(store, settings, book, scan, wired_to, classified=lambda now: classified(now),
                   neighbours=lambda: [item for collector in running for item in collector.neighbours],
-                  fronts=lambda: {device_id: ports for collector in running for device_id, ports in collector.fronts.items()})
+                  fronts=lambda: {device_id: ports for collector in running for device_id, ports in collector.fronts.items()},
+                  hosts=lambda rows: containers.hosts_view(rows, every_report()))
 issues.behind = network.connected_through
 finder = SwitchFinder(settings, scan)
 patches = Patches(store.db, settings, network)
@@ -217,7 +221,7 @@ listener = AgentListener(secure, build_app(secure, take_pc_report),
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
 # port screens use on your network, which docker-compose.yml maps to it.
 screens = Screens()
-wall_app = build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload()), screens,
+wall_app = build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload(), store.events(CHANGES_SHOWN)), screens,
                           lambda: settings.values["wall"]["frame_from"])
 wall_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
 # The same wall screen over HTTPS (8445 inside Docker), for pages opened at an https://
@@ -251,26 +255,37 @@ async def collect_from(collector: Collector) -> None:
     try:
         devices = await asyncio.wait_for(collector.collect(), timeout=collector.interval)
         store.replace_source(collector.source, devices)
-        learn_from(collector.neighbours)
+        learn_from(collector.neighbours, collector.networks)
+        if collector.source not in heard_from:
+            heard_from.add(collector.source)
+            network.changed()  # its first answer: the Map would otherwise show what little was known before it
     except Exception as exc:  # never let one broken collector stop the others
         message = friendly_error(exc)
         print(f"[{collector.source}] {message}")
         store.source_failed(collector.source, collector.name, collector.category, message[:200])
 
 
-def learn_from(neighbours: list[dict]) -> None:
-    """Take in what UniFi knows is on the network: names and hardware addresses for New devices, and what's connected to what.
+def learn_from(neighbours: list[dict], networks: list[dict]) -> None:
+    """Take in what UniFi knows: names and hardware addresses and which networks there are, for New devices, and what's connected to what.
 
     A link is only ever replaced, never cleared. When a switch fails, everything on it drops off UniFi's
     list, and that's exactly when it matters which switch it was on.
     """
+    scan.learn_networks(networks)
     if not neighbours:
         return
-    scan.learn(neighbours)
+    scan.learn(neighbours, unifi=True)
+    follow_addresses()
     for item in neighbours:
         for address in (item.get("ip"), tidy_mac(item.get("mac"))):
             if address and item.get("behind"):
                 wired_to[address] = (item["behind"], item.get("port") or "")
+
+
+def follow_addresses() -> None:
+    """Something that's watched may have been given another address: carry on watching it there."""
+    for name in settings.follow(scan.where_now, lambda address: scan.macs.get(address, "")):
+        print(f"[watch] {name} has a new address. Following it.")
 
 
 def look_at_agents() -> None:
@@ -341,6 +356,7 @@ async def check_certificates_and_scan() -> None:
             due = time.time() - (scan.last_scan or 0) >= 3600
             if settings.values["scan"]["auto"] and due and not scan.progress:
                 await scan.scan()
+                follow_addresses()
         except Exception as problem:
             trouble("checks", problem)
         await asyncio.sleep(60)
@@ -454,6 +470,11 @@ def start_collector(collector: Collector) -> None:
     collector_tasks[collector.source] = asyncio.create_task(run_collector(collector))
 
 
+def is_printer(device: Device) -> bool:
+    """True for something in Printers: it's asked about its paper and toner as well."""
+    return sort_device(device, settings.values["device_types"]).type == "printer"
+
+
 def wanted_collectors() -> list[Collector]:
     """The collectors that should be running, from config.yaml and Settings together.
 
@@ -478,7 +499,7 @@ def wanted_collectors() -> list[Collector]:
         wanted.append(collector)
     checks, sites = settings.values["watch"]["checks"], settings.values["certificates"]["sites"]
     if checks or sites:
-        wanted.append(WatchedCollector(checks, sites, site_certificates.verdict, cfg))
+        wanted.append(WatchedCollector(checks, sites, site_certificates.verdict, cfg, is_printer))
     switches = settings.values["switches"]
     wanted += [SwitchCollector(entry, book, cfg) for entry in switches["watch"]]
     if switches["told"]:
@@ -1034,6 +1055,19 @@ async def state(request: Request):
     return {**state_payload(), "user": getattr(request.state, "user", None)}
 
 
+def mac_of(device: Device) -> str:
+    """A device's hardware address: its own word for it, or what the network says is at its address. "" when neither knows."""
+    return tidy_mac(device.info.get("MAC")) or scan.macs.get(host_of(device), "")
+
+
+def made_by(device: Device, type_key: str) -> dict:
+    """Who made a device and which model it is, for its page and for grouping the lists. Nothing for a website or a program."""
+    if area_of(type_key) in ("internet", "software"):
+        return {"maker": "", "model": "", "group": ""}
+    maker, model = maker_and_model(device, type_key, settings.values["device_types"]["model"].get(device.id, ""), maker_of(mac_of(device)))
+    return {"maker": maker, "model": model, "group": group_of(type_key, maker) if type_key in KINDS else ""}
+
+
 def state_payload() -> dict:
     """Everything the dashboard shows. The wall screen shows a trimmed copy (app/wall.py)."""
     # Name order everywhere (NAS1, NAS2 ... NAS10), so tiles and cards stay put as statuses change.
@@ -1056,7 +1090,9 @@ def state_payload() -> dict:
         )
 
     overall = max((d.status for d in devices if d.id not in off), default=Status.OK if off else Status.UNKNOWN)
-    bars = store.device_history(now)
+    bars, tabs = store.device_history(now), network.tab_counts(now)
+    hosts = containers.hosts_view(rows, every_report())
+    inside = {host["id"]: len(host["containers"]) for host in hosts}
     return {
         "title": cfg["general"]["title"],
         "version": __version__,
@@ -1070,14 +1106,15 @@ def state_payload() -> dict:
         "timing": cfg["timing"],
         "devices": [
             {**(offline_card(device.to_dict()) if st == "offline" else device.to_dict()), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
-             "area": area, "stage": st,
+             "area": area, "stage": st, "key": short_key(device.id),
              "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": st == "down",
-             "history": bars.get(device.id, []), "address": address_of(device), "behind": network.connected_through(device.id), "link_found": network.found_link(device.id),
+             "history": bars.get(device.id, []), "address": address_of(device), **made_by(device, kind.type), "behind": network.connected_through(device.id), "link_found": network.found_link(device.id),
+             "connected": None, "running": None, **tabs.get(device.id, {}), "containers": inside.get(device.id),
              "issues": issues.for_device(device.id), "quiet": issues.quiet(device.id, area, now)}
             for device, kind, area, st, since, crit_since in rows
         ],
-        "menu": menu_counts(now),
-        "types": [{"key": key, "label": label} for key, (label, _, _) in TYPES.items()],
+        "menu": {**menu_counts(now), "containers": containers.counts(hosts)},
+        "types": [{"key": key, "label": label, "area": area} for key, (label, area, _) in TYPES.items()],
     }
 
 
@@ -1103,15 +1140,22 @@ def scan_view() -> dict:
         for name in ("IP", "Address", "URL"):
             text = str(device.info.get(name) or "")
             addresses.add((urlsplit(text).hostname or "") if "://" in text else text.split(":")[0])
-        macs.add(tidy_mac(device.info.get("MAC")))
+        macs |= {tidy_mac(mac) for mac in (device.info.get("MAC"), *device.macs)}
     addresses |= {q["host"] for q in settings.values["qnap"]["devices"]} | {str(q.get("host")) for q in cfg.get("qnap") or []}
     addresses |= {urlsplit(entry["url"]).hostname for _, entry in settings.connection_entries()}
-    return scan.view(addresses, macs - {""})
+    for check in settings.values["watch"]["checks"]:  # one that was only just added has no card yet
+        addresses.add(check.get("host") or urlsplit(check["url"]).hostname or "")
+        macs.add(check.get("mac", ""))
+    names = {d.name.casefold() for d in store.devices.values()} | {check["name"].casefold() for check in settings.values["watch"]["checks"]}
+    view = scan.view(addresses - {""}, macs - {""}, names)
+    for item in (*view["new"], *view["ignored"]):
+        item["area"] = area_of(item["suggested"])
+    return {**view, "headings": {key: label for key, (label, _) in AREAS.items()}}
 
 
 def choose_check_type(check: dict, type_key: str) -> None:
-    """Put something added from New devices in the type chosen for it."""
-    if type_key in TYPES:
+    """Put something added from New devices in the type chosen for it. "Other" isn't a choice: it's left to be recognised by its name, now or later."""
+    if type_key in TYPES and type_key != "other":
         settings.set_device_type(device_id_of(check["id"]), type_key, TYPES)
 
 
@@ -1124,6 +1168,7 @@ async def stop_watching(dev_id: str) -> bool:
         if dev_id == device_id_of(check["id"]):
             settings.remove_check(check["name"])
             settings.set_device_type(dev_id, None, TYPES)
+            settings.set_model(dev_id, None, printers_3d.FULL_NAMES)
             await apply_settings()
             return True
     return False
@@ -1133,6 +1178,25 @@ async def stop_watching(dev_id: str) -> bool:
 async def events(limit: int = 50, device: str = ""):
     """Recent changes, for everything or for one device."""
     return store.events(min(max(limit, 1), 500), device)
+
+
+def type_of(device_id: str) -> str:
+    """The type of a device, or "" when it isn't here any more."""
+    device = store.devices.get(device_id)
+    return sort_device(device, settings.values["device_types"]).type if device else ""
+
+
+@app.get("/api/events/{event_id}")
+async def one_event(event_id: int):
+    """The whole story of one change: what it was, what it means, how long it lasted, and what else happened then."""
+    event = store.event(event_id)
+    if not event:
+        raise HTTPException(404, "That's too old to look up.")
+    now = time.time()
+    story = episode(event, store.events(2000, event["device_id"]), store.events_between, type_of, network.place_of(event["device_id"]), now)
+    device = store.devices.get(event["device_id"])
+    return {**story, "here": device is not None, "address": address_of(device) if device else "", "model": device.info.get("Model", "") if device else "",
+            "issue": issues.at_the_time(event["device_id"], story["started"], story["ended"] or now)}
 
 
 def require_agent_token(request: Request) -> None:
@@ -1376,24 +1440,34 @@ async def get_device_types():
 
 @app.put("/api/device-types/devices/{dev_id:path}")
 async def choose_device_type(dev_id: str, request: Request):
-    """Put a device in a type of your choice, and/or give it a short name for its bubble.
+    """Put a device in a type of your choice, give it a short name for its bubble, or say which 3D printer it is.
 
-    {"type": "camera"} or "auto" for automatic sorting; {"short": "MO PC"} or "" for the automatic short name.
+    {"type": "camera"} or "auto" for automatic sorting; {"short": "MO PC"} or "" for the automatic short name;
+    {"model": "Creality K1C"}, from GET /api/printers-3d, or "" to go by its name.
     """
     body = await json_object(request)
     saved = settings.values["device_types"]
     if dev_id not in store.devices and dev_id not in saved["assign"] and dev_id not in saved.get("short", {}):
         raise HTTPException(404, "That device isn't there any more. Close Settings and open it again.")
-    if "type" not in body and "short" not in body:
-        raise HTTPException(400, 'Send {"type": "camera"} and/or {"short": "MO PC"}.')
+    if not {"type", "short", "model"} & set(body):
+        raise HTTPException(400, 'Send {"type": "camera"}, {"short": "MO PC"} or {"model": "Creality K1C"}.')
     try:
         if "short" in body:
             settings.set_short_name(dev_id, body.get("short"))
         if "type" in body:
             settings.set_device_type(dev_id, body.get("type"), TYPES)
+        if "model" in body:
+            settings.set_model(dev_id, body.get("model"), printers_3d.FULL_NAMES)
     except ValueError as problem:
         raise HTTPException(400, str(problem))
     return device_types_view()
+
+
+@app.get("/api/printers-3d")
+async def printers_to_choose_from(device: str = ""):
+    """Every 3D printer Box Beacon knows, by make, and which one a device is: what was chosen, and what its name says."""
+    here = store.devices.get(device)
+    return {"makes": printers_3d.by_make(), "chosen": settings.values["device_types"]["model"].get(device, ""), "by_name": printers_3d.which(here.name) if here else ""}
 
 
 @app.post("/api/device-types/rules")
@@ -1757,17 +1831,19 @@ app.include_router(api_help_desk.routes(
     issues, settings, who=lambda request: request.state.user["name"],
     device_names=lambda: {**{row["device_id"]: row["name"] for row in site_certificates.rows() if not row["added"]},
                           **{dev_id: device.name for dev_id, device in store.devices.items()}},
-    read_json=json_object, people_names=people_names))
+    read_json=json_object, people_names=people_names, type_of=type_of))
 app.include_router(api_network.routes(
     settings, network, finder, watch_changed=apply_settings, forget_device=forget_everything, read_json=json_object,
-    unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""}))
+    unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""},
+    hosts=lambda: containers.hosts_view(classified(), every_report())))
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
     users, password_sessions, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object,
     cookie_of=lambda request: request.cookies.get(PASSWORD_COOKIE, "")))
+app.include_router(api_new_devices.routes(
+    settings, scan, pi_codes, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,
+    dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "", agent_token=lambda: cfg["agents"]["token"], read_json=json_object))
 app.include_router(api_watch.routes(
-    settings, history, site_certificates, scan, outbox, pi_codes, scan_view=scan_view, watch_changed=apply_settings,
-    choose_type=choose_check_type, dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "",
-    agent_token=lambda: cfg["agents"]["token"],
+    settings, history, site_certificates, outbox, watch_changed=apply_settings,
     issue_for=lambda device_id: issues.for_device(device_id).get("Certificate"), read_json=json_object))

@@ -9,10 +9,13 @@ What it does:
         each with a slice of the circle as wide as what's behind it needs;
       * things plugged straight into the middle, with nothing behind them, sit
         together on the left, where their names read best;
-      * phones, and anything Box Beacon isn't watching, are dots.
+      * anything that's watched is a small circle with a picture and a name.
+        Phones, and anything Box Beacon isn't watching, are dots.
 
     Then it finds a clear spot for each name: beside, above or below its circle,
-    whichever touches the fewest lines and other names.
+    whichever touches the fewest lines and other names. When there's no room for
+    one that wouldn't land on another, it's left off: pressing the circle says
+    what it is.
 
     The browser only has to draw what comes out. `narrow` is the version for a
     phone: just the switches and access points, each with a number for how many
@@ -25,13 +28,18 @@ What it needs: app/joins.py.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 
 from .joins import INTERNET, Joined
 
 MOST_NAMES = 12       # named things on the left of the middle; any more become dots
+MOST_BEHIND = 10      # and behind any one other switch
+LEAF_STEP = 27        # from one named circle to the next
 ROW = 13              # dots in one row before a second starts behind it
+# The places a name can go, by number: right, left, below, above, then the four corners. For a small circle, only the ones on its outer side.
+OUTER_SIDE = {"right": (0, 4, 6), "left": (1, 5, 7), "below": (2, 5, 4), "above": (3, 7, 6)}
 WIDE_LETTERS, THIN_LETTERS = set("mwMWGOQ"), set("il.,-1 I'")
 
 
@@ -79,25 +87,27 @@ def text_width(text: str, size: float) -> float:
     return sum(0.36 if c in THIN_LETTERS else 0.68 if c in WIDE_LETTERS else 0.57 for c in text) * size * 1.06
 
 
+def cut_short(text: str, most: int) -> str:
+    """Writing that fits, with … in place of whatever didn't."""
+    return text if len(text) <= most else text[:most - 1].rstrip(" -_.(") + "…"
+
+
 def in_lines(name: str, most: int = 17) -> list[str]:
-    """A name on one line, or two if it's long."""
+    """A name on one line, or two if it's long. It breaks at a space, or else after a dash, a dot or a _."""
     if len(name) <= most:
         return [name]
-    words, first = name.split(" "), ""
-    while words and len(f"{first} {words[0]}".strip()) <= most:
-        first = f"{first} {words.pop(0)}".strip()
-    rest = " ".join(words)
-    if not first:
-        return [name[:most - 1] + "…"]
-    return [first, rest if len(rest) <= most else rest[:most - 1] + "…"] if rest else [first]
+    breaks = [found.end() for found in re.finditer(r"[ _.-]", name) if len(name[:found.end()].rstrip()) <= most]
+    at = max([n for n in breaks if name[n - 1] == " "] or breaks, default=0)
+    first, rest = name[:at].rstrip(), name[at:].strip()
+    return [first, cut_short(rest, most)] if first and rest else [cut_short(name, most)]
 
 
 class _Web:
     """Works out one map."""
 
-    def __init__(self, joined: Joined, names: dict[str, str], hubs: set[str], order: dict[str, tuple], named: set[str], narrow: bool):
+    def __init__(self, joined: Joined, names: dict[str, str], hubs: set[str], order: dict[str, tuple], named: set[str], watched: set[str], narrow: bool):
         """See lay_out() for what each of these is."""
-        self.joined, self.names, self.hubs, self.order, self.named, self.narrow = joined, names, hubs, order, named, narrow
+        self.joined, self.names, self.hubs, self.order, self.named, self.watched, self.narrow = joined, names, hubs, order, named, watched, narrow
         self.look = NARROW if narrow else WIDE
         self.spots: dict[str, Spot] = {}
         self.lines: list[tuple[str, str]] = []
@@ -121,13 +131,21 @@ class _Web:
         return near
 
     def is_hub(self, one: str) -> bool:
-        """True for anything drawn as a big circle: a switch, an access point, the way out, or anything with more behind it."""
-        return one in self.hubs or one in self.way_out or bool(self.near.get(one))
+        """True for anything drawn as a big circle: a switch, an access point, the way out, or a machine with more on it. A phone has no room for the last."""
+        return one in self.hubs or one in self.way_out or (bool(self.near.get(one)) and not self.narrow)
 
     def split(self, one: str) -> tuple[list[str], list[str]]:
         """What's joined to this one: the hubs, and everything else."""
         members = sorted(self.near.get(one, []), key=lambda i: self.order.get(i, (9,)))
         return [i for i in members if self.is_hub(i)], [i for i in members if not self.is_hub(i)]
+
+    def sorted_out(self, others: list[str], depth: int) -> tuple[list[str], list[str], float, float]:
+        """Things with nothing behind them: the ones to name, the ones that are dots, and how many degrees each lot needs."""
+        outer = self.look.rings[min(depth + 1, 5)]
+        leaves = [one for one in others if one in self.watched][:MOST_BEHIND]
+        dots = [one for one in others if one not in leaves]
+        across = len(dots) if len(dots) <= ROW else math.ceil(len(dots) / math.ceil(len(dots) / ROW))
+        return leaves, dots, math.degrees(len(leaves) * LEAF_STEP + 8) / outer if leaves else 0.0, math.degrees(across * 15.5 + 8) / outer if dots else 0.0
 
     def share(self, one: str, depth: int) -> float:
         """How many degrees this thing needs, with everything behind it."""
@@ -138,9 +156,7 @@ class _Web:
         if one == INTERNET and 0 < len(others) <= 4:
             return max(own, inner + 17 * len(others))
         if others and not self.narrow:
-            outer = self.look.rings[min(depth + 1, 5)]
-            across = min(len(others), ROW) if len(others) <= ROW else math.ceil(len(others) / math.ceil(len(others) / ROW))
-            inner += math.degrees(max(1, across) * 15.5 + 8) / outer
+            inner += sum(self.sorted_out(others, depth)[2:])
         return max(own, inner)
 
     def put(self, one: str, x: float, y: float, size: float, kind: str, words: list[str]) -> None:
@@ -164,37 +180,40 @@ class _Web:
             self.spots[one].count = len(others)
             others = []
         needs = [(hub, self.share(hub, depth + 1)) for hub in hubs]
-        dots = 17.0 * len(others) if one == INTERNET and len(others) <= 4 else 0.0
-        if others and not dots:
-            outer = self.look.rings[min(depth + 1, 5)]
-            across = len(others) if len(others) <= ROW else math.ceil(len(others) / math.ceil(len(others) / ROW))
-            dots = math.degrees(across * 15.5 + 8) / outer
-        total = sum(need for _, need in needs) + dots
+        if one == INTERNET and len(others) <= 4:  # websites and clouds: few enough to have their names beside them
+            fans = [(others, 17.0 * len(others), True)] if others else []
+        else:
+            leaves, dots, leaf_room, dot_room = self.sorted_out(others, depth)
+            fans = [fan for fan in ((leaves, leaf_room, True), (dots, dot_room, False)) if fan[0]]
+        room = sum(wide for _, wide, _ in fans)
+        total = sum(need for _, need in needs) + room
         # Behind a lone hub there may be room to spare: keep things close to it rather than spread right across.
         width = min(end - start, max(total * 1.25, 8)) if total else 0
         scale, at = (width / total if total else 0), angle - width / 2
         half = len(needs) // 2
-        for n, (hub, need) in enumerate(needs):
-            if n == half and dots:
-                self.fan(one, others, at, at + dots * scale, depth + 1)
-                at += dots * scale
-            self.spread(hub, at, at + need * scale, depth + 1, one)
-            at += need * scale
-        if dots and (not needs or half == len(needs)):
-            self.fan(one, others, at, at + dots * scale, depth + 1)
+        for n in range(len(needs) + 1):
+            if n == half:
+                for members, wide, circles in fans:
+                    self.fan(one, members, at, at + wide * scale, depth + 1, circles)
+                    at += wide * scale
+            if n < len(needs):
+                hub, need = needs[n]
+                self.spread(hub, at, at + need * scale, depth + 1, one)
+                at += need * scale
 
-    def fan(self, parent: str, dots: list[str], start: float, end: float, depth: int) -> None:
-        """A fan of dots, in several rows when there are a lot of them."""
-        outside = parent == INTERNET and len(dots) <= 4  # a website or a cloud: few enough to have their names beside them
-        rows = math.ceil(len(dots) / ROW)
-        across = math.ceil(len(dots) / rows)
-        for n, one in enumerate(dots):
+    def fan(self, parent: str, members: list[str], start: float, end: float, depth: int, circles: bool = False) -> None:
+        """A fan of things with nothing behind them: small circles with names, or dots, in several rows when there are a lot of them."""
+        rows = 1 if circles else math.ceil(len(members) / ROW)
+        across, outside = math.ceil(len(members) / rows), parent == INTERNET
+        for n, one in enumerate(members):
             row, column = divmod(n, across)
-            in_row = min(across, len(dots) - row * across)
+            in_row = min(across, len(members) - row * across)
             step = (column + 0.5 + (0.5 if row % 2 else 0)) / (in_row + (0.5 if rows > 1 else 0))
             # One long row goes in and out like teeth. With several rows, each sits in the gaps of the one before.
-            distance = self.look.rings[min(depth, 5)] + (row * 19 if rows > 1 else 11 if in_row > 5 and column % 2 else 0)
-            self.put(one, *place(start + (end - start) * step, distance), 14 if outside else 6, "leaf" if outside else "dot", in_lines(self.names.get(one, ""), 20)[:1] if outside else [])
+            distance = self.look.rings[min(depth, 5)] + (row * 19 if rows > 1 else 11 if not circles and in_row > 5 and column % 2 else 0)
+            name = self.names.get(one, "")
+            words = [] if not circles else in_lines(name, 20) if outside and len(members) <= 4 else [cut_short(name, 24)]
+            self.put(one, *place(start + (end - start) * step, distance), (14 if outside else 10) if circles else 6, "leaf" if circles else "dot", words)
             self.lines.append((parent, one))
 
     def draw(self) -> None:
@@ -265,7 +284,7 @@ class _Web:
     def put_leaves(self, leaves: list[str], start: float, each: float) -> None:
         """The named things that are plugged straight into the middle, one under another."""
         for n, one in enumerate(leaves):
-            self.put(one, *place(start + 6 * (each > 5) + (n + 0.5) * each, self.look.leaves), 13, "leaf", in_lines(self.names.get(one, ""), 20)[:1])
+            self.put(one, *place(start + 6 * (each > 5) + (n + 0.5) * each, self.look.leaves), 13, "leaf", [cut_short(self.names.get(one, ""), 24)])
             self.lines.append((self.middle, one))
 
     # ---------------------------------------------------------------- names
@@ -288,26 +307,34 @@ class _Web:
         options = {s.id: self.choices(s) for s in named}
         circles = [(s.id, (s.x - s.size - 3, s.y - s.size - 3, s.x + s.size + 3, s.y + s.size + 3)) for s in self.spots.values()]
         lines = [((self.spots[a].x, self.spots[a].y), (self.spots[b].x, self.spots[b].y), .5 if self.spots[b].kind == "dot" else .9) for a, b in self.lines]
-        cost, chosen = {}, {}
+        cost, chosen, places = {}, {}, {}
         for spot in named:
-            outward = 1 if spot.x < 0 else 0     # names on the left of the middle read towards the left
-            fixed = []
-            for n, (_, _, _, box) in enumerate(options[spot.id]):
-                c = 0.4 * (n if spot.kind != "leaf" or spot.y < -self.look.rings[2] else 0 if n == outward else 30 + n)
+            # Names of small circles read away from the middle, so a row of them down one side lines up.
+            side = ("left" if spot.x < 0 else "right") if abs(spot.x) > abs(spot.y) * .6 else "below" if spot.y > 0 else "above"
+            places[spot.id] = OUTER_SIDE[side] if spot.kind == "leaf" else tuple(range(8))
+            cost[spot.id] = {}
+            for rank, n in enumerate(places[spot.id]):
+                box = options[spot.id][n][3]
+                c = (4 if spot.kind == "leaf" else .4) * rank
                 c += sum(.12 * overlap(box, other) for one, other in circles if one != spot.id)
                 c += sum(weight * length_inside(box, a, b) for a, b, weight in lines)
-                fixed.append(c)
-            cost[spot.id], chosen[spot.id] = fixed, fixed.index(min(fixed))
+                cost[spot.id][n] = c
+            chosen[spot.id] = min(cost[spot.id], key=cost[spot.id].get)
         for _ in range(6):
             for spot in named:
                 def total(n: int) -> float:
                     """This place's cost, with the other names where they are now."""
                     box = options[spot.id][n][3]
                     return cost[spot.id][n] + sum(.5 * overlap(box, options[o.id][chosen[o.id]][3]) for o in named if o is not spot)
-                chosen[spot.id] = min(range(8), key=total)
-        for spot in named:
-            spot.anchor, spot.word_x, spot.word_y, _ = options[spot.id][chosen[spot.id]]
-        self.boxes = [options[s.id][chosen[s.id]][3] for s in named] + [box for _, box in circles]
+                chosen[spot.id] = min(places[spot.id], key=total)
+        self.boxes = [box for _, box in circles]
+        for spot in sorted(named, key=lambda s: (s.kind == "leaf", s.size < 13)):  # the switches first: if there isn't room for both, a switch keeps its name
+            spot.anchor, spot.word_x, spot.word_y, box = options[spot.id][chosen[spot.id]]
+            covers = sum(overlap(box, other) for other in self.boxes[len(circles):]) + sum(overlap(box, other) for one, other in circles if one != spot.id)
+            if spot.kind == "leaf" and covers > .12 * (box[2] - box[0]) * (box[3] - box[1]):
+                spot.words = []
+            else:
+                self.boxes.append(box)
 
 
 def overlap(p: tuple, q: tuple) -> float:
@@ -328,15 +355,16 @@ def length_inside(box: tuple, a: tuple, b: tuple) -> float:
     return max(0.0, end - start) * math.hypot(dx, dy)
 
 
-def lay_out(joined: Joined, names: dict[str, str], hubs: set[str], order: dict[str, tuple], named: set[str], narrow: bool = False) -> dict:
+def lay_out(joined: Joined, names: dict[str, str], hubs: set[str], order: dict[str, tuple], named: set[str], watched: set[str], narrow: bool = False) -> dict:
     """The whole map, ready to draw.
 
     `names` is what to call each thing, `hubs` the ones drawn as large circles,
-    `order` which comes first, and `named` the things worth writing the name of.
+    `order` which comes first, `named` the things with a name of their own, and
+    `watched` the ones Box Beacon looks after, which get their names wherever they are.
     """
     if not joined.centre:
         return {"spots": [], "lines": [], "frame": [0, 0, 0, 0], "rings": [], "spokes": 0}
-    web = _Web(joined, names, hubs, order, named, narrow)
+    web = _Web(joined, names, hubs, order, named, watched, narrow)
     web.draw()
     web.name_them()
     look = web.look

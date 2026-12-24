@@ -1,106 +1,66 @@
 /*
-  Box Beacon wall screen - how it looks.
+  Box Beacon wall screen - what's different from the dashboard.
 
-  What it does: lays the wall screen out to fill a TV or spare screen without
-  scrolling: the bubble circle on the left, what needs attention and the last
-  24 hours on the right. Text is sized from the screen's height, so it can be
-  read from across a room. Same light theme and status colours as the dashboard.
+  What it does: the bar along the top, and making the front page fill a TV or
+  spare screen without scrolling. Everything else, the front page itself
+  included, is in front.css, which the dashboard uses too.
+
+  Sizes come from the height of the screen, so it can be read from across a
+  room: a screen 1080 high shows everything about a third larger than the
+  dashboard does.
   What uses it: app/static/wall.html.
-  What it needs: the Chakra Petch files, which app/wall.py serves next to it.
+  What it needs: front.css, loaded before it, and the Chakra Petch files, which
+  app/wall.py serves next to it.
 */
 @font-face { font-family: "Chakra Petch"; src: url("chakra-petch-400.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: "Chakra Petch"; src: url("chakra-petch-500.woff2") format("woff2"); font-weight: 500; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: "Chakra Petch"; src: url("chakra-petch-600.woff2") format("woff2"); font-weight: 600; font-display: swap; size-adjust: 104%; }
 @font-face { font-family: "Chakra Petch"; src: url("chakra-petch-700.woff2") format("woff2"); font-weight: 700; font-display: swap; size-adjust: 104%; }
-:root {
-  --page: #f4f6fa;
-  --card: #ffffff;
-  --text: #0e1a2b;
-  --soft: #4a5568;
-  --muted: #718096;
-  --line: #e3e8ef;
-  --navy: #0e1a2b;
-  --gold: #f5b400;
-  --ok: #28824c;
-  --warn: #f2b01e;
-  --crit: #cf3a34;
-  --purple: #5f3dc4;
-  --unknown: #6b7686;
-  --offline: #d3dae3;
-  /* One unit for everything, from the screen's height: 1080 high gives 10.8px. */
-  --u: clamp(7px, 1vh, 16px);
-  color-scheme: light;
-  font-family: "Chakra Petch", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* The one size everything follows. The width counts too, for a squarer screen or a panel in another page. */
+html { font-size: clamp(10px, min(1.95vh, 1.12vw), 48px); }
 html, body { margin: 0; height: 100%; background: var(--page); color: var(--text); }
-body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; cursor: none; line-height: 1.2; font-variant-numeric: tabular-nums; }
+body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; overflow: hidden; cursor: none; font-size: .875rem; line-height: 1.45; font-variant-numeric: tabular-nums; }
 
-.w-head { display: flex; align-items: center; gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.6) calc(var(--u) * 3); background: var(--navy); color: #fff; }
-.w-logo { width: calc(var(--u) * 4.4); height: calc(var(--u) * 4.4); }
-.w-head h1 { margin: 0; font-size: calc(var(--u) * 3); font-weight: 750; }
-.w-tag { color: #dce6f2; font-size: calc(var(--u) * 1.6); }
-.w-head .pill { margin-left: auto; font-size: calc(var(--u) * 2.2); padding: calc(var(--u) * 0.6) calc(var(--u) * 1.8); }
-.w-clock { font-size: calc(var(--u) * 3.4); font-weight: 700; min-width: 4.6ch; text-align: right; }
+/* Each has its own row, or the front page would move up into the note's while that's hidden. */
+.w-head { grid-row: 1; } .w-banner { grid-row: 2; } .w-main { grid-row: 3; } .w-foot { grid-row: 4; }
+/* The bar has the same purple as the dashboard's menu. */
+.w-head { display: flex; align-items: center; gap: .9rem; padding: .7rem 1.4rem; color: #fff; background: linear-gradient(to bottom right, var(--menu-dark), var(--menu-light)); }
+.w-logo { width: 2.2rem; height: 2.2rem; border-radius: .45rem; border: 1px solid rgba(255, 255, 255, .24); }
+.w-head h1 { margin: 0; font-size: 1.4rem; font-weight: 700; line-height: 1.2; }
+.w-tag { color: var(--menu-text); }
+.w-head .pill { margin-left: auto; font-size: 1.05rem; padding: .3rem .8rem .3rem .6rem; border-radius: .45rem; }
+.w-clock { font-size: 1.6rem; font-weight: 700; min-width: 4.6ch; text-align: right; line-height: 1.2; }
+.w-banner { margin: 0; padding: .6rem 1.4rem; background: #fdf3d9; color: #7a5300; font-size: .95rem; font-weight: 600; }
 
-.w-banner { margin: 0; padding: calc(var(--u) * 1.2) calc(var(--u) * 3); background: #fff4d6; color: #5c3d00; font-size: calc(var(--u) * 1.9); font-weight: 600; border-bottom: 1px solid #f1d27c; }
-
-.w-main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: calc(var(--u) * 2.4); padding: calc(var(--u) * 2.4) calc(var(--u) * 3); min-height: 0; }
+.w-main { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1.4rem 0; min-height: 0; }
 .w-main.stale { opacity: 0.55; }
-.w-circle { display: grid; place-items: center; min-height: 0; }
-.bubbles { height: 100%; max-height: calc(100vh - var(--u) * 20); width: auto; max-width: 100%; display: block; }
-.bubbles .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.6s ease-out infinite; }
+/* The two sides fill whatever height is left, and what needs attention comes first: wall.js leaves out what won't fit. */
+.over { flex: 1 1 0; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr); } .circle-box { order: 0; }
+.circle { min-height: 0; }
+.info > .box { flex: none; } .info > .changes-box { flex: 1 1 0; min-height: 0; overflow: hidden; } .info > .needs.fills { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.changes { min-height: 0; }
+.scroll { overflow: hidden; }
+.list-table { table-layout: fixed; } .list-table th:nth-child(2), .list-table td:nth-child(2) { width: 9rem; } .list-table th:nth-child(3), .list-table td:nth-child(3) { width: 6.5rem; }
+.c-name span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.more { margin: 0; padding: .6rem 1rem; border-top: 1px solid var(--hair); font-size: .8125rem; color: var(--muted); }
 
-.w-side { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: calc(var(--u) * 2); min-height: 0; }
-.w-box { background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--u) * 1.4); padding: calc(var(--u) * 1.8) calc(var(--u) * 2.2); min-height: 0; overflow: hidden; }
-.w-box h2 { margin: 0 0 calc(var(--u) * 1.2); font-size: calc(var(--u) * 2.2); display: flex; align-items: center; gap: calc(var(--u)); }
-.w-box h2 .pill { font-size: calc(var(--u) * 1.6); }
-
-.w-problems { list-style: none; margin: 0; padding: 0; }
-.w-problems li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: calc(var(--u) * 1.2); padding: calc(var(--u) * 0.9) 0; border-top: 1px solid var(--line); }
-.w-problems li:first-child { border-top: 0; }
-.w-problems .name { font-size: calc(var(--u) * 2.2); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.w-problems .kind { font-size: calc(var(--u) * 1.6); color: var(--muted); }
-.w-problems .when { font-size: calc(var(--u) * 2); font-weight: 700; white-space: nowrap; }
-.w-problems .more { display: block; color: var(--soft); font-size: calc(var(--u) * 1.7); padding-top: calc(var(--u) * 0.9); border-top: 1px solid var(--line); }
-.all-good { display: flex; align-items: center; gap: calc(var(--u) * 1.4); font-size: calc(var(--u) * 3); font-weight: 700; color: #1d6439; padding: calc(var(--u) * 2) 0; }
-
-.dot { width: calc(var(--u) * 3); height: calc(var(--u) * 3); border-radius: calc(var(--u) * 0.8); display: inline-flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 1.7); font-weight: 800; font-family: system-ui, sans-serif; } /* the typeface's own arrows are too small to see across a room */
-.pill { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.25em 0.75em; border-radius: 999px; font-weight: 700; white-space: nowrap; }
-.ok { background: var(--ok); color: #fff; }
-.warn { background: var(--warn); color: #0b0b0b; }
-.crit, .down { background: var(--crit); color: #fff; }
-.purple { background: var(--purple); color: #fff; }
-.unknown { background: var(--unknown); color: #fff; }
-.offline { background: var(--offline); color: #3a4556; }
-
-.area-row { display: grid; grid-template-columns: 9em minmax(0, 1fr) 8.5em; gap: calc(var(--u) * 1.2); align-items: center; font-size: calc(var(--u) * 1.8); padding: calc(var(--u) * 0.55) 0; }
-.area-now { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.area-row .pill { font-size: calc(var(--u) * 1.5); }
-.area-row small { color: var(--muted); font-size: calc(var(--u) * 1.4); }
-.slots { display: flex; gap: 2px; height: calc(var(--u) * 2); }
-.slots i { flex: 1; border-radius: 2px; background: #cbd5e1; }
-.slots i.ok { background: var(--ok); } .slots i.unknown { background: #6b7686; } .slots i.warn { background: var(--warn); }
-.slots i.crit, .slots i.down { background: var(--crit); } .slots i.purple { background: var(--purple); }
-
-.w-foot { display: flex; justify-content: space-between; gap: calc(var(--u) * 2); padding: calc(var(--u) * 1) calc(var(--u) * 3) calc(var(--u) * 1.4); color: var(--muted); font-size: calc(var(--u) * 1.5); }
+.w-foot { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 1.4rem .6rem; color: var(--muted); font-size: .78125rem; }
 
 .w-gone { grid-row: 2 / -1; display: grid; place-items: center; padding: 6vh 6vw; text-align: center; }
-.w-gone h2 { font-size: calc(var(--u) * 4); margin: 0 0 calc(var(--u) * 2); }
-.w-gone p { font-size: calc(var(--u) * 2.2); color: var(--soft); max-width: 60ch; margin: 0 auto calc(var(--u)); }
+.w-gone h2 { font-size: 2rem; margin: 0 0 1rem; }
+.w-gone p { font-size: 1.15rem; color: var(--muted); max-width: 60ch; margin: 0 auto .6rem; }
 
-@keyframes flash { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.4; } }
-@keyframes pulse { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.9); opacity: 0; } }
-.flash { animation: flash 1s infinite; }
-@media (prefers-reduced-motion: reduce) { .flash, .pulse { animation: none !important; } }
-
-/* A screen taller than it is wide (a tablet on its side, a phone): circle above, lists below. */
+/* A screen taller than it is wide (a tablet on its side, a phone): the circle above, the lists below, and it can be scrolled. */
 @media (orientation: portrait), (max-width: 760px) {
-  body { overflow: auto; cursor: auto; height: auto; }
-  html { height: auto; }
-  .w-main { grid-template-columns: 1fr; grid-template-rows: auto; }
-  .area-row { grid-template-columns: 6.5em minmax(0, 1fr) 6.5em; }
-  .bubbles { width: 100%; height: auto; max-height: none; }
+  html { font-size: clamp(14px, 2.1vw, 30px); height: auto; }
+  body { overflow: auto; cursor: auto; height: auto; display: block; }
+  .over { flex: none; grid-template: none / minmax(0, 1fr); } .circle { position: relative; top: 0; min-height: calc(100vw - 6rem); }
+  .info > .changes-box { flex: none; } .changes { flex: none; height: 11.25rem; }
+  .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem; } .tile { grid-column: span 2; padding: .7rem; } .tile:nth-child(n+4) { grid-column: span 3; }
   .w-tag { display: none; }
   .w-head { flex-wrap: wrap; }
-  .w-foot { flex-direction: column; }
+  .w-foot { flex-direction: column; gap: .2rem; padding-top: 1rem; }
 }

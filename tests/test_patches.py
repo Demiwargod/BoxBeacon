@@ -13,7 +13,7 @@ import pytest
 
 from agents.mac import boxbeacon_mac_agent as mac
 from agents.python import boxbeacon_agent as linux
-from app.device_types import sort_device
+from app.device_types import area_of, sort_device
 from app.firmware import ZYXEL, newest_for, zyxel_parts
 from app.joins import Joined
 from app.models import Check, Device, Status
@@ -49,7 +49,7 @@ def device(ident="agent:pc", name="PC", category="windows", info=None, updates=N
 
 def rows(patches, *devices, reports=None, now=NOW):
     """The page's lines for these devices."""
-    listed = [(d, sort_device(d, {}), "network" if d.category == "network" else "software" if d.category == "homeassistant" else "hardware") for d in devices]
+    listed = [(d, sort_device(d, {}), area_of(sort_device(d, {}).type)) for d in devices]
     return patches.rows(listed, reports or {}, now)
 
 
@@ -140,6 +140,18 @@ def test_cameras_cannot_say_so_a_person_looks(patches):
     patches.settings.looked_at(camera.id, True)
     now = time.time()
     assert rows(patches, camera, now=now)[0]["why"] == "ok" and rows(patches, camera, now=now + 100 * 86400)[0]["why"] == "unknown"  # it wears off
+
+
+def test_whatever_heading_its_under_a_person_looks(patches):
+    """Cameras are under CCTV and desk phones under Phones and tablets, and both still get updates. A smart plug isn't worth a line."""
+    found = rows(patches, *(device(f"watched:added:{n}", name, "service", {"Address": f"192.168.1.{n}"}, source="watched:added") for n, name in enumerate(("Yard camera", "Office NVR", "Desk phone", "Office printer", "Smart plug"), 20)))
+    assert {r["name"]: (r["kind"], r["area"]) for r in found} == {"Yard camera": ("Camera", "hardware"), "Office NVR": ("Recorder", "hardware"), "Desk phone": ("Desk phone", "hardware"), "Office printer": ("Printer", "hardware")}
+
+
+def test_a_printer_says_which_version_it_has(patches):
+    printer = device("watched:added:p", "Office printer", "service", {"Address": "192.168.1.30", "Firmware": "1.55"}, source="watched:added")
+    (row,) = rows(patches, printer)
+    assert (row["why"], row["now"], row["title"]) == ("unknown", "1.55", "It can't say if there's a newer version")
 
 
 # ------------------------------------------------------------------ skipping, through the web server

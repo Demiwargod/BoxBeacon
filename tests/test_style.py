@@ -14,7 +14,7 @@ from pathlib import Path
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("app.js", "pages.js", "network.js", "patches.js", "settings.js", "cloud.js")
+SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "new-devices.js", "network.js", "patches.js", "settings.js", "cloud.js")
 
 
 def read(name: str) -> str:
@@ -48,14 +48,14 @@ def test_every_picture_that_is_asked_for_is_drawn():
 
 def test_the_circle_the_pages_and_the_wall_agree_on_the_status_colours():
     colours = dict(re.findall(r'(\w+): "(#[0-9a-f]{6})"', re.search(r"const COLOUR = \{.*?\};", read("circle.js"), re.S)[0]))
-    page = dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", read("style.css")))
+    page = dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", read("front.css")))
     for stage in ("ok", "warn", "crit", "purple", "unknown", "offline"):
         assert colours[stage] == page[stage], stage
     assert colours["down"] == page["crit"]
 
 
 def test_status_labels_are_easy_to_read():
-    css, checked = read("style.css"), 0
+    css, checked = read("front.css"), 0
     for names, back, ink in re.findall(r"((?:\.pill\.\w+(?:, )?)+) \{ background: (#[0-9a-f]{6}); color: (#[0-9a-f]{6});", css):
         assert contrast(back, ink) >= 4.5, names
         checked += 1
@@ -65,9 +65,9 @@ def test_status_labels_are_easy_to_read():
 
 
 def test_the_menus_words_show_up_on_its_purple_and_the_logo_stays_blue():
-    css = read("style.css")
-    menu = dict(re.findall(r"--menu-(\w+): (#[0-9a-f]{6});", css))
-    assert "linear-gradient(to bottom right, var(--menu-dark), var(--menu-light))" in css
+    menu = dict(re.findall(r"--menu-(\w+): (#[0-9a-f]{6});", read("front.css")))
+    for name in ("style.css", "wall.css"):  # the wall screen's bar matches the menu
+        assert "var(--menu-dark), var(--menu-light))" in read(name), name
     # The lightest corner is where pale words are hardest to read.
     assert brightness(menu["dark"]) < brightness(menu["light"]) and contrast(menu["light"], menu["text"]) >= 7
     assert read("logo.svg").count('<rect width="64" height="64" rx="14" fill="#0E1A2B"/>') == 1
@@ -97,7 +97,7 @@ def test_every_entry_in_the_menu_opens_a_page():
 
 def test_the_menu_folds_every_area_the_same_way():
     script, css = read("app.js"), read("style.css")
-    assert "state.areas.map((a) => group(" in script and 'group("cloud"' in script  # areas and Cloud are made by the same few lines
+    assert "listed.map((a) => group(" in script and 'group("cloud"' in script  # areas and Cloud are made by the same few lines
     assert 'class="tabs"' not in script  # an area's types are in the menu, and only there
     # Folded away has to mean out of reach too, or the keyboard would stop at things nobody can see.
     folded = re.search(r"^\.under \{(.*?)\}", css, re.M)[1]
@@ -128,7 +128,35 @@ def test_nothing_comes_from_the_internet():
     for name in re.findall(r'(?:src|href)="(/static/[^"]+)"', page):
         assert (STATIC / name.removeprefix("/static/")).exists(), name
     assert not re.search(r'(?:src|href)="https?://', page) and "@import" not in read("style.css")
-    assert not re.search(r"url\(\"?https?://", read("style.css") + read("wall.css"))
+    assert not re.search(r"url\(\"?https?://", read("style.css") + read("front.css") + read("network.css") + read("wall.css"))
+
+
+def test_every_script_is_on_the_page_and_in_these_tests():
+    """A script that isn't in the list above wouldn't be checked by anything here."""
+    page = re.findall(r'<script src="/static/([^"]+)"', read("index.html"))
+    assert page == ["circle.js", *SCRIPTS]
+
+
+def test_the_overview_and_the_wall_screen_are_drawn_by_the_same_code():
+    """They have to look the same, so neither may draw the boxes, the circle's place or the lists for itself."""
+    assert "frontPage(" in read("app.js") and "frontPage(" in read("wall.js")
+    for name in ("app.js", "wall.js"):
+        assert 'class="tile' not in read(name) and 'class="over' not in read(name), name
+    for page, sheet in (("index.html", "front.css"), ("wall.html", "front.css")):
+        assert sheet in read(page), page
+    for sheet in ("style.css", "wall.css"):
+        assert not re.search(r"^\.(tile|pill|dot|areas) \{", read(sheet), re.M), sheet
+
+
+def test_the_coloured_square_in_every_box_can_be_seen():
+    """A square without its class has no size."""
+    for name in SCRIPTS:
+        assert not re.search(r'<span class="k"><i (?!class="sq)', read(name)), name
+
+
+def test_the_shared_front_page_never_writes_a_style():
+    """The wall screen's safety rules refuse styles written into the page, so they would be missing there."""
+    assert "style=" not in read("front.js") and "style=" not in read("wall.js") and "style=" not in read("wall.html")
 
 
 def test_every_page_says_who_makes_it():
@@ -139,3 +167,12 @@ def test_the_menus_spacer_cannot_hide_the_bubbles():
     # The coloured part of every bubble has the class "fill" too, so a rule for the menu's must say it means the menu's.
     assert 'class="fill"' in read("circle.js") or "fill" in read("circle.js")
     assert not re.search(r"(^|[},\s])\.fill\s*\{", read("style.css").replace("#menu .fill", ""))
+
+
+def test_every_type_has_a_word_for_just_one_of_it():
+    """The lists say "Smart switch" beside each one, so a plural that needs more than its s taking off has to be written out."""
+    script = read("front.js")
+    written_out = dict(re.findall(r'"?([A-Z][\w ]+)"?: "([^"]+)"', re.search(r"const ONE_OF = \{(.*?)\}", script)[1]))
+    for label, _, _ in TYPES.values():
+        one = written_out.get(label) or re.sub(r"s$", "", label)
+        assert not re.search(r"(che|xe|sse|ie)$", one) and " and " not in one, f"{label} would be shown as {one}"

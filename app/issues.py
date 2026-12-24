@@ -384,6 +384,11 @@ class Issues:
         return {name: issue[name] for name in ("id", "device_id", "device_name", "area", "check_name", "detail", "level",
                                                "status", "opened", "crit_since", "closed", "closed_by", "owner", "returned")}
 
+    def at_the_time(self, device_id: str, start: float, end: float) -> int | None:
+        """The number of the issue there was about a device between two times, or None. Short problems never become one."""
+        row = self.db.execute("SELECT id FROM issues WHERE device_id = ? AND opened <= ? AND (closed IS NULL OR closed >= ?) ORDER BY id DESC LIMIT 1", (device_id, end, start)).fetchone()
+        return row[0] if row else None
+
     def one(self, issue_id: int, now: float | None = None) -> dict:
         """One issue with its whole story, and when the same thing was seen before."""
         issue, now = self.find(issue_id), now or time.time()

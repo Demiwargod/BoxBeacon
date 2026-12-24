@@ -9,6 +9,7 @@ user). System info on QTS needs an administrator account.
 from __future__ import annotations
 
 import asyncio
+import re
 
 from qnapstats import QNAPStats
 
@@ -24,6 +25,7 @@ class QNAPCollector(Collector):
 
     def __init__(self, conf: dict, cfg: dict):
         super().__init__(conf, cfg)
+        self.host = str(conf["host"])
         use_ssl = conf.get("ssl", True)
         port = int(conf.get("port", 443 if use_ssl else 8080))
         host = f"{'https' if use_ssl else 'http'}://{conf['host']}"
@@ -119,9 +121,12 @@ class QNAPCollector(Collector):
         fw = system.get("firmware", {})
         dev.updates = [{"name": "Firmware", "new": str(data["firmware_update"]), "now": str(fw.get("version") or "")}] if data["firmware_update"] else []
         sysinfo = system.get("system", {})
+        # A NAS often has two or more network sockets. Knowing all their addresses is how the Map can tell they're one machine.
+        dev.macs = [str(socket.get("mac")) for socket in (system.get("nics") or {}).values() if socket.get("mac")]
         dev.info = {
             k: str(v) for k, v in {
                 "Model": sysinfo.get("model"),
+                "IP" if re.fullmatch(r"[\d.]+", self.host) else "Address": self.host,
                 "Name": sysinfo.get("name"),
                 "Firmware": f"{fw.get('version', '')} build {fw.get('build', '')}".strip(),
                 "Uptime": f"{up.get('days', 0)}d {up.get('hours', 0)}h" if up else None,

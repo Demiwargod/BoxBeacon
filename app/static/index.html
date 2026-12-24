@@ -3,13 +3,14 @@
   Box Beacon dashboard - the page you see after signing in.
 
   What it does: holds the menu down the side, the space for the open page, and
-  one window for forms. app.js fills in the menu and the everyday pages,
-  pages.js the pages for dealing with problems, network.js the Switches and Map
-  pages, patches.js the Updates page, settings.js the Settings pages, and
-  cloud.js the Cloud pages.
+  one window for forms. front.js draws the front page, app.js the menu and the
+  everyday pages, events.js the box that explains an event, connected.js what's
+  connected to a device and the containers on it, pages.js the pages for dealing with problems, new-devices.js the New
+  devices page, network.js the Switches and Map pages, patches.js the Updates
+  page, settings.js the Settings pages, and cloud.js the Cloud pages.
   What uses it: the web server sends it for "/" (app/main.py).
-  What it needs: /static/style.css, /static/network.css, /static/logo.svg, and
-  the scripts at the end, in this order.
+  What it needs: /static/front.css, /static/style.css, /static/network.css,
+  /static/logo.svg, and the scripts at the end, in this order.
 -->
 <html lang="en">
 <head>
@@ -23,6 +24,7 @@
   <link rel="preload" href="/static/fonts/chakra-petch-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/chakra-petch-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/chakra-petch-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/front.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/network.css">
 </head>
@@ -43,8 +45,12 @@
   <p class="said" id="said" role="status" hidden></p>
 
   <script src="/static/circle.js"></script>
+  <script src="/static/front.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/events.js"></script>
+  <script src="/static/connected.js"></script>
   <script src="/static/pages.js"></script>
+  <script src="/static/new-devices.js"></script>
   <script src="/static/network.js"></script>
   <script src="/static/patches.js"></script>
   <script src="/static/settings.js"></script>

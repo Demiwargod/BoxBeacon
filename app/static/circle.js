@@ -130,15 +130,16 @@ const fit = (r, chars, most) => Math.max(6, Math.min(most, (1.75 * r) / (0.62 * 
 
 /**
  * The circle itself, as SVG. Used by the dashboard and the wall screen.
- *   idOf(d)      what keeps each bubble in its own place
+ *   idOf(d)      which device it is, for when it's pressed
+ *   spotOf(d)    what keeps each bubble in its own place: the same on the dashboard and the wall screen, so both circles match
  *   dimmed(d)    true to fade a bubble (filtered out)
  *   describe(d)  extra words for the bubble's tooltip
  *   buttons      true when bubbles can be pressed to open the device
  *   chosen       the id of a device to put a ring round (the one being looked at)
  */
-function drawCircle(devices, { idOf, dimmed = () => false, describe = () => "", buttons = false, chosen = "" }) {
+function drawCircle(devices, { idOf, spotOf = idOf, dimmed = () => false, describe = () => "", buttons = false, chosen = "" }) {
   const R = 250;
-  const { placed } = layout(devices, R, idOf);
+  const { placed } = layout(devices, R, spotOf);
   const parts = [];
   for (const { d, r, x, y } of placed) {
     const colour = COLOUR[d.stage] || COLOUR.unknown;

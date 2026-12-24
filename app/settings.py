@@ -61,8 +61,9 @@ DEFAULTS = {
         "ignore": ["sensor.*_firmware"],  # entity patterns to leave out of the count
     },
     "agent_updates": True,  # Settings → Agents: agents that can update themselves do (app/agent_updates.py)
-    # Settings → Device types: a type chosen for a device (device id -> type), and your own rules.
-    "device_types": {"assign": {}, "rules": [], "short": {}},
+    # Settings → Device types: a type chosen for a device (device id -> type), your own rules, short names, and which
+    # model a 3D printer is, where a person has chosen it from the list. "looked_again" is rename_old_types()'s note to itself.
+    "device_types": {"assign": {}, "rules": [], "short": {}, "model": {}, "looked_again": False},
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
     "wall": {"enabled": False, "secret": "", "frame_from": []},
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
@@ -86,7 +87,7 @@ DEFAULTS = {
     "patches": {"skipped": {}, "looked": {}},
     "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
 }
-MAX_CHECKS = 200
+MAX_CHECKS = 500
 MAX_SWITCHES = 100
 SNMP_NAME = re.compile(r"^[!-~]{1,32}$")  # letters, numbers and signs, without spaces
 EASY_TO_READ = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0 and O, or 1, l and I
@@ -209,6 +210,16 @@ class Settings:
         for rule in types["rules"]:
             if rule.get("type") == "smarthome":
                 rule["type"] = "automation"
+        if not types["looked_again"]:
+            # Up to 2.2, something added from New devices that wasn't recognised was put in Other for good. Many are
+            # recognised now, such as 3D printers, so those are sorted by themselves again. Done once: anything put in Other since was meant.
+            types["assign"] = {dev: t for dev, t in types["assign"].items() if not (t == "other" and dev.startswith("watched:added:"))}
+            types["looked_again"] = True
+            # CCTV, phones and tablets were part of Hardware then, and smart devices were in Other. Downtime that was planned for those still covers them.
+            now_apart = {"hardware": ("cctv", "phones"), "other": ("iot",)}
+            for window in self.values["maintenance"]["windows"]:
+                areas = {t["id"] for t in window["targets"] if t["kind"] == "area"}
+                window["targets"] += [{"kind": "area", "id": new} for old in sorted(areas) for new in now_apart.get(old, ()) if new not in areas]
 
     def save(self) -> None:
         """Write the settings to disk. They hold passwords, so only Box Beacon may read the file."""
@@ -348,6 +359,17 @@ class Settings:
             short[str(device_id)[:200]] = check_short(text)
         self.save()
 
+    def set_model(self, device_id: str, model: str | None, known: set[str]) -> None:
+        """Say which model a 3D printer is, from the list, or "" to go by its name."""
+        chosen = self.values["device_types"]["model"]
+        if model in (None, "", "auto"):
+            chosen.pop(device_id, None)
+        elif model in known:
+            chosen[str(device_id)[:200]] = model
+        else:
+            raise ValueError("Choose one of the models in the list.")
+        self.save()
+
     def add_type_rule(self, field: str, value: str, type_key: str, fields: dict, types: dict, limit: int) -> None:
         """Add one of your own rules, e.g. name contains "cam" goes in Cameras."""
         value = str(value or "").strip()
@@ -355,7 +377,7 @@ class Settings:
         if field not in fields:
             raise ValueError("Choose what the rule looks at: the name or the address.")
         if not 1 <= len(value) <= 60:
-            raise ValueError("Type 1 to 60 characters for the rule to look for, e.g. cam or 192.168.20.")
+            raise ValueError("Type 1 to 60 characters for the rule to look for, e.g. cam or 192.168.2.")
         if type_key not in types:
             raise ValueError("Choose the type these devices go in.")
         if len(rules) >= limit:
@@ -619,8 +641,8 @@ class Settings:
         self.values["scan"] = {"auto": bool(auto), "networks": check_networks(networks)}
         self.save()
 
-    def add_check(self, name: str, how: str, host: str, port=None, url: str = "") -> dict:
-        """Watch something with nothing installed on it: does it answer, is a port open, or does its web page load."""
+    def _new_check(self, name: str, how: str, host: str, port=None, url: str = "", mac: str = "") -> dict:
+        """Check what was typed about something to watch, and make the entry for it. Nothing is saved yet."""
         name, host, url = str(name or "").strip(), str(host or "").strip(), str(url or "").strip()
         checks = self.values["watch"]["checks"]
         if not 1 <= len(name) <= 60 or re.search(r"[\x00-\x1f<>]", name):
@@ -642,9 +664,60 @@ class Settings:
             check["port"] = int(port)
         elif how not in ("ping", "web"):
             raise ValueError("Choose how to check it: is it answering, its web page, or a port.")
-        checks.append(check)
+        return {**check, "mac": mac} if mac else check
+
+    def add_check(self, name: str, how: str, host: str, port=None, url: str = "", mac: str = "") -> dict:
+        """Watch something with nothing installed on it: does it answer, is a port open, or does its web page load."""
+        check = self._new_check(name, how, host, port, url, mac)
+        self.values["watch"]["checks"].append(check)
         self.save()
         return check
+
+    def add_checks(self, items: list[dict], id_of) -> list[dict]:
+        """Watch several things at once, each {"name", "host", "mac", "type"}. A name that's taken gets a number.
+
+        `id_of(check id)` is the device id each will have, to keep the type chosen for it.
+        """
+        checks, added = self.values["watch"]["checks"], []
+        for item in items:
+            name = re.sub(r"[\x00-\x1f<>]", "", str(item["name"])).strip()[:55] or item["host"]
+            taken, number = {c["name"].casefold() for c in checks}, 2
+            free = name
+            while free.casefold() in taken:
+                free, number = f"{name} {number}", number + 1
+            added.append(self._new_check(free, "ping", item["host"], mac=item.get("mac", "")))
+            checks.append(added[-1])
+            if item["type"] != "other":
+                self.values["device_types"]["assign"][id_of(added[-1]["id"])] = item["type"]
+        self.save()
+        return added
+
+    def follow(self, where_now, mac_at) -> list[str]:
+        """Keep up with things whose address has changed, and return the names of any that moved.
+
+        Networks hand out addresses, and now and then a device gets a different one. Its hardware
+        address never changes, so that's how it's found again. `where_now(hardware address, address)`
+        is the address it has now, and `mac_at(address)` is the hardware address at one.
+        """
+        moved, changed = [], False
+        for check in self.values["watch"]["checks"]:
+            address = check.get("host") or urlsplit(check["url"]).hostname or ""
+            if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", address):
+                continue  # a name looks after itself
+            if not check.get("mac"):
+                if mac := mac_at(address):
+                    check["mac"], changed = mac, True
+                continue
+            now = where_now(check["mac"], address)
+            if now != address:
+                if "host" in check:
+                    check["host"] = now
+                else:
+                    check["url"] = check["url"].replace(address, now, 1)
+                moved.append(check["name"])
+        if moved or changed:
+            self.save()
+        return moved
 
     def remove_check(self, name: str) -> bool:
         """Stop watching something added this way. True if it was there."""
@@ -652,6 +725,18 @@ class Settings:
         kept = [c for c in checks if c["name"] != name]
         gone = len(kept) != len(checks)
         checks[:] = kept
+        if gone:
+            self.save()
+        return gone
+
+    def remove_checks(self, devices: set[str], id_of) -> list[str]:
+        """Stop watching several things, given their device ids. Returns the ones that were there."""
+        watch, types = self.values["watch"], self.values["device_types"]
+        gone = [id_of(check["id"]) for check in watch["checks"] if id_of(check["id"]) in devices]
+        watch["checks"][:] = [check for check in watch["checks"] if id_of(check["id"]) not in devices]
+        for device_id in gone:
+            for chosen in ("assign", "short", "model"):
+                types[chosen].pop(device_id, None)
         if gone:
             self.save()
         return gone

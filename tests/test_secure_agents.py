@@ -46,7 +46,7 @@ def ready(tmp_path) -> SecureAgents:
     """Secure agents, set up, with an address saved."""
     agents = SecureAgents(tmp_path)
     agents.set_up()
-    agents.set_address("192.168.10.117:8090")
+    agents.set_address("192.168.1.117:8090")
     return agents
 
 
@@ -100,7 +100,7 @@ def test_one_time_code_works_once(tmp_path):
     _, csr = pc_key_and_request()
     answer = agents.enrol(code, csr, "OFFICE-PC")
     assert answer["name"] == "Office PC"
-    assert answer["report_url"] == "https://192.168.10.117:8443"
+    assert answer["report_url"] == "https://192.168.1.117:8443"
     assert fingerprint_like_windows(answer["ca_certificate"]) == answer["fingerprint"] == agents.state["fingerprint"]
     cert = x509.load_pem_x509_certificate(answer["certificate"].encode())
     assert cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == pc["id"]  # Box Beacon names it
@@ -145,8 +145,8 @@ def test_adding_a_pc_needs_set_up_and_an_address(tmp_path):
         agents.add_pc("PC")
     with pytest.raises(AgentError, match="isn't an address"):
         agents.set_address("http://bad address")
-    agents.set_address("http://192.168.10.117:8090/")
-    assert agents.state["address"] == "192.168.10.117:8090"
+    agents.set_address("http://192.168.1.117:8090/")
+    assert agents.state["address"] == "192.168.1.117:8090"
     agents.add_pc("PC")
     with pytest.raises(AgentError, match="already a PC called"):
         agents.add_pc("pc")
@@ -157,7 +157,7 @@ def test_install_line_has_everything_filled_in(tmp_path):
     _, code = agents.add_pc("Office PC")
     line = agents.install_line(code)
     assert f"$c='{code}'" in line
-    assert "http://192.168.10.117:8090/api/enrol/windows" in line
+    assert "http://192.168.1.117:8090/api/enrol/windows" in line
     assert f"-Fingerprint '{agents.state['fingerprint']}'" in line
     assert '"$env:TEMP\\boxbeacon-agent.ps1"' in line  # quoted: the temp folder can have spaces
 
@@ -226,7 +226,7 @@ def test_renewed_certificate_replaces_the_old_one(tmp_path):
 def test_pcs_come_back_by_themselves_after_a_restore(tmp_path):
     old = SecureAgents(tmp_path / "old")
     code = old.set_up()
-    old.set_address("192.168.10.117:8090")
+    old.set_address("192.168.1.117:8090")
     pc_id, _, cert = enrolled(old)
     rebuilt = SecureAgents(tmp_path / "new")
     rebuilt.restore(code)

@@ -8,9 +8,9 @@ Produced by Demi War Gods Software.</p>
 
 <p align="center"><a href="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml"><img src="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml/badge.svg" alt="Tests"></a></p>
 
-![Box Beacon overview: what needs attention, a circle of every device, and the last 24 hours for each area](docs/overview.png)
+![Box Beacon overview: a circle of every device, what needs attention, and the last 24 hours for each area](docs/overview.png)
 
-Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Home Assistant, Windows PCs, Macs, and what you keep in Azure and AWS. Every device is sorted into an area (Network, Hardware, Internet, Software, Other) and a type (switches, storage, cameras…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
+Box Beacon watches your switches, access points, Raspberry Pis, Docker containers, QNAP storage, Home Assistant, Windows PCs, Macs, printers, cameras, smart plugs, and what you keep in Azure and AWS. It finds what's on your network and works out what each thing is by itself. Every device is sorted into an area (Network, Hardware, CCTV, IoT…) and a type (switches, printers, smart plugs…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
 
 | One device, with its graph | On a phone |
 |---|---|
@@ -44,13 +44,15 @@ Box Beacon watches your switches, access points, Raspberry Pis, QNAP storage, Ho
 |---|---|---|
 | **Network** | UniFi Network (API key or local account) | Every gateway, switch and access point: online or offline, CPU, memory, firmware updates, clients, and internet health and latency |
 | **Switches** of nearly any make | SNMP, for looking only. Box Beacon finds them | Every port: what's plugged in, speed, traffic, errors and power (PoE). CPU, memory, and whether there's newer firmware for the models it knows |
-| **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, updates waiting, failed services, unhealthy Docker containers |
+| **Raspberry Pi** | Box Beacon agent | CPU, memory, temperature, disk space, under-voltage and throttling, reboot needed, updates waiting, failed services |
+| **Docker containers** | The Raspberry Pi and Linux agent | Every container on each machine: running, stopped, unhealthy or stuck restarting, since when, and how it's reached |
 | **QNAP** | QNAP's own web interface (nothing to install) | System health, CPU, memory, temperature, free space on each volume, disk health and temperature, fan alerts, firmware updates |
 | **Home Assistant** | Home Assistant API | Errors in the log (with the messages), unavailable devices, waiting updates for Core, OS and add-ons |
 | **Windows** | Secure Windows agent, added in Settings (encrypted, a certificate for each PC) | CPU load and temperature, memory, graphics card load, disk space, drive health, wear and temperature, battery health, network adapters, updates and restarts waiting |
 | **Mac** | Mac agent, added in New devices (encrypted, a certificate for each Mac) | CPU, memory, disk space and health, battery health, network, updates waiting, time since start-up |
 | **Linux** | Box Beacon agent | The same as a Pi, without the Pi-only power checks |
-| **Anything else** | Built in | Ping, port or web-page checks: printers, cameras, recorders, iPads, DNS, web apps |
+| **Printers** | Built in, nothing to set up | Ready, printing or stopped, paper jams and empty trays, and how full each toner or ink is |
+| **Anything else** | Built in | Ping, port or web-page checks: cameras, recorders, 3D printers, smart plugs, doorbells, alarms, iPads, DNS, web apps |
 | **Websites** | Built in | When each website's certificate runs out |
 | **Azure and AWS** | Read-only keys, added in Settings | How much is in each storage account and S3 bucket, and what the account costs |
 
@@ -62,9 +64,9 @@ Each device gets a list of checks, and shows the worst one:
 | ! Amber | Worth a look soon |
 | ✕ Red | Needs attention now |
 | ? Grey | No data yet |
-| ○ Light grey | Offline: a PC, laptop, phone or tablet that's switched off or away |
+| ○ Light grey | Offline: a PC, phone, smart plug or something else that's switched off or away |
 
-When something stops answering, or stops reporting for 5 minutes, what happens depends on what it is. Servers, Pis, storage, network kit and everything else that should always be on flash red. PCs, laptops, phones and tablets just go grey, because people switch them off. Every change is listed under **Recent changes**.
+When something stops answering, or stops reporting for 5 minutes, what happens depends on what it is. Servers, Pis, storage, network kit, cameras, alarms and everything else that should always be on flash red. Things people switch off just go grey: PCs, laptops, phones, tablets, 3D printers, smart plugs, lights and TVs. Every change is listed under **Recent changes**.
 
 ## What you need
 
@@ -121,7 +123,7 @@ unifi:
 
 Prefer a username and password? Use a **local**, read-only UniFi account (not your Ubiquiti cloud login) with `username` and `password` instead of `api_key`. This also adds **Internet**, with your connection status and speed test results.
 
-UniFi also tells Box Beacon which switch or access point everything is connected to. Together with your [switches](#switches), that makes the [Map](#the-map-and-your-switches). The link is shown as **Connected through** on each device's page, where you can choose another.
+UniFi also tells Box Beacon which switch or access point everything is connected to. Together with your [switches](#switches), that makes the [Map](#the-map-and-your-switches). It says which networks you have as well, so [New devices](#finding-whats-on-your-network) can offer to look at all of them. The link is shown as **Connected through** on each device's page, where you can choose another.
 
 ### Switches
 
@@ -212,6 +214,22 @@ To see exactly what the agent reports, without sending anything:
 sudo /opt/boxbeacon-agent/venv/bin/python /opt/boxbeacon-agent/boxbeacon_agent.py --print
 ```
 
+### Docker containers
+
+Any Raspberry Pi or Linux machine with the agent lists its containers, much as a host lists its virtual machines. There's nothing to set up. Find them under **Software → Containers**, on the **Containers** tab of the machine's own page, and round the machine on the Map.
+
+![The Containers page: each machine, and the containers on it with their status, ports and how long they've been that way](docs/containers.png)
+
+- A container that's unhealthy is amber, and one that keeps restarting is red. The problem shows on its machine, so you get one alert and not two.
+- One that has stopped is grey. A backup job that runs and finishes is supposed to stop.
+- Containers aren't counted as devices.
+- The agent sends each container's name, image, state, ports and address on your network. It never sends its settings, labels or the command it runs, because people keep passwords in those.
+- Using the agent in Docker? It needs the `docker.sock` line in `docker-compose.yml`.
+
+Machines need agent 2.3.0. Agents from 2.0.0 onwards update themselves.
+
+Containers are part of the free edition.
+
 ### Windows PCs
 
 Windows PCs are added in **Settings → Agents**, or from **New devices**. Each PC gets its own certificate, and its reports travel encrypted, straight to your Box Beacon. Box Beacon only accepts reports from PCs you have added, and a PC only sends to your Box Beacon.
@@ -301,15 +319,35 @@ Agents updating themselves is part of the free edition.
 
 ### Finding what's on your network
 
-**New devices** looks at your network and lists everything that answers and isn't watched yet, with its maker and a best guess at what it is.
+**New devices** looks at your network and lists everything that answers and isn't watched yet, under the same headings as the menu. Things of the same sort from the same maker are one line, such as **Meross smart plugs**, which opens to show each of them.
 
-1. Type the network to look at, for example `192.168.1.0/24`, and press **Save and scan**. It takes a minute or two. Tick **Look again every hour** to be shown anything new.
-2. Press **Add** beside something to be taken through it: a line to paste for a PC, Mac or Pi, or a simple check (does it answer, does its web page load, is a port open) for a printer, camera or anything else.
-3. Press **Ignore** for things you know about and don't want to watch.
+![New devices: printers, phones, cameras and smart plugs in groups, each with Add all and Ignore all](docs/new-devices.png)
 
-It knocks on each address and sees what answers. Nothing is sent to the devices and nothing on them is changed. Only scan a network you look after.
+1. Check the networks to look at. The first time, they're filled in with the ones UniFi knows, or a guess. For several, put a comma between them: `192.168.1.0/24, 192.168.2.0/24`. Press **Save and scan**. Each network takes a minute or two. Leave **Look again every hour** ticked to be shown anything new.
+2. Press **Add all** to watch a whole group, or **Add** for just one. They keep the name, type and address in the list. A PC, Mac or Pi has to be added one at a time, because it needs a line pasted on it.
+3. Press **Ignore** or **Ignore all** for things you don't want to watch.
+
+If UniFi knows about a network that isn't being looked at, there's a line at the top with a **Look there too** button.
+
+**How does it know what things are?** From each one's name, from what UniFi calls it, and from who made it. The first half of a hardware (MAC) address belongs to the maker, and the full public list of more than 30,000 makers comes with Box Beacon. So it works without the internet, and no website is told what you have. Printers are also asked their make and model. Anything it can't name is called after what it is, such as *Hikvision camera 0c:22*.
+
+**If something's address changes**, Box Beacon goes on watching it at the new one, going by its hardware address. A NAS with several network sockets is one line, not several.
+
+It knocks on each address and sees what answers. Nothing on your devices is changed. Only scan networks you look after.
 
 Finding and adding devices is part of the free edition.
+
+### Printers
+
+Add a printer from **New devices**, on Wi-Fi or a cable. Box Beacon then asks it about itself every ten minutes, in the same way a phone does when it prints (IPP), which nearly every network printer made since 2010 answers. There's nothing to set up, and nothing is ever printed.
+
+Its page shows how full each toner or ink is, with a graph. It's amber when one is nearly out, and red when nobody can print until someone goes to it: a paper jam, an empty tray or an open cover. While it's stopped, it's asked every minute, so it goes green soon after it's put right.
+
+A printer you already watch only needs the type **Printers**, in **Settings → Device types**.
+
+**3D printers** have a type of their own. Their make and model come from their name when it says so, such as *Creality K1C*. If not, choose it from the list on the printer's own page: it has more than 350 models from 11 makes.
+
+Printers and 3D printers are part of the free edition.
 
 ### Anything else
 
@@ -323,7 +361,7 @@ ping:
     - { name: Recorder web page, url: "http://192.168.1.70", category: network }  # web check
 ```
 
-Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *UPS* or *NAS* goes to that type, and anything it can't place goes to **Other**. To be sure, choose the type in **Settings → Device types** (see [Device types](#device-types)). The older `category` setting (`pi`, `qnap`, `homeassistant`, `windows`, `linux`) still works as a hint.
+Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *plug*, *alarm* or *NAS* goes to that type, and anything it can't place goes to **Other**. To be sure, choose the type in **Settings → Device types** (see [Device types](#device-types)). The older `category` setting (`pi`, `qnap`, `homeassistant`, `windows`, `linux`) still works as a hint.
 
 ## Using the dashboard
 
@@ -332,24 +370,50 @@ The menu down the left has the **Overview**, the [**Map**](#the-map-and-your-swi
 | Area | Types inside it |
 |---|---|
 | Network | Routers, Firewalls, Switches, Wi-Fi |
-| Hardware | Storage, Computers, Servers, Cameras, Recorders, UPS, Mobiles, Desk phones, Printers |
+| Hardware | Storage, Computers, Servers, Printers, 3D printers, UPS |
+| Phones and tablets | Phones, Tablets, Desk phones |
+| CCTV | Cameras, Recorders |
+| IoT | Smart plugs, Smart switches, Lights, Doorbells, Alarms, Heating, Energy, Speakers, TVs and screens, Smart hubs, Appliances, Other smart devices |
 | Internet | Connection, Websites |
-| Software | Automation, Apps, Backups |
+| Software | Automation, Apps, Backups, [Containers](#docker-containers) |
 | Other | Anything Box Beacon couldn't place |
+
+Only the ones you have are shown.
 
 **The Overview** shows:
 
-- **Five numbers**: down, critical, warnings, OK and offline. Press one to see only those.
-- **Needs attention**: down first, then the longest-waiting, with what's wrong and for how long.
-- **The circle**: a bubble for every device. Bubbles stay in the same place each time, so you learn where things are.
+- **Five numbers** along the top: down, critical, warnings, OK and offline. Press one to see only those.
+- **The circle**, on the left: a bubble for every device. Bubbles stay in the same place each time, so you learn where things are.
+- **Needs attention**, on the right: down first, then the longest-waiting, with what's wrong and for how long.
 - **Last 24 hours**: a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK.
-- **Recent changes**.
+- **Recent changes**. Press one to see [what it means](#what-an-event-means).
 
-**An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem.
+The [wall screen](#wall-screen) has the same layout.
 
-**A device's page** opens when you press it anywhere. It has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone.
+**An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem. Under **IoT**, things of the same sort that are all fine share one line, which you press to open. An admin can stop watching a whole group from there.
 
-**How long a problem has lasted** changes its bubble:
+**A device's page** opens when you press it anywhere. It has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone. Some devices have tabs under their name:
+
+- **Connected devices**, on a switch, access point or anything else with something behind it: what's connected, with its port, address, hardware address and speed. Press one with more behind it to go on from there.
+- **Containers**, on a machine with Docker.
+- **Running on it**, for virtual machines and programs you watch by themselves, such as a web page.
+
+### What an event means
+
+"Connection – Getting ready" is hard to do much with. Press any line under **Recent changes**, or **Errors and events** on a device's page, and a box opens with:
+
+- what it means in plain words, and what to do about it;
+- which device it was, and where that's plugged in;
+- when it started, how long it lasted, and how often it has happened lately;
+- what else went wrong within three minutes of it, and what that suggests. If the switch it's plugged into failed as well, start there. If nothing else did, it's most likely the device itself, its power or its cable.
+
+![Pressing an event: what it means, what to do, how long it lasted, how often, and what else happened then](docs/event.png)
+
+An issue has the same **What it means** at the top. This is part of the free edition.
+
+### How long a problem has lasted
+
+The longer a problem lasts, the more its bubble stands out:
 
 | Stage | Looks like |
 |---|---|
@@ -361,9 +425,9 @@ The menu down the left has the **Overview**, the [**Map**](#the-map-and-your-swi
 | ↓ Down | Flashing red, twice the size, moved to the middle of the circle. It goes back to its own place when it comes back. |
 | ○ Offline | Light grey, normal size, in its own place |
 
-A device is **down** when it can't be reached at all (not answering, or its agent has stopped reporting). If it's a PC, laptop, phone or tablet it is **offline** instead: it isn't listed under Needs attention, doesn't count against the 24-hour bars, and its page keeps the last readings it sent. A problem it had before it was switched off, such as a full disk, is still there when it comes back.
+A device is **down** when it can't be reached at all (not answering, or its agent has stopped reporting). If it's something people switch off, it is **offline** instead: it isn't listed under Needs attention, doesn't count against the 24-hour bars, and its page keeps the last readings it sent. A problem it had before it was switched off, such as a full disk, is still there when it comes back.
 
-**Which is which** goes by [device type](#device-types): **Computers** and **Mobiles** go grey, every other type flashes red. Windows Server, Raspberry Pis and Linux machines with the agent count as Servers. If a PC must stay on, such as one running a till or a door system, give it the type **Servers** in Settings; if a Pi or Linux machine is really someone's desktop, give it **Computers**.
+**Which is which** goes by [device type](#device-types). Computers, phones, tablets, 3D printers, and smart plugs, switches, lights, doorbells, speakers, TVs, appliances and other smart devices go grey. Every other type flashes red, alarms, heating and cameras included. Windows Server, Raspberry Pis and Linux machines with the agent count as Servers. If a PC must stay on, such as one running a till or a door system, give it the type **Servers** in Settings; if a Pi or Linux machine is really someone's desktop, give it **Computers**.
 
 The hours can be changed in `config/config.yaml`:
 
@@ -377,13 +441,13 @@ Colours always come with an icon and a word (✓ OK, ! Warning, ✕ Critical, �
 
 ### Device types
 
-Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Automation, a PC agent is a Computer, a Pi is a Server), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess.
+Box Beacon sorts most devices by itself: where a device comes from decides most types (a QNAP is Storage, Home Assistant is Automation, a PC agent is a Computer, a Pi is a Server), and UniFi models are recognised exactly. Everything else is matched by its name against a list of common makers and models, which is only a best guess. A page on your own network counts as an app, and one on the internet as a website.
 
 Open **Settings → Device types** to check:
 
 - **Needs a type** lists the devices Box Beacon wasn't sure about, with its best guess already picked. Press **Use this**, or pick another type first. Your choice is remembered.
 - **Change any device** – type part of a name or address, pick a type and press **Save**. Choose **Automatic** to let Box Beacon sort it again.
-- **Your own rules** – for example *Name contains "cam" → Cameras*, or *Address starts with "192.168.20." → Desk phones*. Rules win over Box Beacon's own guesses; a type you choose for one device wins over both.
+- **Your own rules** – for example *Name contains "cam" → Cameras*, or *Address starts with "192.168.2." → Desk phones*. Rules win over Box Beacon's own guesses; a type you choose for one device wins over both.
 - **How Box Beacon recognises devices** shows the list of makers and models it knows.
 
 **Short names.** Each bubble on the Overview and the wall screen shows a short name of up to 5 characters, so you can tell what it is at a glance. Box Beacon makes one from the device's name: *Main office PC* becomes **MO PC**, *File server* becomes **FS**, and names that are short already, like *NAS1*, stay as they are. To choose your own, type it in the small box beside the device's type in **Settings → Device types** and press **Save** (letters, digits, spaces, dots and dashes; for example **NAS-1**). Empty the box and save to go back to Box Beacon's own, which is shown in grey. The full name is always shown when you hover over or tap a bubble.
@@ -396,8 +460,9 @@ Device types and short names are part of the free edition.
 
 ![The map: a switch in the middle, with the internet, access points, other switches and devices around it](docs/map.png)
 
-- **Dark circles** can be asked: switches, access points and the gateway. **White circles** can't, so Box Beacon goes by what's around them. **Dots** are everything else: phones, tablets, speakers and so on.
-- **Press anything** to see where it's plugged in, how that's known, what's behind it, and what goes with it if it fails. **Find anything** searches by name or address.
+- **Dark circles** can be asked: switches, access points and the gateway. **White circles** can't, so Box Beacon goes by what's around them. **Small circles** with a name are other devices you watch. **Dots** are everything else: phones, smart plugs, speakers and so on.
+- **Thin grey lines** lead to what runs on a machine: its containers, and programs you watch by themselves, such as a web page. They aren't out on the internet, so they aren't drawn there.
+- **Press anything** to see where it's plugged in, its address and hardware address, who made it, what's behind it, and what goes with it if it fails. When there's too much behind it to list, press **and … more** for all of it. **Find anything** searches by name or address.
 - A **dashed line** is a best guess. Two simple switches on the same port look the same from outside, for example. When only a person can settle it, there's a question at the top: is this one plugged into that one, or what's the switch on port 30 that can't be seen?
 - **Move it** puts something where you say. Your answer always wins, and **Work it out for me** takes it back.
 
@@ -420,6 +485,7 @@ The Map and Switches are part of the free edition.
 
 **Issues** is a small help desk. Anything that's wrong for 2 minutes opens an issue by itself, and closes it once it's been right for 2 minutes. Each issue keeps its story: when it started, how it changed, and what people did.
 
+- **What it means** says it in plain words, and what to do.
 - **Add a comment**, or choose who's looking after it.
 - **Resolve** closes it. If it's still broken an hour later, or breaks again within 7 days, the same issue opens again marked **Returned**, with its story so far.
 - **Mute** holds back its alerts for 1, 2, 4 or 8 hours. Eight is the most, so nothing is muted and forgotten. If it's still wrong when the mute ends, the alert comes back.
@@ -440,7 +506,7 @@ Issues, comments and mutes are part of the free edition.
 | **Restart** | Installed, but not finished until it restarts |
 | **Updates** | Everything else, for when it suits |
 | **Up to date** | Nothing to do |
-| **Can't tell** | Things that can't say, such as cameras and printers. Look yourself, then press **I've looked today**. It counts for three months |
+| **Can't tell** | Things that can't say if there's a newer version, such as cameras and printers. Look yourself, then press **I've looked today**. It counts for three months |
 
 Press a line to see what's in it, how long it has been waiting, what happens when you do it, and how. From there:
 
@@ -492,6 +558,18 @@ Open **Settings → Email alerts**, choose how to send, add who gets them, and p
 ### Through an SMTP relay
 
 Any mail service that gives you a server name, a username and a password. The connection is always encrypted; port 587 or 465.
+
+First, verify the domain you send from with the mail service. It gives you two or three DNS records to add, which show that the emails really are from you. If your DNS is with Cloudflare, set those records to **DNS only**.
+
+### If an email doesn't arrive
+
+**Send a test** says whether the mail service took the email. If it did, and nothing has come:
+
+1. Look in **Junk**. Then look in quarantine, where emails can be held without telling you. For Microsoft 365 that's [security.microsoft.com/quarantine](https://security.microsoft.com/quarantine).
+2. Look at the mail service's own list of what it has sent. It shows what the other end answered.
+3. **"451 4.7.500 Server busy"** means Microsoft 365 is holding back a sender it isn't used to. The mail service tries again by itself, so the email comes late rather than not at all. Alerts can't wait like that, so do one of these:
+   - Send them [from a Microsoft 365 mailbox](#from-a-microsoft-365-mailbox) instead, if they go to your own Microsoft 365. Then they never leave it.
+   - Tell Microsoft 365 to expect them. In the Exchange admin centre, open **Mail flow → Connectors → Add a connector**. The connection is from a **Partner organization**, and it's identified by the domain you send from.
 
 Email alerts are part of the paid edition.
 
@@ -574,9 +652,9 @@ Seven days of graphs are part of the free edition. Longer history is part of the
 
 ## Wall screen
 
-Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the bubble circle, what needs attention and the last 24 hours, with text big enough to read across a room. It refreshes itself, has a clock, and fits the screen without scrolling. Nothing on it can be pressed or changed.
+Show Box Beacon on a TV or a spare screen in your office, workshop or shop. It has the same layout as the Overview: the five numbers, the bubble circle, what needs attention, the last 24 hours and recent changes, with text big enough to read across a room. If there isn't room for everything, what needs attention comes first. It refreshes itself, has a clock, and fits the screen without scrolling. Nothing on it can be pressed or changed.
 
-![The wall screen on a TV: the bubble circle, what needs attention and the last 24 hours](docs/wall.png)
+![The wall screen on a TV: five numbers, the bubble circle, what needs attention and the last 24 hours](docs/wall.png)
 
 **To set it up:**
 
@@ -590,7 +668,7 @@ No login is needed to look at it, because a TV can't sign in. To keep it safe, i
 - **Its own port**, 8082 (change `BOXBEACON_WALL_PORT` in `.env` if something else uses it, then run `docker compose up -d`). The dashboard's port never shows it.
 - **Local network only.** It refuses anything from the internet, and anything that comes through Cloudflare, even from inside your own network. **Never point a Cloudflare tunnel or a router port-forward at port 8082.**
 - **A secret address.** Keep it to yourself: anyone on your network who has it can look. **New address** in Settings cuts off every screen using the old one; open the new one on the screens you want.
-- **Names and colours only.** No IP addresses, no details of what's wrong, no settings.
+- **Names and colours only.** No IP addresses, no details of what's wrong, no settings. Recent changes says that something had a warning, but not what it was.
 
 Settings lists the screens that opened it in the last day, so you can see if one you don't recognise has. **Switch off** closes its port; screens showing it then say it has been switched off.
 
@@ -732,7 +810,7 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.2.0        # the version you want
+git checkout v2.3.0        # the version you want
 docker compose up -d --build
 ```
 
@@ -748,7 +826,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
 - **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
-- **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also check your Docker containers' health; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
+- **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also list your Docker containers and check their health, but never sends their settings; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
 - **Switches are only looked at.** The questions go out over SNMP version 2c with a name made up for you, which only admins can see. That version isn't encrypted, so someone already listening on your network could learn the name, but all it's good for is looking. Give it to switches as *read-only*, and remove the `public` name they come with.
 - **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.
 - **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to.

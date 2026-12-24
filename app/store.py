@@ -253,13 +253,20 @@ class Store:
 
     def events(self, limit: int = 50, device_id: str = "") -> list[dict]:
         """The latest changes, newest first: for everything, or for one device."""
-        rows = self.db.execute(
-            "SELECT ts, device_id, device_name, category, old_status, new_status, summary "
-            "FROM events WHERE ? = '' OR device_id = ? ORDER BY ts DESC LIMIT ?",
-            (device_id, device_id, limit),
-        ).fetchall()
-        keys = ["ts", "device_id", "device_name", "category", "old_status", "new_status", "summary"]
-        return [dict(zip(keys, r)) for r in rows]
+        return self._read_events("? = '' OR device_id = ? ORDER BY ts DESC LIMIT ?", (device_id, device_id, limit))
+
+    def events_between(self, start: float, end: float) -> list[dict]:
+        """Everything that changed between two times, oldest first."""
+        return self._read_events("ts BETWEEN ? AND ? ORDER BY ts LIMIT 500", (start, end))
+
+    def event(self, event_id: int) -> dict | None:
+        """One change, by its number. None if it's too old to have been kept."""
+        return next(iter(self._read_events("rowid = ?", (event_id,))), None)
+
+    def _read_events(self, which: str, values: tuple) -> list[dict]:
+        """Lines from the list of changes. `which` is only ever text from this file."""
+        keys = ("id", "ts", "device_id", "device_name", "category", "old_status", "new_status", "summary")
+        return [dict(zip(keys, row)) for row in self.db.execute(f"SELECT rowid, {', '.join(keys[1:])} FROM events WHERE {which}", values)]
 
     def prune(self) -> None:
         cutoff = time.time() - self.retention_days * 86400

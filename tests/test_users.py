@@ -48,8 +48,9 @@ def test_poor_passwords_are_refused(poor):
 
 # ------------------------------------------------------------------ what each role may do, on every route
 READERS_MAY = {("GET", p) for p in (
-    "/", "/api/state", "/api/events", "/api/issues", "/api/issues/{issue_id}", "/api/maintenance", "/api/certificates", "/api/scan", "/api/cloud/storage", "/api/cloud/costs",
-    "/api/history/{device_id:path}", "/api/network/switches", "/api/network/map", "/api/network/port", "/api/patches")} | {("PUT", "/api/me/password")}
+    "/", "/api/state", "/api/events", "/api/events/{event_id}", "/api/containers", "/api/issues", "/api/issues/{issue_id}", "/api/maintenance", "/api/certificates", "/api/scan", "/api/cloud/storage", "/api/cloud/costs",
+    "/api/history/{device_id:path}", "/api/network/switches", "/api/network/map", "/api/network/port",
+    "/api/network/connected/{device_id:path}", "/api/patches")} | {("PUT", "/api/me/password")}
 POWER_MAY = READERS_MAY | {("POST", "/api/issues/{issue_id}/{what}"), ("POST", "/api/mutes"), ("DELETE", "/api/mutes/{mute_id}"),
                            ("PUT", "/api/maintenance"), ("DELETE", "/api/maintenance/{window_id}"),
                            ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked")}
@@ -84,7 +85,7 @@ def test_nothing_works_without_signing_in(client):
 
 def test_readers_and_power_users_can_only_do_what_they_should(client, people):
     for method, path in every_route():
-        real = path.replace("{issue_id}", "999999").replace("{mute_id}", "999999").replace("{device_id:path}", "x").replace("{what}", "comment")
+        real = path.replace("{issue_id}", "999999").replace("{event_id}", "999999").replace("{mute_id}", "999999").replace("{device_id:path}", "x").replace("{what}", "comment")
         for role, allowed in (("reader", READERS_MAY), ("power", POWER_MAY)):
             code = client.request(method, real, headers=people[role], json={} if method != "GET" else None).status_code
             assert (code != 403) == ((method, path) in allowed), (role, method, path, code)

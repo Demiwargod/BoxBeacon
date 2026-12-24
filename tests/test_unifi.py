@@ -86,12 +86,39 @@ def test_the_classic_api_knows_too():
             return httpx.Response(200)
         data = {"stat/device": [{"mac": "AA:BB:CC:00:00:02", "name": "Core switch", "state": 1},
                                 {"mac": "aa:bb:cc:00:00:03", "name": "Office AP", "state": 1, "uplink": {"uplink_mac": "aa:bb:cc:00:00:02"}}],
-                "stat/sta": [{"mac": "02:00:00:00:00:0a", "ip": "192.168.1.10", "hostname": "files", "is_wired": True, "sw_mac": "aa:bb:cc:00:00:02"}]}
+                "stat/sta": [{"mac": "02:00:00:00:00:0a", "ip": "192.168.1.10", "hostname": "files", "is_wired": True, "sw_mac": "aa:bb:cc:00:00:02"}],
+                "rest/networkconf": [{"name": "Office", "purpose": "corporate", "ip_subnet": "192.168.1.1/24"}, {"name": "Internet", "purpose": "wan", "ip_subnet": "203.0.113.2/30"},
+                                     {"name": "Home workers", "purpose": "remote-user-vpn", "ip_subnet": "10.8.0.1/24"}, {"name": "Old", "purpose": "corporate", "ip_subnet": "192.168.7.1/24", "enabled": False}]}
         return httpx.Response(200, json={"data": next((v for k, v in data.items() if path.endswith(k)), [])})
     collector = UniFiCollector({"name": "UniFi", "url": "https://192.168.1.1", "username": "u", "password": "p"}, DEFAULTS)
     collector.client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     *_, switch, ap = asyncio.run(collector.collect())
     assert ap.behind == switch.id and collector.neighbours[0]["behind"] == switch.id
+    assert collector.networks == [{"network": "192.168.1.1/24", "name": "Office"}]  # not the internet, a VPN, or one that's switched off
+
+
+def test_which_networks_there_are(unifi):
+    """New devices can offer to look at them all."""
+    collector, fake = unifi
+    plain = fake.handle
+    office, cameras = {"id": "n1", "name": "Office", "enabled": True}, {"id": "n2", "name": "Cameras", "enabled": True}
+    more = {"n1": {**office, "ipv4Configuration": {"hostIpAddress": "192.168.1.1", "prefixLength": 24}}, "n2": {**cameras, "ipv4Configuration": {"hostIpAddress": "192.168.2.1", "prefixLength": 24}},
+            "n4": {"name": "No addresses"}}
+
+    def handle(request):
+        """The same UniFi, which also has networks. One is switched off, and one has no addresses."""
+        path = request.url.path.removeprefix("/proxy/network/integration/v1")
+        if path == "/sites/s1/networks":
+            return httpx.Response(200, json={"data": [office, cameras, {"id": "n3", "name": "Old", "enabled": False}, {"id": "n4", "enabled": True}]})
+        return httpx.Response(200, json=more[path.rpartition("/")[2]]) if path.startswith("/sites/s1/networks/") else plain(request)
+    collector.client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    asyncio.run(collector.collect())
+    assert collector.networks == [{"network": "192.168.1.1/24", "name": "Office"}, {"network": "192.168.2.1/24", "name": "Cameras"}]
+
+
+def test_an_older_unifi_that_cant_list_its_networks_still_works(unifi):
+    collector, _ = unifi
+    assert len(asyncio.run(collector.collect())) == 4 and collector.networks == []
 
 
 def test_the_ports_of_unifi_switches_are_shown():
@@ -113,8 +140,8 @@ def test_an_agent_is_placed_behind_its_switch(client, auth):
     server = Device(id="agent:srv", name="Server", category="servers", source="agent", info={"IP": "192.168.1.10"}, checks=[Check("Agent", Status.OK, "Reporting")])
     main.store.devices.update({switch.id: switch, server.id: server})
     try:
-        main.learn_from([{"ip": "192.168.1.10", "mac": "", "name": "files", "behind": switch.id}])
-        main.learn_from([{"ip": "192.168.1.10", "mac": "", "name": "files", "behind": ""}])  # gone from UniFi's list: still remembered
+        main.learn_from([{"ip": "192.168.1.10", "mac": "", "name": "files", "behind": switch.id}], [])
+        main.learn_from([{"ip": "192.168.1.10", "mac": "", "name": "files", "behind": ""}], [])  # gone from UniFi's list: still remembered
         main.network.changed()
         assert main.network.connected_through("agent:srv") == switch.id
         shown = {d["id"]: d for d in client.get("/api/state", headers=auth).json()["devices"]}

@@ -43,14 +43,14 @@ class Thing:
 
     id: str
     name: str
-    kind: str = "device"                          # "gateway", "switch", "wifi" (an access point), "outside" (a website or cloud) or "device"
+    kind: str = "device"                          # "gateway", "switch", "wifi" (an access point), "outside" (a website or cloud), "container" or "device"
     macs: set[str] = field(default_factory=set)
     behind: str = ""                              # what UniFi says it's connected to
     behind_port: str = ""                         # and the port there, if it says
     maker: str = ""
     ports: int = 0                                # how many it has, for a switch
     watched: bool = True
-    on: str = ""                                  # the machine it runs on, for a program watched by itself
+    on: str = ""                                  # the machine it runs on, for a container or a program watched by itself
 
 
 @dataclass
@@ -61,7 +61,7 @@ class Join:
     port: str = ""                                # the port on that one
     own_port: str = ""                            # the port on this one, when this is a switch
     how: str = "worked out"                       # or "told" or "guess"
-    link: str = "cable"                           # or "wifi", or "inside" for a virtual machine
+    link: str = "cable"                           # or "wifi", or "inside" for a virtual machine, a container or a program
 
 
 @dataclass
@@ -83,13 +83,13 @@ class Joined:
 
     def behind(self, thing_id: str) -> list[str]:
         """Everything that would go if this did."""
-        under, found, look = self.inside(), [], [thing_id]
+        under, found, look = self.inside(), {}, [thing_id]
         while look:
             for one in under.get(look.pop(), []):
                 if one not in found:
-                    found.append(one)
+                    found[one] = True
                     look.append(one)
-        return found
+        return list(found)
 
 
 def hidden_id(switch_id: str, port: str) -> str:
@@ -255,11 +255,26 @@ class _Working:
             joins[loose] = Join(top or INTERNET, own_port=self.way_out.get(loose, ""), how="guess")
         self.out.unplaced = [one for one in things if one not in joins]
         self.out.ask = [q for q in self.out.ask if q["id"] in joins and joins[q["id"]].how == "guess"]
-        inside = self.out.inside()
-        # The middle is whatever has the most joined straight to it, going in from the internet: usually the main switch.
-        self.out.centre = max([top, *[i for i in joins if i in things and things[i].kind in ("switch", "gateway", "wifi")]],
-                              key=lambda i: (things[i].kind != "wifi" if i in things else False, len(inside.get(i, []))), default="")
+        self.out.centre = self.middle(top)
         return self.out
+
+    def middle(self, top: str) -> str:
+        """The middle of the map: usually the main switch.
+
+        That's found by going in from the internet for as long as one switch has
+        more than half of what's left behind it. Where it stops is where the
+        network spreads out.
+        """
+        inside, things = self.out.inside(), self.things
+        if not top:  # nothing says which way is out, so go by which has the most joined straight to it
+            hubs = [i for i in self.out.joins if i in things and things[i].kind in ("switch", "gateway", "wifi")]
+            return max(hubs, key=lambda i: (things[i].kind != "wifi", len(inside.get(i, []))), default="")
+        size = {one: len(self.out.behind(one)) + 1 for one in things if things[one].kind in ("switch", "gateway")}
+        while True:
+            onward = max((i for i in inside.get(top, []) if i in things and things[i].kind == "switch"), key=size.get, default="")
+            if not onward or size[onward] * 2 <= size.get(top, 1) - 1:
+                return top
+            top = onward
 
 
 def work_out(things: list[Thing], seen: dict[str, dict[str, tuple[str, bool]]], chosen: dict[str, str] | None = None,

@@ -1,5 +1,5 @@
 """
-The API behind graphs, certificates, New devices, email alerts and history settings.
+The API behind graphs, certificates, email alerts and history settings.
 
 What it does:
     GET    /api/history/{device id}?label=CPU&span=month   one graph, and what else can be graphed
@@ -8,12 +8,6 @@ What it does:
     PUT    /api/certificates            {"amber": 14, "red": 3}
     POST   /api/certificates/check      read them all again now
     DELETE /api/certificates/{id}
-    GET    /api/scan                    what's on the network that isn't watched
-    PUT    /api/scan                    {"networks": "192.168.1.0/24", "auto": true}
-    POST   /api/scan/start              scan now
-    POST   /api/scan/ignore             {"address", "ignored": true}
-    POST   /api/checks                  watch something with nothing to install
-    POST   /api/checks/linux            a one-time line that adds a Pi or Linux machine
     GET, PUT /api/settings/email, POST /api/settings/email/test
     GET, PUT /api/settings/history
 
@@ -31,14 +25,11 @@ from fastapi import APIRouter, HTTPException, Request
 from .certs import Certificates
 from .history import RANGES, History
 from .mailer import MailProblem, Outbox, page, send
-from .pi_installer import PiCodes, install_line
-from .scan import NetworkScan
 from .settings import Settings
 
 
-def routes(settings: Settings, history: History, certificates: Certificates, scan: NetworkScan, outbox: Outbox,
-           codes: PiCodes, scan_view, watch_changed, choose_type, dashboard_url, agent_token, issue_for, read_json) -> APIRouter:
-    """The routes. The last few arguments are functions from app/main.py, named after what they do."""
+def routes(settings: Settings, history: History, certificates: Certificates, outbox: Outbox, watch_changed, issue_for, read_json) -> APIRouter:
+    """The routes. The last three arguments are functions from app/main.py, named after what they do."""
     api = APIRouter()
 
     # ------------------------------------------------------------ graphs
@@ -115,71 +106,6 @@ def routes(settings: Settings, history: History, certificates: Certificates, sca
             raise HTTPException(404, str(why))
         await watch_changed()
         return certificates_view()
-
-    # ------------------------------------------------------------ New devices
-    @api.get("/api/scan")
-    async def get_scan():
-        """What's been found and isn't watched."""
-        return scan_view()
-
-    @api.put("/api/scan")
-    async def save_scan(request: Request):
-        """Choose the networks, and whether to look every hour."""
-        body = await read_json(request)
-        try:
-            settings.set_scan(body.get("networks"), bool(body.get("auto")))
-        except ValueError as why:
-            raise HTTPException(400, str(why))
-        return scan_view()
-
-    @api.post("/api/scan/start")
-    async def start_scan():
-        """Scan now, in the background. The page watches the progress."""
-        if not settings.values["scan"]["networks"]:
-            raise HTTPException(400, "Type the network to scan first, e.g. 192.168.1.0/24.")
-        if not scan.progress:
-            scan.progress = (0, 1)  # shown until the scan works out how many addresses there are
-            async def go() -> None:
-                """Clear the placeholder, then scan."""
-                scan.progress = None
-                await scan.scan()
-            start_scan.task = asyncio.create_task(go())  # kept, or Python may tidy the task away while it runs
-        return scan_view()
-
-    @api.post("/api/scan/ignore")
-    async def ignore(request: Request):
-        """Hide something found, or bring it back."""
-        body = await read_json(request)
-        try:
-            scan.ignore(str(body.get("address")), bool(body.get("ignored")))
-        except KeyError:
-            raise HTTPException(404, "That isn't on the list any more.")
-        return scan_view()
-
-    @api.post("/api/checks")
-    async def add_check(request: Request):
-        """Start watching something with nothing to install."""
-        body = await read_json(request)
-        try:
-            check = settings.add_check(body.get("name", ""), body.get("how", ""), body.get("host", ""), body.get("port"), body.get("url", ""))
-            choose_type(check, str(body.get("type") or ""))
-        except ValueError as why:
-            raise HTTPException(400, str(why))
-        await watch_changed()
-        return scan_view()
-
-    @api.post("/api/checks/linux")
-    async def add_linux(request: Request):
-        """A one-time line to paste on a Raspberry Pi or Linux machine."""
-        url = dashboard_url()
-        if not agent_token():
-            raise HTTPException(400, "Set AGENT_TOKEN in the .env file first: it's how agents prove who they are.")
-        if not url:
-            raise HTTPException(400, "First save the address machines use to reach Box Beacon, in Settings → Agents.")
-        try:
-            return {"line": install_line(url, codes.add((await read_json(request)).get("name", "")))}
-        except ValueError as why:
-            raise HTTPException(400, str(why))
 
     # ------------------------------------------------------------ email alerts
     @api.get("/api/settings/email")

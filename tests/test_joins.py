@@ -168,7 +168,7 @@ def test_there_is_always_a_way_out():
                 at, steps = out.joins[at].to, steps + 1
             assert at == INTERNET, (seed, one, out.joins)
         for narrow in (False, True):
-            lay_out(out, {t.id: t.name for t in office}, {t.id for t in office if t.kind != "device"}, {}, set(ids), narrow)
+            lay_out(out, {t.id: t.name for t in office}, {t.id for t in office if t.kind != "device"}, {}, set(ids), set(pick.sample(ids, len(ids) // 2)), narrow)
 
 
 def test_names_never_cover_each_other_on_the_left():
@@ -180,7 +180,7 @@ def test_names_never_cover_each_other_on_the_left():
     office += [Thing(f"pc{n}", f"Machine number {n}", "device", {f"00:00:00:00:02:{n:02x}"}, "gate") for n in range(12)]
     office += [Thing(f"x{n}", "", "device", {f"00:00:00:00:03:{n:02x}"}, "gate", watched=False) for n in range(20)]
     office += [Thing(f"phone{n}", "", "device", {f"00:00:00:00:04:{n:02x}"}, f"ap{n % 4}", watched=False) for n in range(30)]
-    web = _Web(work_out(office, {}), {t.id: t.name for t in office}, {t.id for t in office if t.kind != "device"}, {}, {f"pc{n}" for n in range(12)}, False)
+    web = _Web(work_out(office, {}), {t.id: t.name for t in office}, {t.id for t in office if t.kind != "device"}, {}, {f"pc{n}" for n in range(12)}, set(), False)
     web.draw()
     web.name_them()
     named = [web.spots[f"pc{n}"] for n in range(12)]
@@ -201,3 +201,56 @@ def test_the_circle_is_shared_out_without_overlaps():
         assert answer[0][1] >= 15 and answer[-1][2] <= 345.001
         assert all(after[1] >= before[2] - .001 for before, after in zip(answer, answer[1:], strict=False))
     assert [one for one, _, _ in _Web.round_the_clock([("a", 40.0), ("b", 30.0)], 15, 0)] == ["a", "b"]
+
+
+# ------------------------------------------------------------------ a big, busy network
+def busy(plugs=40):
+    """A gateway, a main switch with a NAS and servers on it, five access points, and dozens of plugs and phones on Wi-Fi."""
+    office = [Thing("gate", "Gateway", "gateway", {mac(1)}), Thing("core", "Core", "switch", {mac(2)}, behind="gate", ports=48)]
+    office += [Thing(f"ap{n}", f"Floor {n} access point", "wifi", {f"04:00:00:00:01:{n:02x}"}, behind="core") for n in range(5)]
+    office += [Thing(f"srv{n}", f"Server number {n}", "device", {f"04:00:00:00:02:{n:02x}"}, behind="core") for n in range(6)]
+    office += [Thing("host", "Docker01", "device", {"04:00:00:00:03:01"}, behind="core")]
+    office += [Thing(f"box{n}", f"container-{n}", "container", on="host", watched=False) for n in range(8)]
+    office += [Thing(f"plug{n}", f"Meross smart plug {n}", "device", {f"04:00:00:00:05:{n:02x}"}, behind=f"ap{n % 5}") for n in range(plugs)]
+    office += [Thing(f"phone{n}", "", "device", {f"04:00:00:00:06:{n:02x}"}, behind=f"ap{n % 5}", watched=False) for n in range(40)]
+    return office
+
+
+def drawn(office, watched, narrow=False):
+    """The layout of an office, by id."""
+    from app.web_layout import lay_out
+    out = work_out(office, {})
+    picture = lay_out(out, {t.id: t.name for t in office}, {t.id for t in office if t.kind in ("gateway", "switch", "wifi")}, {}, watched, watched, narrow)
+    return {s["id"]: s for s in picture["spots"]}, picture
+
+
+def test_dozens_of_plugs_are_dots_and_servers_keep_their_names():
+    office = busy()
+    spots, _ = drawn(office, {t.id for t in office if t.id.startswith(("srv", "host", "core", "gate", "ap"))})
+    assert {spots[f"plug{n}"]["kind"] for n in range(40)} == {"dot"} and not any(spots[f"plug{n}"]["words"] for n in range(40))
+    assert {spots[f"srv{n}"]["kind"] for n in range(6)} == {"leaf"} and all(spots[f"srv{n}"]["words"] for n in range(6))
+    assert spots["host"]["kind"] not in ("dot", "leaf"), "a machine with containers on it has room for them round it"
+    assert all(spots[f"box{n}"]["kind"] == "dot" for n in range(8))
+
+
+def test_nothing_sits_on_top_of_anything_else():
+    office = busy(60)
+    spots, _ = drawn(office, {t.id for t in office if t.watched})
+    placed = list(spots.values())
+    for n, one in enumerate(placed):
+        for other in placed[n + 1:]:
+            apart = ((one["x"] - other["x"]) ** 2 + (one["y"] - other["y"]) ** 2) ** .5
+            assert apart >= 11, (one["id"], other["id"], apart)
+
+
+def test_on_a_phone_machines_arent_circles():
+    office = busy()
+    spots, _ = drawn(office, {t.id for t in office if t.watched}, narrow=True)
+    assert set(spots) <= {INTERNET, "gate", "core", *(f"ap{n}" for n in range(5))}
+
+
+def test_long_names_are_cut_at_a_sensible_place():
+    from app.web_layout import cut_short, in_lines
+    assert cut_short("Workshop", 20) == "Workshop" and cut_short("Meross smart plug 0a:11 - upstairs", 20) == "Meross smart plug 0…"
+    assert in_lines("Office switch", 20) == ["Office switch"] and in_lines("Warehouse-Main-Switch-Two", 16) == ["Warehouse-Main-", "Switch-Two"]
+    assert in_lines("The very long name of a thing nobody needs", 14)[1].endswith("…") and all(len(line) <= 14 for line in in_lines("The very long name of a thing nobody needs", 14))

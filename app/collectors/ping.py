@@ -8,6 +8,8 @@ Each target can be:
   url                -> HTTP(S) GET, must answer with a status below 400
 
 One slow or odd target never holds up the rest: each gets 15 seconds at most.
+With hundreds of them, 40 are checked at a time, so a small machine isn't
+swamped every minute.
 
 What uses it: app/collectors/__init__.py for the ones in config.yaml, and
 app/collectors/watched.py for the ones added on the dashboard.
@@ -28,6 +30,7 @@ from ..thresholds import metric
 from .base import Collector, friendly_error
 
 LONGEST = 15  # seconds that any one check may take
+AT_ONCE = 40  # how many are checked at the same time
 PING_TIME = re.compile(r"time[=<]([\d.]+)\s*ms")
 
 
@@ -45,7 +48,15 @@ class PingCollector(Collector):
         await self.http.aclose()
 
     async def collect(self) -> list[Device]:
-        return list(await asyncio.gather(*(self._check(t) for t in self.targets)))
+        """Check every target, a few dozen at a time."""
+        turns = asyncio.Semaphore(AT_ONCE)
+
+        async def in_turn(target: dict) -> Device:
+            """Wait for a turn, then check it."""
+            async with turns:
+                return await self._check(target)
+
+        return list(await asyncio.gather(*map(in_turn, self.targets)))
 
     async def _check(self, target: dict) -> Device:
         """One target's card: whether it answered, and how quickly."""

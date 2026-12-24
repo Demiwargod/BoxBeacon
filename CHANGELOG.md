@@ -9,6 +9,68 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-24
+
+Box Beacon now works out what nearly everything on your network is by itself, puts it in
+the right place, and tells you in plain words what a problem means.
+
+**After updating:**
+
+- CCTV, and Phones and tablets, have menus of their own. They were part of Hardware.
+  Planned downtime for all of Hardware still covers them.
+- Things you added from New devices that weren't recognised, and went in Other, are looked
+  at again. 3D printers, alarms and smart plugs move to their own lists.
+- The containers on a machine show once its agent is on 2.3.0. Agents from 2.0.0 onwards
+  update themselves.
+
+### Added
+
+- **Press an event to see what it means.** Any line in Recent changes, or in Errors and
+  events, opens a box that says what happened in plain words, what to do about it, how
+  long it lasted, how often it happens, and what else went wrong at the same time. An
+  issue says what it means too.
+- **IoT** in the menu: smart plugs, smart switches, lights, doorbells, alarms, heating,
+  energy, speakers, TVs, hubs and appliances. Things of the same sort from one maker share
+  a line, which opens to show each of them.
+- **CCTV**, and **Phones and tablets**, in the menu.
+- **Printers.** Anything whose type is Printers, on Wi-Fi or a cable, is asked how full its
+  toner or ink is and what's wrong: a jam, an empty tray, an open cover. There's nothing to
+  set up.
+- **3D printers** as a type, with more than 350 models from 11 makes to choose from. The
+  model comes from the name when it says so.
+- **Docker containers**, listed under the machine they run on: in Software, on a tab of the
+  machine's own page, and on the Map.
+- **Connected devices**, a tab on every switch, access point and gateway: everything
+  that's plugged into it or joined to it, with ports, addresses and speeds.
+- **New devices in groups.** Everything found is under the menu's headings, with one line
+  for each sort of thing from one maker. Add all, or Ignore all, does the lot at once.
+- **Several networks** can be scanned, with a comma between them. If UniFi knows of one
+  that isn't being looked at, a button adds it.
+- Something whose address changes is followed to its new one.
+- Help in Settings and the guide for when an email doesn't arrive.
+
+### Changed
+
+- **The Overview and the wall screen look the same**: five numbers along the top, the
+  circle on the left, and what needs attention, the last 24 hours and recent changes on the
+  right. The wall screen shows recent changes by name and colour only.
+- Makers are looked up in the full public list of more than 30,000, which comes with Box
+  Beacon. Nothing is asked of any website.
+- Things without a name are called after what they are, such as "Hikvision camera 0c:22",
+  in place of a hardware address.
+- The Map shows names for the devices you watch, puts the main switch in the middle, and
+  gives the maker and hardware address of anything you press.
+- Smart plugs, lights, TVs and other things people switch off go grey when they stop
+  answering, as computers and phones do. Alarms, heating and cameras still flash red.
+- Up to 500 things can be watched with nothing installed on them. It was 200.
+
+### Fixed
+
+- A web page on your own network, such as AdGuard's, was drawn out on the internet on the
+  Map. It's now on the machine that runs it.
+- A NAS with several network sockets was shown several times.
+- A password manager's button pushed part of Settings, Email alerts onto a line of its own.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added

@@ -114,9 +114,9 @@ from app.settings import parse_address  # noqa: E402
 @pytest.mark.parametrize(
     "typed, host, port, ssl",
     [
-        ("192.168.10.20", "192.168.10.20", 443, True),
-        ("192.168.10.20:8080", "192.168.10.20", 8080, False),  # QNAP's plain-http port
-        ("https://192.168.10.20:8080", "192.168.10.20", 8080, True),  # unless https:// was typed
+        ("192.168.1.20", "192.168.1.20", 443, True),
+        ("192.168.1.20:8080", "192.168.1.20", 8080, False),  # QNAP's plain-http port
+        ("https://192.168.1.20:8080", "192.168.1.20", 8080, True),  # unless https:// was typed
         ("http://nas.local", "nas.local", 8080, False),
         (" nas.local:5001 ", "nas.local", 5001, True),
     ],
@@ -125,14 +125,14 @@ def test_addresses_are_understood(typed, host, port, ssl):
     assert parse_address(typed) == {"host": host, "port": port, "ssl": ssl}
 
 
-@pytest.mark.parametrize("typed", ["", "192.168.10.20:99999", "nas local", "ftp://nas", "1.2.3.4; rm -rf /"])
+@pytest.mark.parametrize("typed", ["", "192.168.1.20:99999", "nas local", "ftp://nas", "1.2.3.4; rm -rf /"])
 def test_nonsense_addresses_are_refused(typed):
     with pytest.raises(ValueError):
         parse_address(typed)
 
 
 QNAPS = {"username": "boxbeacon", "password": "nas-password-1",
-         "devices": [{"name": "NAS1", "address": "192.168.10.20"}, {"name": "", "address": "192.168.10.21:8080"}]}
+         "devices": [{"name": "NAS1", "address": "192.168.1.20"}, {"name": "", "address": "192.168.1.21:8080"}]}
 
 
 def test_qnap_settings_need_login(client):
@@ -143,9 +143,9 @@ def test_qnaps_are_saved_and_watched(client, auth):
     from app import main
 
     shown = client.put("/api/settings/qnap", headers=auth, json=QNAPS).json()["qnap"]
-    assert [d["name"] for d in shown["devices"]] == ["NAS1", "QNAP 192.168.10.21"]
+    assert [d["name"] for d in shown["devices"]] == ["NAS1", "QNAP 192.168.1.21"]
     assert shown["password_saved"] is True
-    assert [c.name for c in main.running if c.kind == "qnap"] == ["NAS1", "QNAP 192.168.10.21"]
+    assert [c.name for c in main.running if c.kind == "qnap"] == ["NAS1", "QNAP 192.168.1.21"]
     assert all(c.source in main.collector_tasks for c in main.running if c.kind == "qnap")  # they are running
 
 
@@ -176,7 +176,7 @@ def test_removing_all_addresses_stops_watching(client, auth):
     [
         ({"username": ""}, "username"),
         ({"devices": [{"address": "not an address!"}]}, "not an address"),
-        ({"devices": [{"address": "192.168.10.20"}, {"address": "192.168.10.20"}]}, "twice"),
+        ({"devices": [{"address": "192.168.1.20"}, {"address": "192.168.1.20"}]}, "twice"),
     ],
 )
 def test_mistakes_are_explained_and_nothing_is_saved(client, auth, change, problem):
@@ -195,13 +195,13 @@ def test_settings_file_is_private(tmp_path):
     import stat
 
     settings = Settings(tmp_path)
-    settings.set_qnaps("boxbeacon", "secret", [{"address": "192.168.10.20"}])
+    settings.set_qnaps("boxbeacon", "secret", [{"address": "192.168.1.20"}])
     assert stat.S_IMODE((tmp_path / "settings.json").stat().st_mode) == 0o600
 
 
 # ------------------------------------------------------------------ UniFi and Home Assistant in Settings
-UNIFI = {"url": "https://192.168.10.5:11443", "api_key": "unifi-key-123", "site": "default"}
-HA = {"url": "http://192.168.10.101:8123", "token": "eyJhbGciOiJIUzI1NiJ9.abcdefghijklmnop.qrstuvwxyz0123456789"}
+UNIFI = {"url": "https://192.168.1.5:11443", "api_key": "unifi-key-123", "site": "default"}
+HA = {"url": "http://192.168.1.101:8123", "token": "eyJhbGciOiJIUzI1NiJ9.abcdefghijklmnop.qrstuvwxyz0123456789"}
 
 
 def kinds_running(main):
@@ -261,12 +261,12 @@ def test_removing_a_connection_stops_watching_it(client, auth):
 @pytest.mark.parametrize(
     "kind, body, problem",
     [
-        ("unifi", {**UNIFI, "url": "192.168.10.5"}, "not a web address"),
-        ("unifi", {**UNIFI, "url": "ftp://192.168.10.5"}, "not a web address"),
+        ("unifi", {**UNIFI, "url": "192.168.1.5"}, "not a web address"),
+        ("unifi", {**UNIFI, "url": "ftp://192.168.1.5"}, "not a web address"),
         ("unifi", {"url": UNIFI["url"]}, "API key"),
         ("unifi", {"url": UNIFI["url"], "username": "boxbeacon"}, "password"),
         ("unifi", {**UNIFI, "site": "my site!"}, "site"),
-        ("homeassistant", {**HA, "url": "http://192.168.10.101:99999"}, "not a web address"),
+        ("homeassistant", {**HA, "url": "http://192.168.1.101:99999"}, "not a web address"),
         ("homeassistant", {"url": HA["url"]}, "token"),
         ("homeassistant", {**HA, "token": "short"}, "token"),
     ],
@@ -327,7 +327,7 @@ def test_backup_has_settings_but_never_secrets(client, auth):
     assert reply.headers["content-type"].startswith("text/markdown")
     assert 'filename="Box Beacon settings ' in reply.headers["content-disposition"]
     text = reply.text
-    for expected in ("192.168.10.20", "192.168.10.21", "8080", "boxbeacon", "NAS1", UNIFI["url"], HA["url"], "API key"):
+    for expected in ("192.168.1.20", "192.168.1.21", "8080", "boxbeacon", "NAS1", UNIFI["url"], HA["url"], "API key"):
         assert expected in text
     for secret in ("nas-password-1", "unifi-key-123", HA["token"]):
         assert secret not in text
@@ -335,7 +335,7 @@ def test_backup_has_settings_but_never_secrets(client, auth):
 
 def test_backup_names_cannot_break_the_table(client, auth):
     client.put("/api/settings/qnap", headers=auth,
-               json={**QNAPS, "devices": [{"name": "Left | Right", "address": "192.168.10.20"}]})
+               json={**QNAPS, "devices": [{"name": "Left | Right", "address": "192.168.1.20"}]})
     assert "Left \\| Right" in client.get("/api/settings/backup", headers=auth).text
 
 

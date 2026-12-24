@@ -2,12 +2,11 @@
   Box Beacon dashboard - the pages for dealing with problems.
 
   What it does: Issues (the small help desk), Downtime (planned work and
-  mutes), New devices (what the network scan found, and how to add it) and
-  Certificates (how long each website's has left).
+  mutes) and Certificates (how long each website's has left).
   What uses it: app/static/index.html, after app.js. Each page adds itself to
   PAGES, and each form to FORMS, both in app.js.
   What it needs: app.js for the shared helpers, and the server's /api/issues,
-  /api/maintenance, /api/scan and /api/certificates.
+  /api/maintenance and /api/certificates.
 */
 "use strict";
 
@@ -88,6 +87,7 @@ ${esc(s.kind === "resolved" ? "Resolved this issue" : s.text)}</div></li>`);
       <div class="buttons">${buttons}</div></div>${after}
     <dl class="row">${fact("Device", device ? `<a href="${deviceLink(device.id)}">${esc(device.name)}</a>` : /^(cert|cloud):/.test(issue.device_id) ? `<a href="#${issue.device_id.startsWith("cert:") ? "certificates" : issue.check_name === "Monthly budget" ? "cloud/costs" : "cloud"}">${esc(issue.device_name)}</a>` : esc(issue.device_name))}
       ${fact("How bad", LEVEL_NAMES[issue.level])}${fact("Looked after by", esc(issue.owner || "Nobody yet"))}${fact("Started", when(issue.opened))}${earlier ? fact("Seen before", earlier) : ""}</dl>
+    ${issue.means ? `<div class="means"><h3>What it means</h3><p class="plain">${esc(issue.means)}</p><h3>What to do</h3><p class="plain">${esc(issue.do)}</p></div>` : ""}
     <ul class="story">${issue.story.map(line).join("")}</ul>${add}</section>`;
 }
 
@@ -209,127 +209,6 @@ FORMS.plan = async (form) => {
   render();
 };
 
-// ------------------------------------------------------------------ New devices
-let found = null;       // the latest answer from /api/scan
-let adding = "";        // the address of the one being added, or a kind picked by hand ("windows", "mac", "linux", "watch")
-let added = null;       // what the server gave back after adding: a line to paste, or that it's being watched
-let showIgnored = false;
-const STEPS = { windows: "Windows PC", mac: "Mac", linux: "Raspberry Pi or Linux machine", watch: "Something else" };
-
-PAGES.new = {
-  async load() { found = await ask("GET", "/api/scan"); },
-  /** What the scan found, and the steps to add the one that's chosen. */
-  draw() {
-    if (!found) return `<header class="head"><div><h1>New devices</h1></div></header><p class="empty">Loading…</p>`;
-    const busyNow = found.progress, networks = found.networks.join(", ");
-    const count = found.new.length, looked = found.last_scan ? `Looked at ${networks} ${when(found.last_scan).toLowerCase()}${found.auto ? ", again every hour" : ""}` : networks ? "Not scanned yet" : "";
-    const sub = count ? `${count} on your network that Box Beacon isn't watching yet` : found.last_scan ? "Everything that answered is being watched" : "Find what's on your network, and add it";
-    const buttons = can.admin && networks ? `<button type="button" class="btn" data-scan-setup>Change</button><button type="button" class="btn primary" data-scan-now ${busyNow ? "disabled" : ""}>${busyNow ? "Scanning…" : "Scan now"}</button>` : "";
-    const head = `<header class="head"><div><h1>New devices</h1><p>${sub}</p></div><span class="note">${esc(looked)}</span><div class="buttons">${buttons}</div></header>`;
-    const bar = busyNow ? `<div class="box pad"><p class="note" style="padding-bottom:8px">Looking at ${busyNow[1]} addresses. This takes a minute or two.</p><div class="progress"><i style="width:${Math.round(busyNow[0] / busyNow[1] * 100)}%"></i></div></div>` : "";
-    const row = (i, hidden) => `<tr><th scope="row">${esc(i.name.split(".")[0] || "No name")}<span class="s">${esc([i.maker || (i.private ? "Private address" : ""), i.address].filter(Boolean).join(" · "))}</span></th>
-        <td class="c-kind">${esc(i.kind_words)}</td><td class="nowrap muted">${when(i.first_seen)}</td><td class="r nowrap c-do">${!can.admin ? "" : hidden ? `<button type="button" class="btn small" data-ignore="${esc(i.address)}" data-to="">Bring back</button>`
-          : `<button type="button" class="btn small" data-add="${esc(i.address)}" aria-pressed="${adding === i.address}" aria-label="Add ${esc(i.name || i.address)}">Add</button> <button type="button" class="btn small" data-ignore="${esc(i.address)}" data-to="1" aria-label="Ignore ${esc(i.name || i.address)}">Ignore</button>`}</td></tr>`;
-    const rows = found.new.map((i) => row(i, false)).join("") + (showIgnored ? found.ignored.map((i) => row(i, true)).join("") : "");
-    const setup = can.admin && !networks ? scanSetup() : "";
-    const list = rows ? `<div class="scroll"><table class="found-table"><thead><tr><th scope="col">Found</th><th scope="col">Looks like</th><th scope="col">First seen</th><th scope="col"><span class="sr">Add or ignore</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : `<p class="empty">${esc(found.problem || (found.last_scan ? "Nothing new." : networks ? "Press Scan now to look." : can.admin ? "" : "An admin can start a scan."))}</p>`;
-    const warning = rows && found.problem ? `<p class="foot-note">${esc(found.problem)}</p>` : "";
-    const ignored = found.ignored.length ? `<p class="foot-note">${found.ignored.length} ignored. <button type="button" class="text" data-ignored>${showIgnored ? "Hide them" : "Show them"}</button></p>` : "";
-    return `${head}${bar}<div class="cols"><section class="box" style="flex:3 1 460px">${setup || list}${warning}${ignored}</section>${can.admin ? `<section class="box pad" style="flex:2 1 360px;display:flex;flex-direction:column;gap:18px" aria-live="polite">${addPanel()}</section>` : ""}</div>`;
-  },
-};
-
-/** Which network to scan, the first time. The guess comes from the addresses already known. */
-function scanSetup() {
-  const seen = {};
-  for (const d of state.devices) { const net = /^((?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]*)\.\d+/.exec(d.address || "")?.[1]; if (net) seen[net] = (seen[net] || 0) + 1; }
-  const guess = Object.keys(seen).filter((n) => n.split(".").length === 3).sort((a, b) => seen[b] - seen[a])[0];
-  const here = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.hostname.split(".").slice(0, 3).join(".") : "";
-  const now = found.networks.join(", ") || (guess || here ? `${guess || here}.0/24` : "");
-  return `<form class="form pad" data-form="scan"><h2 style="padding:0">Which network should it look at?</h2>
-    <label>Network<input type="text" name="networks" value="${esc(now)}" placeholder="192.168.1.0/24" spellcheck="false" required><small>192.168.1.0/24 means every address from 192.168.1.1 to 192.168.1.254. Put a comma between two or more.</small></label>
-    <label class="toggle"><input type="checkbox" name="auto" ${found.auto ? "checked" : ""}> Look again every hour</label>
-    <p class="note">It knocks on each address and sees what answers. Nothing is sent to them and nothing is changed. Only scan a network you look after.</p>
-    <div class="buttons"><button class="btn primary">Save and scan</button></div></form>`;
-}
-FORMS.scan = async (form) => {
-  await ask("PUT", "/api/scan", { networks: form.networks.value, auto: form.auto.checked });
-  found = await ask("POST", "/api/scan/start");
-  delete form.dataset.changed;
-  render();
-  watchScan();
-};
-/** Keep the progress bar moving until the scan ends. */
-async function watchScan() {
-  while (parts()[0] === "new" && found?.progress) {
-    await new Promise((done) => setTimeout(done, 1500));
-    try { found = await ask("GET", "/api/scan"); } catch { return; }
-    if (parts()[0] === "new") render(true);
-  }
-  refresh();
-}
-
-/** The steps to add whatever is chosen, or a choice of what to add. */
-function addPanel() {
-  const item = found.new.find((i) => i.address === adding), kind = item ? item.steps : STEPS[adding] ? adding : "";
-  if (!kind) {
-    return `<h2>Add a device</h2><p class="note">Press Add next to something in the list, or choose what you want to add:</p>
-      <div class="choices">${Object.entries(STEPS).map(([key, label]) => `<button type="button" class="choice-card" data-add="${key}"><b>${label}</b></button>`).join("")}</div>`;
-  }
-  const words = kind === "watch" ? `Watch ${item ? { "Not sure": "this device" }[item.kind_words] || `a ${item.kind_words.toLowerCase()}` : "something"}` : `Add a ${STEPS[kind]}`;
-  const other = `<button type="button" class="text" data-add="">Add something else</button>`;
-  const name = item?.name.split(".")[0] || "";
-  if (added?.line) return `<div class="title" style="padding:0"><h2>${esc(added.title)}</h2>${other}</div>${lineSteps(kind)}`;
-  if (kind === "watch") return `<div class="title" style="padding:0"><h2>${esc(words)}</h2>${other}</div>${watchForm(item, name)}`;
-  const need = kind === "windows" || kind === "mac" ? `<p class="note">It reports over an encrypted connection with its own certificate. Set up secure agents in <a href="#settings/agents">Settings</a> first if you haven't.</p>`
-    : `<p class="note">For Raspberry Pi OS, Debian and Ubuntu.</p>`;
-  return `<div class="title" style="padding:0"><h2>${esc(words)}</h2>${other}</div><form class="form" data-form="add-agent" data-kind="${kind}">
-    <label>Give it a name<input type="text" name="name" maxlength="60" required value="${esc(name)}" placeholder="${{ windows: "Stock office PC", mac: "Design iMac", linux: "Door sign Pi" }[kind]}"></label>${need}
-    <div class="buttons"><button class="btn primary">Next</button></div></form>`;
-}
-
-/** What to do on the computer itself, with its one-time line. */
-function lineSteps(kind) {
-  const once = `<span class="s">Works once, within an hour.</span>`;
-  const steps = {
-    windows: [`<b>On that PC, open Terminal as administrator</b><span class="s">Right-click the Start button, then Terminal (Admin).</span>`, `<b>Paste this line and press Enter</b>${codeLine(added.line)}${once}`,
-      `<b>Check the two fingerprints match</b><span class="s">If they don't, the installer stops and installs nothing.</span>`],
-    mac: [`<b>On that Mac, open Terminal</b><span class="s">Press Command and Space, type Terminal, press Return.</span>`, `<b>Paste this line and press Return</b>${codeLine(added.line)}${once}`,
-      `<b>Type that Mac's password when it asks</b><span class="s">Nothing shows while you type. If it offers to install developer tools, choose Install, wait for it to finish, then paste the line again.</span>`],
-    linux: [`<b>Connect to it</b><span class="s">From a computer on the same network: ssh, then the name and address you use for it.</span>`, `<b>Paste this line and press Enter</b>${codeLine(added.line)}${once}`],
-  }[kind];
-  // Once it reports, it turns up in the list of devices under the name just given.
-  const here = state.devices.find((d) => d.name === added.name && Date.now() / 1000 - d.last_seen < 180);
-  return `<ol class="steps">${steps.map((s) => `<li><div>${s}</div></li>`).join("")}</ol>${here
-    ? `<p class="good">${esc(added.name)} is reporting. <a href="${deviceLink(here.id)}">Open it</a></p>` : `<div class="waiting"><i></i>Waiting for its first report. This page moves on by itself.</div>`}`;
-}
-
-/** Watching something with nothing to install: a printer, a camera, an iPad. */
-function watchForm(item, name) {
-  const kinds = state.types.map((t) => `<option value="${esc(t.key)}" ${t.key === (item?.suggested || "other") ? "selected" : ""}>${esc(t.label)}</option>`).join("");
-  const phone = item?.kind === "mobile" ? `<p class="note">Phones and tablets don't let an app watch them in the background, so Box Beacon can only say whether it's on the network. It goes grey when it's asleep or away.</p>` : "";
-  const how = [["ping", "Is it answering?"], ["web", "Its web page"], ["port", "A port"]];
-  return `<form class="form" data-form="watch"><label>Name<input type="text" name="name" maxlength="60" required value="${esc(name)}" placeholder="Upstairs printer"></label>
-    <div class="pair"><label>Type<select name="type">${kinds}</select></label><label>Address<input type="text" name="host" required value="${esc(item?.address || "")}" placeholder="192.168.1.33" spellcheck="false"></label></div>
-    <fieldset><legend>How to check it</legend><div class="chips">${how.map(([k, label], i) => `<label class="toggle"><input type="radio" name="how" value="${k}" ${i ? "" : "checked"}> ${label}</label>`).join("")}</div></fieldset>
-    <label data-port hidden>Port<input type="number" name="port" min="1" max="65535" value="${item?.kind === "printer" ? 9100 : ""}"></label>${phone}
-    <div class="buttons"><button class="btn primary">Start watching</button></div><p class="note">Nothing to install. It shows up within a minute.</p></form>`;
-}
-FORMS.watch = async (form) => {
-  found = await ask("POST", "/api/checks", { name: form.name.value, type: form.type.value, how: form.how.value, host: form.host.value, port: form.port.value });
-  say(`Watching ${form.name.value}. It shows up within a minute.`);
-  adding = ""; added = null;
-  render();
-  refresh();
-};
-FORMS["add-agent"] = async (form) => {
-  const kind = form.dataset.kind, name = form.name.value.trim();
-  const answer = kind === "linux" ? await ask("POST", "/api/checks/linux", { name }) : (await ask("POST", "/api/agents/pcs", { name, system: kind })).added;
-  added = { name, title: `Now on ${name}`, line: answer.line || answer.install_line };
-  render();
-};
-
 // ------------------------------------------------------------------ Certificates
 let certs = null; // the latest answer from /api/certificates
 
@@ -385,19 +264,6 @@ document.addEventListener("click", async (ev) => {
     if (answer) { plan = answer; closeWindow(); render(); }
     return;
   }
-  const add = on("add");
-  if (add) {
-    added = null;
-    adding = add.dataset.add;
-    render();
-    if (adding) document.querySelector("[aria-live] input")?.focus();
-    return;
-  }
-  const ignore = on("ignore");
-  if (ignore) { const answer = await tryTo("POST", "/api/scan/ignore", { address: ignore.dataset.ignore, ignored: Boolean(ignore.dataset.to) }); if (answer) { found = answer; render(); refresh(); } return; }
-  if (on("ignored")) { showIgnored = !showIgnored; render(); return; }
-  if (on("scan-setup")) { openWindow("Network scan", scanSetup().replace("form pad", "form").replace(/<h2.*?<\/h2>/, "")); return; }
-  if (on("scan-now")) { const answer = await tryTo("POST", "/api/scan/start"); if (answer) { found = answer; render(); watchScan(); } return; }
   if (on("certs-check")) { say("Checking…"); const answer = await tryTo("POST", "/api/certificates/check", null, "Checked"); if (answer) { certs = answer; render(); } return; }
   if (on("site-add")) {
     openWindow("Add a website", `<form class="form" data-form="site"><label>Its address<input type="text" name="address" required placeholder="www.example.com" autocapitalize="off" spellcheck="false"></label>
@@ -414,5 +280,4 @@ document.addEventListener("click", async (ev) => {
 document.addEventListener("change", (ev) => {
   if (ev.target.id === "owner") { issueDo("owner", { owner: ev.target.value }, ev.target.value ? `${ev.target.value} has this issue now` : "Nobody has this issue now"); ev.target.blur(); }
   if (ev.target.name === "repeat") planParts();
-  if (ev.target.name === "how") ev.target.form.querySelector("[data-port]").hidden = ev.target.value !== "port";
 });
