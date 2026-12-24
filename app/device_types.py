@@ -2,34 +2,40 @@
 Device types and areas: which list each device goes in.
 
 What it does:
-    Every device gets a *type* (Switch, Storage, Computer...) and each type
-    belongs to one of five *areas* (Network, Hardware, Internet, Software,
-    Other). The menu shows the areas, and the types in an area slide open
-    under it.
+    Every device gets a *type* (Switch, Storage, Smart plug...) and each type
+    belongs to one of the *areas* (Network, Hardware, IoT...). The menu shows
+    the areas, and the types in an area slide open under it.
 
     A device is sorted in this order, first match wins:
       1. a type you chose for that device in Settings → Device types;
       2. one of your own rules ("name contains cam" → Camera);
       3. Box Beacon's own knowledge: where the device came from (a QNAP is
-         Storage, Home Assistant is Smart home) or the built-in list of makers
-         and models below. Some of these are only best guesses: those devices
+         Storage, Home Assistant is Automation) or the makers and models in
+         app/catalogue.py. Some of these are only best guesses: those devices
          show under "Needs a type" until you confirm them.
 
 What uses it: app/main.py (for /api/state and the Device types settings).
-What it needs: app/models.py.
+What it needs: app/models.py and app/catalogue.py.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
+from .catalogue import look_up, maker_in
 from .models import Device
+from .printers_3d import which
 
-# The five areas, in the menu's order: key -> (name, picture).
+# The areas, in the menu's order: key -> (name, picture).
 AREAS: dict[str, tuple[str, str]] = {
     "network": ("Network", "router"),
     "hardware": ("Hardware", "computer"),
+    "phones": ("Phones and tablets", "mobile"),
+    "cctv": ("CCTV", "camera"),
+    "iot": ("IoT", "smart"),
     "internet": ("Internet", "internet"),
     "software": ("Software", "apps"),
     "other": ("Other", "other"),
@@ -44,12 +50,26 @@ TYPES: dict[str, tuple[str, str, str]] = {
     "storage": ("Storage", "hardware", "storage"),
     "computer": ("Computers", "hardware", "computer"),
     "server": ("Servers", "hardware", "server"),
-    "camera": ("Cameras", "hardware", "camera"),
-    "recorder": ("Recorders", "hardware", "recorder"),
-    "ups": ("UPS", "hardware", "ups"),
-    "mobile": ("Mobiles", "hardware", "mobile"),
-    "phone": ("Desk phones", "hardware", "phone"),
     "printer": ("Printers", "hardware", "printer"),
+    "printer3d": ("3D printers", "hardware", "printer3d"),
+    "ups": ("UPS", "hardware", "ups"),
+    "mobile": ("Phones", "phones", "mobile"),
+    "tablet": ("Tablets", "phones", "tablet"),
+    "phone": ("Desk phones", "phones", "phone"),
+    "camera": ("Cameras", "cctv", "camera"),
+    "recorder": ("Recorders", "cctv", "recorder"),
+    "plug": ("Smart plugs", "iot", "plug"),
+    "smartswitch": ("Smart switches", "iot", "smartswitch"),
+    "light": ("Lights", "iot", "light"),
+    "doorbell": ("Doorbells", "iot", "doorbell"),
+    "alarm": ("Alarms", "iot", "alarm"),
+    "heating": ("Heating", "iot", "heating"),
+    "energy": ("Energy", "iot", "energy"),
+    "speaker": ("Speakers", "iot", "speaker"),
+    "tv": ("TVs and screens", "iot", "tv"),
+    "hub": ("Smart hubs", "iot", "hub"),
+    "appliance": ("Appliances", "iot", "appliance"),
+    "smart": ("Other smart devices", "iot", "smart"),
     "connection": ("Connection", "internet", "internet"),
     "website": ("Websites", "internet", "web"),
     "automation": ("Automation", "software", "building"),
@@ -58,10 +78,11 @@ TYPES: dict[str, tuple[str, str, str]] = {
     "other": ("Other", "other", "other"),
 }
 
-# Types that people switch off, put to sleep or take home. When one of these stops
-# answering it shows as grey "Offline". Anything else is expected to be on all the
-# time, so when it stops answering it's a fault: flashing red "Down".
-COMES_AND_GOES = {"computer", "mobile"}
+# Types that people switch off, put to sleep or take home, and smart devices that lose
+# the Wi-Fi now and then. When one of these stops answering it shows as grey "Offline".
+# Anything else is expected to be on all the time, an alarm panel or a camera most of
+# all, so when it stops answering it's a fault: flashing red "Down".
+COMES_AND_GOES = {"computer", "mobile", "tablet", "printer3d", "plug", "smartswitch", "light", "doorbell", "speaker", "tv", "appliance", "smart"}
 
 # What your own rules can look at.
 RULE_FIELDS = {"name_contains": "Name contains", "address_starts": "Address starts with"}
@@ -77,53 +98,16 @@ class Sorted:
     sure: bool        # False = a best guess, listed under "Needs a type"
 
 
-# The built-in list of makers and models. Each entry: what it covers (for the
-# Settings page), examples, the type, how it's recognised, a pattern matched
-# against the device's name, model and type, and whether a match is certain.
-# Model patterns are certain; patterns on a name someone typed are only guesses.
-CATALOGUE: list[dict] = [
-    {"maker": "Ubiquiti UniFi", "examples": "Dream Machine, Cloud Gateway, Express", "type": "firewall", "how": "UniFi model",
-     "pattern": r"\b(udm|ucg|uxg|udr|usg|ux|gateway|dream machine|cloud gateway|dream router)\b", "sure": True},
-    {"maker": "Ubiquiti UniFi", "examples": "USW and Flex switches", "type": "switch", "how": "UniFi model",
-     "pattern": r"\b(usw\w*|us-\w+|switch|flex mini|aggregation)\b", "sure": True},
-    {"maker": "Ubiquiti UniFi", "examples": "U6, U7, nanoHD, In-Wall access points", "type": "wifi", "how": "UniFi model",
-     "pattern": r"\b(u6\w*|u7\w*|uap\w*|ual\w*|uac\w*|unanohd|nanohd|uwb\w*|access point|in-wall|mesh)\b", "sure": True},
-    {"maker": "TP-Link Omada, Netgear, Cisco", "examples": "Switches", "type": "switch", "how": "Name",
-     "pattern": r"\b(switch|sg\d+|gs\d+|catalyst)\b", "sure": False},
-    {"maker": "Any", "examples": "Internet, broadband and WAN checks", "type": "connection", "how": "Name",
-     "pattern": r"\b(internet|broadband|wan|isp|fibre|fiber|starlink|4g|5g)\b", "sure": False},
-    {"maker": "Any", "examples": "Access points and mesh", "type": "wifi", "how": "Name",
-     "pattern": r"\b(ap|wifi|wi-fi|mesh|eap\d*|orbi|deco)\b", "sure": False},
-    {"maker": "Any", "examples": "Routers", "type": "router", "how": "Name",
-     "pattern": r"\b(router|hub|bt hub|virgin|sky ?hub|fritz\w*)\b", "sure": False},
-    {"maker": "Any", "examples": "Firewalls", "type": "firewall", "how": "Name",
-     "pattern": r"\b(firewall|pfsense|opnsense|fortigate|sophos|watchguard)\b", "sure": False},
-    {"maker": "QNAP, Synology, Asustor, TrueNAS", "examples": "Any NAS", "type": "storage", "how": "Connection type or name",
-     "pattern": r"\b(nas\d*|qnap|synology|asustor|truenas|unraid)\b", "sure": False},
-    {"maker": "Hikvision, Annke, Reolink, Dahua", "examples": "NVRs and DVRs", "type": "recorder", "how": "Name",
-     "pattern": r"\b(nvr|dvr|recorder)\b", "sure": False},
-    {"maker": "Hikvision, Annke, Reolink, Ring", "examples": "Cameras and doorbells", "type": "camera", "how": "Name",
-     "pattern": r"\b(\w*cams?|cameras?|doorbell|ipc)\b", "sure": False},
-    {"maker": "APC, Eaton, CyberPower, Victron", "examples": "UPS and battery backup", "type": "ups", "how": "Name",
-     "pattern": r"\b(ups|apc|eaton|cyberpower|victron|cerbo)\b", "sure": False},
-    {"maker": "Apple, Samsung, Google", "examples": "iPhones, iPads, Android phones and tablets", "type": "mobile", "how": "Name",
-     "pattern": r"\b(iphone|ipad|ipod|ios|android|galaxy|pixel|tablet|mobile)\b", "sure": False},
-    {"maker": "Any", "examples": "PCs, laptops, Macs and workstations", "type": "computer", "how": "Name",
-     "pattern": r"\b(pc|laptop|desktop|workstation|notebook|macbook|imac|surface|thinkpad)\b", "sure": False},
-    {"maker": "Yealink, Poly, Grandstream", "examples": "Desk phones", "type": "phone", "how": "Name",
-     "pattern": r"\b(phone|yealink|poly|grandstream|voip|sip)\b", "sure": False},
-    {"maker": "HP, Brother, Canon, Epson", "examples": "Printers", "type": "printer", "how": "Name",
-     "pattern": r"\b(printer|brother|epson|canon|laserjet|officejet|hp)\b", "sure": False},
-    {"maker": "Any", "examples": "DNS, VPN and other services", "type": "app", "how": "Name",
-     "pattern": r"\b(dns|pi-?hole|adguard|vpn|plex|jellyfin|docker|mail)\b", "sure": False},
-    {"maker": "Any", "examples": "Backups", "type": "backup", "how": "Name",
-     "pattern": r"\b(backup|veeam|borg|restic)\b", "sure": False},
-    {"maker": "Home Assistant, Hue, Hive", "examples": "Hubs and bridges", "type": "automation", "how": "Connection type or name",
-     "pattern": r"\b(home assistant|hue|hive|zigbee|z-wave|lightwave|node-red)\b", "sure": False},
-    {"maker": "Any", "examples": "Servers and virtual machine hosts", "type": "server", "how": "Name",
-     "pattern": r"\b(\w*server|srv\d*|dc\d+|esxi|proxmox|hyper-v|raspberry|pi ?\d*)\b", "sure": False},
-]
-_COMPILED = [(re.compile(entry["pattern"], re.IGNORECASE), entry) for entry in CATALOGUE]
+# Endings of names that only exist on your own network.
+ON_SITE = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain")
+
+
+def on_your_network(host: str) -> bool:
+    """True for an address on your own network: a private one, or a name only your network knows."""
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_private
+    except ValueError:
+        return bool(host) and ("." not in host or host.casefold().endswith(ON_SITE))
 
 
 def address_of(device: Device) -> str:
@@ -173,7 +157,9 @@ def known_type(device: Device) -> Sorted | None:
     if category == "linux":
         return Sorted("server", "Linux agent", True)
     if device.info.get("URL"):
-        return Sorted("website", "Web check", True)
+        # A page on your own network belongs to a program on one of your machines: it isn't out on the web.
+        here = on_your_network(urlsplit(str(device.info["URL"])).hostname or "")
+        return Sorted("app", "Web page on your own network", True) if here else Sorted("website", "Web check", True)
     return None
 
 
@@ -182,13 +168,12 @@ def built_in(device: Device) -> Sorted:
     known = known_type(device)
     if known:
         return known
-    text = " ".join([device.name, str(device.info.get("Model", "")), str(device.info.get("Type", ""))])
     unifi = device.source.startswith("unifi")
-    for pattern, entry in _COMPILED:
-        if pattern.search(text):
-            # A UniFi model is certain; a match on a name someone typed is only a guess.
-            sure = entry["sure"] and unifi
-            return Sorted(entry["type"], entry["maker"] + (" model" if sure else ", by its name"), sure)
+    entry = look_up(" ".join([device.name, str(device.info.get("Model", "")), str(device.info.get("Type", ""))]).strip(), unifi)
+    if entry:
+        # A UniFi model is certain; a match on a name someone typed is only a guess.
+        by = entry["maker"] if len(entry["maker"]) < 60 else "3D printers"
+        return Sorted(entry["type"], by + (" model" if entry["sure"] else ", by its name"), entry["sure"])
     if device.category == "network":
         return Sorted("switch" if unifi else "other", "UniFi device" if unifi else "Not recognised", False)
     return Sorted("other", "Not recognised", False)
@@ -211,7 +196,21 @@ def comes_and_goes(type_key: str) -> bool:
 
 
 def area_of(type_key: str) -> str:
+    """The area a type belongs to."""
     return TYPES.get(type_key, TYPES["other"])[1]
+
+
+def maker_and_model(device: Device, type_key: str, chosen: str = "", hardware_maker: str = "") -> tuple[str, str]:
+    """Who made a device and which model it is, as far as anyone knows: ("Creality", "Creality K1C").
+
+    `chosen` is the model a person picked from the list of 3D printers, and
+    `hardware_maker` is who its hardware address belongs to. A name says more
+    than an address: plenty of smart plugs have another company's Wi-Fi chip.
+    """
+    model = str(device.info.get("Model") or "")
+    if type_key == "printer3d":
+        model = chosen or model or which(device.name)
+    return str(device.info.get("Make") or "") or maker_in(model or device.name) or maker_in(device.name) or hardware_maker, model
 
 
 # ------------------------------------------------------------------ short names for the bubbles

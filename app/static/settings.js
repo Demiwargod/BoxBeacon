@@ -124,7 +124,8 @@ async function loadEmail(message = "") {
   try { email = await ask("GET", "/api/settings/email"); } catch (err) { notLoaded("email", err); return; }
   drawEmail(message);
 }
-const whoRow = (p = {}) => `<div class="who-row"><input type="text" class="who-email" inputmode="email" autocapitalize="off" spellcheck="false" aria-label="Email" placeholder="ops@example.com" value="${esc(p.email || "")}">
+// The three data- words ask password managers to leave the box alone: it isn't somebody signing in.
+const whoRow = (p = {}) => `<div class="who-row"><input type="text" class="who-email" inputmode="email" autocapitalize="off" spellcheck="false" aria-label="Email" data-lpignore="true" data-1p-ignore data-bwignore placeholder="ops@example.com" value="${esc(p.email || "")}">
     <select class="who-gets" aria-label="Gets">${Object.entries(GETS).map(([k, v]) => `<option value="${k}" ${p.gets === k ? "selected" : ""}>${v}</option>`).join("")}</select>
     <button type="button" class="btn icon" data-who-remove aria-label="Remove this person">✕</button></div>`;
 
@@ -142,7 +143,11 @@ function drawEmail(message = "") {
       <li>In Entra, open the app registration, then <b>API permissions</b> → <b>Add a permission</b> → <b>Microsoft Graph</b> → <b>Application permissions</b>. Tick <b>Mail.Send</b>, add it, then press <b>Grant admin consent</b>.</li>
       <li>That lets the app send as any mailbox. To limit it to this one, use Exchange's <b>RBAC for Applications</b> <b>instead of</b> step 2; the README has the commands.</li></ol></details>`;
   const smtp = `<div class="pair">${text("host", "Mail server", e.host, "", 'placeholder="mail.example.com"')}<label>Port<input type="number" name="port" min="1" max="65535" value="${e.port || 587}"><small>Usually 587, or 465. Always encrypted.</small></label></div>
-    <div class="pair">${text("username", "Username", e.username)}${secretBox("Password", "password", e.password_saved)}</div>`;
+    <div class="pair">${text("username", "Username", e.username)}${secretBox("Password", "password", e.password_saved)}</div>
+    <details class="more"><summary>If an email doesn't arrive</summary><ol style="margin:0;padding-left:20px;line-height:1.6">
+      <li>Look in <b>Junk</b>, then in quarantine. For Microsoft 365 that's <a href="https://security.microsoft.com/quarantine" target="_blank" rel="noreferrer">security.microsoft.com/quarantine</a>.</li>
+      <li>Check the mail service has <b>verified your domain</b>. In Cloudflare, the DNS records it gave you have to be set to <b>DNS only</b>.</li>
+      <li>Look at the mail service's own list of what it sent. <b>“451 Server busy”</b> means Microsoft 365 is holding back a sender it isn't used to. It's tried again by itself. To stop it, add a connector for your domain in the Exchange admin centre; the README has the steps.</li></ol></details>`;
   const s = e.status;
   const status = s.problem ? `<p class="wrong">${s.waiting ? `${plural(s.waiting, "email")} waiting. ` : ""}${esc(s.problem)}</p>` : s.last ? `<p class="note">Last sent: “${esc(s.last.subject)}” to ${esc(s.last.address)}, ${when(s.last.sent).toLowerCase()}.</p>` : "";
   const link = e.link || (/^\d|localhost|\.local$/.test(location.hostname) || location.protocol === "https:" ? location.origin : "");
@@ -881,7 +886,7 @@ function drawTypes(message) {
   section.innerHTML = `<h3 id="types-title">Device types ${unsure.length ? pill("warn", `${unsure.length} to check`) : ""}</h3>
     <div class="sorted-sum"><b>${types.devices.length - unsure.length} of ${types.devices.length}</b>
       <span>devices sorted by themselves. Anything Box Beacon wasn't sure about is below with its best guess: pick a type and it's remembered.
-        <b>Computers</b> and <b>Mobiles</b> go grey (Offline) when they're switched off; every other type flashes red (Down) when it stops answering,
+        Things people switch off go grey (Offline) when they stop answering: computers, phones, tablets, 3D printers, smart plugs, lights, TVs and the like. Every other type flashes red (Down),
         so give a PC that must stay on the type <b>Servers</b>. The small box beside each type is the short name in its bubble on the Overview (up to 5 characters); leave it empty for the one shown in grey.</span></div>
     <p class="note result" role="status" data-result="types"></p>
     <div><b >Needs a type</b>${needs}</div>
@@ -891,7 +896,7 @@ function drawTypes(message) {
       ${rules}
       <form class="rule-form" id="rule-form" autocomplete="off" style="margin-top:8px">
         <select class="pick" name="field" aria-label="What the rule looks at">${Object.entries(types.rule_fields).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select>
-        <input class="pick" type="text" name="value" maxlength="60" placeholder="e.g. cam or 192.168.20." aria-label="What to look for">
+        <input class="pick" type="text" name="value" maxlength="60" placeholder="e.g. cam or 192.168.2." aria-label="What to look for">
         <select class="pick" name="type" aria-label="Goes in">${typeOptions("camera")}</select>
         <button type="submit" class="btn primary">Add rule</button></form></div>
     <details class="more"><summary>How Box Beacon recognises devices</summary>
@@ -1319,7 +1324,7 @@ document.addEventListener("click", async (ev) => {
     test.textContent = "Sending…";
     try {
       await ask("POST", "/api/settings/email/test", { to });
-      said.innerHTML = `<p class="good" role="status">Sent to ${esc(to)}. If it isn't there in a minute, look in their junk folder.</p>`;
+      said.innerHTML = `<p class="good" role="status">${email.how === "m365" ? "Microsoft 365" : "Your mail service"} took it and is passing it on to ${esc(to)}. If it isn't there in a few minutes, look in their junk folder, then in quarantine if their mailbox is with Microsoft 365: <a href="https://security.microsoft.com/quarantine" target="_blank" rel="noopener">security.microsoft.com/quarantine</a>. Emails from a new domain often wait there.</p>`;
     } catch (err) { said.innerHTML = `<p class="wrong" role="alert">${esc(err.message)}</p>`; }
     test.disabled = false;
     test.textContent = "Send a test";

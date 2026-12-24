@@ -5,7 +5,7 @@ settings: which tab each device goes in, and how people can change it.
 
 import pytest
 
-from app.device_types import TYPES, area_of, check_short, short_name, sort_device
+from app.device_types import AREAS, TYPES, area_of, check_short, short_name, sort_device
 from app.models import Check, Device, Status
 
 NONE = {"assign": {}, "rules": []}
@@ -35,9 +35,9 @@ def test_unifi_models_are_certain():
 
 
 def test_names_are_only_a_best_guess():
-    for name, wanted in [("Office printer", "printer"), ("Doorbell", "camera"), ("Annke NVR", "recorder"),
+    for name, wanted in [("Office printer", "printer"), ("Doorbell", "doorbell"), ("Annke NVR", "recorder"),
                          ("APC UPS", "ups"), ("Yealink phone", "phone"), ("Pi-hole DNS", "app"),
-                         ("Mark's iPhone", "mobile"), ("Reception iPad", "mobile"), ("HP laptop", "computer"),
+                         ("Mark's iPhone", "mobile"), ("Reception iPad", "tablet"), ("HP laptop", "computer"),
                          ("Office PC", "computer"), ("File server", "server"), ("Pi 4 garage", "server"),
                          ("Internet (Cloudflare DNS)", "connection")]:
         sorted_as = sort_device(device(name), NONE)
@@ -50,8 +50,8 @@ def test_names_are_only_a_best_guess():
 
 
 def test_your_choice_beats_your_rules_which_beat_the_built_in_list():
-    printer = device("Office printer", IP="192.168.20.5")
-    rules = {"assign": {}, "rules": [{"field": "address_starts", "value": "192.168.20.", "type": "automation"}]}
+    printer = device("Office printer", IP="192.168.2.5")
+    rules = {"assign": {}, "rules": [{"field": "address_starts", "value": "192.168.2.", "type": "automation"}]}
     assert sort_device(printer, rules).type == "automation"
     rules["assign"][printer.id] = "camera"
     chosen = sort_device(printer, rules)
@@ -59,7 +59,7 @@ def test_your_choice_beats_your_rules_which_beat_the_built_in_list():
 
 
 def test_every_type_belongs_to_an_area():
-    assert {area_of(key) for key in TYPES} == {"network", "hardware", "internet", "software", "other"}
+    assert {area_of(key) for key in TYPES} == set(AREAS) == {"network", "hardware", "phones", "cctv", "iot", "internet", "software", "other"}
 
 
 # ------------------------------------------------------------------ the API

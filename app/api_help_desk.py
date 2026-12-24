@@ -18,7 +18,7 @@ What it does:
     admin: app/users.py decides, before a request gets here.
 
 What uses it: app/main.py adds these to the web server.
-What it needs: app/issues.py, app/maintenance.py and app/settings.py.
+What it needs: app/issues.py, app/maintenance.py, app/meanings.py and app/settings.py.
 """
 
 from __future__ import annotations
@@ -30,13 +30,19 @@ from fastapi import APIRouter, HTTPException, Request
 from .device_types import AREAS
 from .issues import Issues
 from .maintenance import in_words, next_start, on_until, times
+from .meanings import explain
 from .settings import Settings
 
 
-def routes(issues: Issues, settings: Settings, who, device_names, read_json, people_names) -> APIRouter:
+def routes(issues: Issues, settings: Settings, who, device_names, read_json, people_names, type_of) -> APIRouter:
     """The routes. `who(request)` names the person asking; `device_names()` maps device ids to names;
-    `people_names()` lists who an issue can be given to."""
+    `people_names()` lists who an issue can be given to; `type_of(device id)` is what sort of device it is."""
     api = APIRouter()
+
+    def in_full(issue_id: int) -> dict:
+        """One issue with its story, and what it means in plain words."""
+        issue = issues.one(issue_id)
+        return {**issue, **explain(issue["check_name"], issue["detail"], type_of(issue["device_id"]))}
 
     def problem(why: Exception) -> HTTPException:
         """Turn a refusal into an answer the page can show."""
@@ -54,7 +60,7 @@ def routes(issues: Issues, settings: Settings, who, device_names, read_json, peo
     async def one_issue(issue_id: int):
         """One issue, its story, and when the same thing happened before."""
         try:
-            return issues.one(issue_id)
+            return in_full(issue_id)
         except KeyError as why:
             raise problem(why)
 
@@ -76,7 +82,7 @@ def routes(issues: Issues, settings: Settings, who, device_names, read_json, peo
                 issues.reopen(issue_id, person)
             else:
                 raise HTTPException(404, "There's no such button.")
-            return issues.one(issue_id)
+            return in_full(issue_id)
         except (KeyError, ValueError) as why:
             raise problem(why)
 

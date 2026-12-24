@@ -2,72 +2,56 @@
   Box Beacon wall screen - what makes the page work.
 
   What it does: asks Box Beacon for names and colours every few seconds and
-  redraws the bubble circle, what needs attention and the last 24 hours, plus
-  a clock. If Box Beacon can't be reached it keeps the last picture, faded,
-  with a note saying so. If the wall screen is switched off or its address is
-  replaced, it says how to get the new address. Nothing can be pressed.
+  draws the front page with them, the same one as the dashboard's (front.js),
+  plus a clock. If there's more than fits, what needs attention comes first:
+  recent changes make way for it, and it says how many more there are. If Box
+  Beacon can't be reached it keeps the last picture, faded, with a note saying
+  so. If the wall screen is switched off or its address is replaced, it says
+  how to get the new address. Nothing can be pressed.
   What uses it: app/static/wall.html.
-  What it needs: circle.js loaded first, and the "state" address next to the
-  page (app/wall.py).
+  What it needs: circle.js and front.js, loaded first, and the "state" address
+  next to the page (app/wall.py).
 */
 "use strict";
+
+const FEWEST_CHANGES = 3; // recent changes are left out when there isn't room for this many
 
 let last = null; // the last answer from Box Beacon, kept on screen if it goes quiet
 let lastHeard = 0; // when that answer arrived (seconds since 1970)
 let timer = null;
 let wallVersion = null; // the version this page came from
 
-const isProblem = (d) => RANK[d.stage] >= RANK.warn;
-const worstOf = (devices) => devices.reduce((w, d) => (RANK[d.stage] > RANK[w] ? d.stage : w), "ok");
-const pill = (stage, text) =>
-  `<span class="pill ${esc(stage)}${stage === "down" ? " flash" : ""}">${ICON[stage] || "?"} ${esc(text ?? WORD[stage])}</span>`;
-const dot = (stage) => `<span class="dot ${esc(stage)}${stage === "down" ? " flash" : ""}" aria-hidden="true">${ICON[stage] || "?"}</span>`;
-
 /** The top bar: the worst thing going on, as an icon and words. */
 function drawOverall(view) {
-  const problems = view.devices.filter(isProblem);
-  const worst = worstOf(view.devices);
-  const overall = document.getElementById("overall");
+  const problems = view.devices.filter(isProblem), worst = worstOf(view.devices), overall = document.getElementById("overall");
   overall.className = `pill ${worst}${worst === "down" ? " flash" : ""}`;
-  overall.textContent = !problems.length ? "✓ All good"
-    : worst === "down" ? `↓ ${view.stages.down} down · ${problems.length} in all`
-    : `${ICON[worst]} ${problems.length} need${problems.length === 1 ? "s" : ""} attention`;
+  overall.innerHTML = mark(worst) + (!problems.length ? "All good"
+    : worst === "down" ? `${view.stages.down} down, ${problems.length} in all`
+    : `${problems.length} need${problems.length === 1 ? "s" : ""} attention`);
 }
 
-/** What needs attention: down first, then the longest-waiting. Names, types and how long only. */
-function drawProblems(view) {
-  const problems = view.devices.filter(isProblem)
-    .sort((a, b) => RANK[b.stage] - RANK[a.stage] || (a.since || 0) - (b.since || 0));
-  document.getElementById("count").innerHTML = problems.length ? pill(worstOf(problems), String(problems.length)) : "";
-  const list = document.getElementById("problems");
-  if (!problems.length) {
-    list.innerHTML = `<li class="all-good">${dot("ok")} Everything is OK</li>`;
-    return;
-  }
-  const line = (d) => `<li>${dot(d.stage)}
-      <span><span class="name">${esc(d.name)}</span><br><span class="kind">${esc(d.type_label)} · ${WORD[d.stage]}</span></span>
-      <span class="when">${d.since ? lasted(d.since) : ""}</span></li>`;
-  // Draw them all, then take lines off the end until the box needs no scrolling,
-  // leaving room for a line saying how many more there are.
-  const box = list.parentElement;
-  let shown = problems.length;
-  list.innerHTML = problems.map(line).join("");
-  while (shown > 1 && box.scrollHeight > box.clientHeight) {
-    shown -= 1;
-    list.innerHTML = problems.slice(0, shown).map(line).join("") + `<li class="more">and ${problems.length - shown} more</li>`;
-  }
+/** What needs attention, for the box beside the circle: the first `most` of them, and how many more there are. */
+function needs(view, most) {
+  const problems = view.devices.filter(isProblem).sort(byWorst), more = problems.length - most;
+  return { title: "Needs attention", side: problems.length ? `<span>${problems.length} of ${view.devices.length}</span>` : "",
+    list: problems.length ? deviceList(problems.slice(0, most)) + (more > 0 ? `<p class="more">and ${more} more</p>` : "") : `<p class="empty">Everything is fine. Nothing needs attention.</p>` };
 }
 
-/** One bar per area: a block for each half hour of the last day, coloured by the worst thing in it. */
-function drawAreas(view) {
-  const names = Object.keys(RANK);
-  document.getElementById("areas").innerHTML = view.areas.map((a) => {
-    const now = worstOf(view.devices.filter((d) => d.area === a.key));
-    const slots = a.history.map((rank) => `<i class="${rank === null ? "" : names[rank]}"></i>`).join("");
-    return `<div class="area-row"><b>${esc(a.label)}</b>
-      <span class="slots" role="img" aria-label="${esc(a.label)}, last 24 hours">${slots}</span>
-      <span class="area-now">${pill(now)}<small>${a.uptime === null ? "No data yet" : `${a.uptime}% OK`}</small></span></div>`;
-  }).join("");
+/**
+ * Take things away until nothing needs scrolling: first recent changes, when there isn't room for a few of
+ * them, then problems from the end of the list. `put(most)` draws the page again with that many problems.
+ */
+function fitIn(problems, put) {
+  if (getComputedStyle(document.body).overflowY !== "hidden") return; // a tall, narrow screen is scrolled instead
+  const find = (name) => document.querySelector(name), line = find(".changes li")?.offsetHeight || 0;
+  if (find(".changes-box").offsetHeight >= find("#changes-title").offsetHeight + FEWEST_CHANGES * line * 1.3) return;
+  /** Whether it's still too tall for the space beside the circle, without recent changes. */
+  const tooTall = () => {
+    find(".changes-box").hidden = true;
+    return find(".info").scrollHeight > find(".info").clientHeight + 1;
+  };
+  for (let most = problems; tooTall() && most > 1;) put(most -= 1);
+  find(".needs").classList.add("fills");
 }
 
 /** Redraw everything from the last answer. */
@@ -76,9 +60,10 @@ function draw() {
   document.title = `${last.title} wall screen`;
   document.getElementById("title").textContent = last.title;
   drawOverall(last);
-  document.getElementById("circle").innerHTML = drawCircle(last.devices, { idOf: (d) => d.key });
-  drawAreas(last); // first: its height decides how much room the problem list has
-  drawProblems(last);
+  const circle = drawCircle(last.devices, { idOf: (d) => d.key }), problems = last.devices.filter(isProblem).length;
+  const put = (most) => { document.getElementById("wall").innerHTML = frontPage(last, { circle, needs: needs(last, most) }); };
+  put(problems);
+  fitIn(problems, put);
   document.getElementById("updated").textContent = `Updated ${clock(lastHeard)} · Box Beacon v${last.version} · Produced by Demi War Gods Software`;
 }
 
@@ -89,7 +74,7 @@ function gone() {
   document.getElementById("banner").hidden = true;
   const overall = document.getElementById("overall");
   overall.className = "pill unknown";
-  overall.textContent = "? Not connected";
+  overall.innerHTML = `${mark("unknown")}Not connected`;
   const note = document.createElement("section");
   note.className = "w-gone";
   note.innerHTML = `<div><h2>This wall screen has been switched off</h2>

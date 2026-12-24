@@ -5,7 +5,9 @@ Box Beacon agent for Raspberry Pi and Linux (also works on macOS and Windows).
 What it does:
     Once a minute it reads the processor, memory, temperature, disk space and a
     few health checks, and four times a day which updates are waiting to be
-    installed. It sends everything to your Box Beacon once, and from
+    installed. If the machine runs Docker, it also lists its containers: their
+    names, images, health, addresses and ports, never their settings or what's
+    inside them. It sends everything to your Box Beacon once, and from
     then on only speaks when something has changed, or every couple of minutes
     to say it's still there. Whatever it doesn't mention is as it was.
 
@@ -36,6 +38,7 @@ Running inside Docker? Mount the host in read-only and tell the agent where:
 from __future__ import annotations
 
 import argparse
+import calendar
 import glob
 import hashlib
 import http.client
@@ -55,7 +58,7 @@ from pathlib import Path
 
 import psutil
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 HOST_PROC = os.environ.get("HOST_PROC", "")
 HOST_SYS = os.environ.get("HOST_SYS", "/sys")
@@ -285,29 +288,94 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
         self.sock.connect(self.socket_path)
 
 
-def docker_containers() -> tuple[list[dict], dict]:
-    """If the Docker socket is visible, report unhealthy / restarting containers."""
+MOST_CONTAINERS = 200
+HERE_ONLY = ("127.0.0.1", "::1")  # a port opened on one of these can't be reached from other machines
+OWN_ADDRESS = ("macvlan", "ipvlan", "qnet")  # the kinds of Docker network that give a container an address on your own network
+last_times = {}                   # container id -> (Docker's words about it, what a closer look at it said)
+
+
+def ask_docker(question: str):
+    """What Docker on this machine answers, or None if there's no Docker here or it can't be asked."""
     sock = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
     if not hasattr(socket, "AF_UNIX") or not os.path.exists(sock):
-        return [], {}
+        return None
     try:
         conn = _UnixHTTPConnection(sock)
-        conn.request("GET", "/containers/json?all=1")
-        containers = json.loads(conn.getresponse().read())
+        conn.request("GET", question)
+        answer = json.loads(conn.getresponse().read())
         conn.close()
+        return answer
     except (OSError, ValueError, http.client.HTTPException):
-        return [], {}
+        return None
 
-    if not isinstance(containers, list):  # Docker's way of saying something went wrong
-        return [], {}
+
+def container_name(c: dict) -> str:
+    """What a container is called. One that's being removed may have no name left, so it goes by its id."""
+    return (c.get("Names") or [c.get("Id", "?")[:12]])[0].lstrip("/")
+
+
+def docker_time(text) -> int | None:
+    """Docker's "2026-12-20T10:11:12.345Z" as seconds since 1970. None when it's missing, or in the year 1: "never"."""
+    try:
+        return max(0, calendar.timegm(time.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S"))) or None
+    except ValueError:
+        return None
+
+
+def closer_look(c: dict) -> dict:
+    """When a container last started or stopped, how often Docker has restarted it, and the number it stopped with.
+
+    This takes a question of its own, so it's only asked again when Docker's
+    words about the container ("Up 3 hours") have changed.
+    """
+    ident, words = str(c.get("Id")), str(c.get("Status"))
+    if last_times.get(ident, ("",))[0] != words:
+        more = ask_docker(f"/containers/{ident}/json")
+        more = more if isinstance(more, dict) else {}
+        state = more.get("State") or {}
+        running = c.get("State") in ("running", "paused")
+        last_times[ident] = (words, {"since": docker_time(state.get("StartedAt" if running else "FinishedAt")),
+                                     "restarts": more.get("RestartCount") or 0, "exit": None if running else state.get("ExitCode")})
+    return last_times[ident][1]
+
+
+def about_container(c: dict, outside: set[str]) -> dict:
+    """What's sent about one container. Never its settings, its labels or its command: people keep passwords in those.
+
+    `outside` holds the Docker networks that are part of your own network. An
+    address on any other one only means something inside this machine.
+    """
+    networks = [n for name, n in ((c.get("NetworkSettings") or {}).get("Networks") or {}).items() if name in outside]
+    health = re.search(r"\((healthy|unhealthy|health: starting)\)", c.get("Status") or "")
+    ports = {f"{p['PublicPort']}{'/udp' if p.get('Type') == 'udp' else ''}" for p in c.get("Ports") or [] if p.get("PublicPort") and p.get("IP") not in HERE_ONLY}
+    return {
+        "name": container_name(c)[:80],
+        "image": str(c.get("Image") or "")[:120],
+        "state": str(c.get("State") or ""),
+        "health": health[1].replace("health: ", "") if health else "",
+        **closer_look(c),
+        "group": str((c.get("Labels") or {}).get("com.docker.compose.project") or "")[:60],
+        "addresses": [{"ip": n["IPAddress"], "mac": n.get("MacAddress")} for n in networks if n and n.get("IPAddress")],
+        "ports": sorted(ports, key=lambda port: int(port.split("/")[0])),
+        "on_host": (c.get("HostConfig") or {}).get("NetworkMode") == "host",  # it uses the machine's own address
+    }
+
+
+def docker_containers() -> tuple[list[dict], dict, list[dict] | None]:
+    """If Docker can be asked: unhealthy and restarting containers as problems, how many there are, and the list of them all."""
+    containers = ask_docker("/containers/json?all=1")
+    if not isinstance(containers, list):  # no Docker, or its way of saying something went wrong
+        return [], {}, None
     running = [c for c in containers if c.get("State") == "running"]
     unhealthy = [c for c in running if "(unhealthy)" in (c.get("Status") or "")]
     restarting = [c for c in containers if c.get("State") == "restarting"]
 
     def names(items):
-        """The first few names. One that's being removed may have none left, so it goes by its id."""
-        return ", ".join((c.get("Names") or [c.get("Id", "?")[:12]])[0].lstrip("/") for c in items[:8])
+        """The first few names."""
+        return ", ".join(container_name(c) for c in items[:8])
 
+    networks = ask_docker("/networks")
+    outside = {str(n.get("Name")) for n in (networks if isinstance(networks, list) else []) if n.get("Driver") in OWN_ADDRESS}
     issues = []
     if restarting:
         issues.append({"name": "Docker", "level": "crit", "detail": f"Restarting: {names(restarting)}"})
@@ -316,7 +384,9 @@ def docker_containers() -> tuple[list[dict], dict]:
     if not issues:
         issues.append({"name": "Docker", "level": "ok", "detail": f"{len(running)} containers running"})
     info = {"Containers": f"{len(running)} running / {len(containers)} total"}
-    return issues, info
+    for gone in set(last_times) - {str(c.get("Id")) for c in containers}:
+        del last_times[gone]
+    return issues, info, sorted((about_container(c, outside) for c in containers[:MOST_CONTAINERS]), key=lambda c: c["name"])
 
 
 def neighbours() -> list[dict]:
@@ -327,8 +397,9 @@ def neighbours() -> list[dict]:
     """
     lines = (read_file("/proc/net/arp") or "").splitlines()[1:]
     rows = [line.split() for line in lines]
-    # The third column is 0x0 for an address that was tried but never answered.
-    return [{"ip": r[0], "mac": r[3]} for r in rows if len(r) >= 6 and r[2] != "0x0"][:1024]
+    # The third column is 0x0 for an address that was tried but never answered. The last one is the way to
+    # it: docker0 and br-(12 letters) only lead to containers inside this machine, not to other devices.
+    return [{"ip": r[0], "mac": r[3]} for r in rows if len(r) >= 6 and r[2] != "0x0" and not re.match(r"docker\d|br-[0-9a-f]{12}$|veth", r[5])][:1024]
 
 
 # ----------------------------------------------------------------------------- report
@@ -353,7 +424,7 @@ def build_report(server_url: str) -> dict:
         load1 = None
 
     issues = pi_throttling() + reboot_required() + failed_systemd_units()
-    docker_issues, info = docker_containers()
+    docker_issues, info, containers = docker_containers()
     issues += docker_issues
 
     return {
@@ -378,6 +449,7 @@ def build_report(server_url: str) -> dict:
         "disks": disks(),
         "issues": issues,
         "info": info,
+        "containers": containers,
         "neighbours": neighbours(),
         "updates": updates_waiting(),
     }

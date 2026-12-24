@@ -99,7 +99,7 @@ button.text.danger { color: #a82722; margin-left: auto; }
 .count { font-size: 11px; font-weight: 600; fill: #1f4fae; }
 .web .legend { padding-top: 14px; } .web .legend i.node { width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid #2f9e5f; background: #fff; } .web .legend i.node.full { background: var(--navy); }
 .web .legend i.small { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #a7b2c1; } .web .legend i.small.on { background: #2f9e5f; border-color: #2f9e5f; }
-.legend i.dotted { width: 24px; height: 0; border-radius: 0; border-top: 3px dotted #8794a6; } .legend i.dashed { width: 24px; height: 0; border-radius: 0; border-top: 3px dashed #d99a0c; }
+.legend i.dotted { width: 24px; height: 0; border-radius: 0; border-top: 3px dotted #8794a6; } .legend i.inside { width: 24px; height: 0; border-radius: 0; border-top: 2px solid #b3bdca; } .legend i.dashed { width: 24px; height: 0; border-radius: 0; border-top: 3px dashed #d99a0c; }
 .how { display: inline-flex; align-items: center; gap: 6px; } .how.ok { color: #1d6439; } .how.pen { color: #1f4fae; } .how.guess { color: #7a5300; }
 .under-list { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.7; } .fails { margin: 0; font-size: 13.5px; line-height: 1.5; border-top: 1px solid var(--hair); padding-top: 12px; }
 .lost-list { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 0 16px 16px; font-size: 13.5px; }

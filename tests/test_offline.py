@@ -19,8 +19,9 @@ def device(status=Status.CRIT, seen=None, ident="agent:lap", extra=()):
                   checks=[Check("Agent", status, "No report for 2h" if status else ""), *extra])
 
 
-def test_only_computers_and_mobiles_come_and_go():
-    assert {key for key in TYPES if comes_and_goes(key)} == {"computer", "mobile"}
+def test_only_things_people_switch_off_come_and_go():
+    """A smart plug that's switched off is no fault. An alarm, a camera or a printer that stops answering is."""
+    assert {key for key in TYPES if comes_and_goes(key)} == {"computer", "mobile", "tablet", "printer3d", "plug", "smartswitch", "light", "doorbell", "speaker", "tv", "appliance", "smart"}
 
 
 def test_offline_is_grey_normal_size_and_below_ok():

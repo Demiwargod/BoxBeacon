@@ -83,11 +83,11 @@ def test_everything_the_wall_page_asks_for_is_there_and_nothing_else_is():
     with wall_client() as wall:
         page, style = wall.get("/wall/s3cret-part/").text, wall.get("/wall/s3cret-part/wall.css").text
         wanted = set(re.findall(r'(?:src|href)="([^"]+)"', page)) | set(re.findall(r'url\("([^"]+)"\)', style))
-        assert {"wall.js", "circle.js", "wall.css", "logo.svg", "chakra-petch-400.woff2", "chakra-petch-700.woff2"} == wanted
+        assert {"wall.js", "front.js", "circle.js", "front.css", "wall.css", "logo.svg", *(f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))} == wanted
         for name in wanted:
             assert wall.get(f"/wall/s3cret-part/{name}").status_code == 200, name
             assert wall.get(f"/wall/wrong/{name}").status_code == 404, name
-        for name in ("app.js", "style.css", "OFL.txt", "fonts/OFL.txt", "chakra-petch-500.woff2"):
+        for name in ("app.js", "events.js", "style.css", "OFL.txt", "fonts/OFL.txt"):
             assert wall.get(f"/wall/s3cret-part/{name}").status_code == 404, name
 
 
@@ -120,6 +120,14 @@ def test_wall_shows_names_and_colours_only():
     for private in ("192.168.1.2", "aa-bb-cc", "aa:bb:cc", "Offline", "secret note", "admin", "unifi"):
         assert private not in text
     assert "types" not in view["areas"][0]
+
+
+def test_wall_shows_what_changed_but_not_what_was_wrong():
+    """The wall screen has no login: names and colours are fine, what's wrong and where isn't."""
+    events = [{"id": 7, "ts": 50.0, "device_id": "unifi:unifi:aa", "device_name": "Office switch", "category": "network", "old_status": "ok", "new_status": "crit", "summary": "Connection – Offline"}]
+    view = wall_view({**SAMPLE_STATE, "devices": [{**SAMPLE_STATE["devices"][0], "quiet": {"until": 9.0}}]}, events)
+    assert view["changes"] == [{"ts": 50.0, "name": "Office switch", "stage": "crit"}]
+    assert view["muted"] == 1 and "Offline" not in str(view)
 
 
 def test_screens_are_remembered_for_settings():

@@ -87,15 +87,17 @@ class Patches:
         """Every line. `devices` are app/main.py's (device, type, area, ...) rows, and `reports` each agent's last report."""
         now = now or time.time()
         out = []
-        for device, kind, area, *_ in devices:
+        for device, kind, *_ in devices:
             if device.id in reports:
                 out += self._from_agent(device, reports[device.id], now)
             elif device.updates is not None:
                 out += self._from_connection(device, now)
             elif device.id.startswith("switch:"):
                 out.append(self._from_switch(device, now))
-            elif kind.type in CANT_SAY and not device.id.endswith((":internet", ":site", ":collector")) and area in ("network", "hardware"):
-                out.append(self._line(device, "unknown", CANT_SAY[kind.type], "It can't say which version it has", "", [], how=["Open its own page or app and look for firmware or updates."]))
+            elif kind.type in CANT_SAY and not device.id.endswith((":internet", ":site", ":collector")):
+                has = str(device.info.get("Firmware") or "")  # a printer says which one it has, but not whether there's a newer one
+                out.append(self._line(device, "unknown", CANT_SAY[kind.type], "It can't say if there's a newer version" if has else "It can't say which version it has", has, [],
+                                      how=["Open its own page or app and look for firmware or updates."]))
         for row in out:
             row["area"] = "software" if row["device"].startswith("homeassistant:") else "hardware"
             self._settle(row, now)

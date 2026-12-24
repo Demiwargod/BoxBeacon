@@ -61,6 +61,8 @@ class Collector:
         # Everything it knows is on the network, even things that aren't watched: [{"ip", "mac", "name", "behind", "port"}],
         # where "behind" is the id of the switch or access point it's connected to. Only UniFi knows this so far.
         self.neighbours: list[dict] = []
+        # The networks it looks after: [{"network": "192.168.2.1/24", "name": "Cameras"}]. Again, only UniFi knows this so far.
+        self.networks: list[dict] = []
         # The ports of any switches it looks after: {device id: [{"number", "up", "speed", "power", "fibre", "note"}]}.
         self.fronts: dict[str, list[dict]] = {}
 

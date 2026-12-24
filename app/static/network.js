@@ -482,6 +482,8 @@ document.addEventListener("click", async (ev) => {
     if (confirm(`Stop watching ${name}? Its graphs and history go too.`) && await tryTo("DELETE", `/api/switches/${encodeURIComponent(id)}`, null, "Stopped watching it")) { closeWindow(); finderPick = ""; afterChange(); }
     return;
   }
+  const whole = on("map-all");
+  if (whole) { mapAll = whole.dataset.mapAll; render(); return; }
   const fine = on("fine"), yes = on("yes"), move = on("move"), work = on("work-out"), spot = on("spot");
   if (fine) { const [id, number] = two(fine, "fine"); if (await tryTo("POST", "/api/joins/fine", { switch: id, port: number }, "All right. It won't ask again.")) { finderPick = ""; afterChange(); } return; }
   if (yes) { const [id, to] = two(yes, "yes"); if (await tryTo("PUT", `/api/joins/${encodeURIComponent(id)}`, { to }, "Thank you. That's settled.")) afterChange(); return; }
@@ -503,6 +505,7 @@ document.addEventListener("change", (ev) => {
 let webMap = null;        // the latest answer from /api/network/map
 let mapPick = "";         // what's pressed on it
 let mapNarrow = null;     // whether the phone's version was asked for
+let mapAll = "";          // the thing whose whole list is showing in the panel
 const HOW_KNOWN = { "worked out": ["ok", "Worked it out"], told: ["pen", "You told us"], guess: ["guess", "Best guess"] };
 const RINGS = { ok: "#2f9e5f", warn: "#e0a010", crit: "#cf3a34", down: "#cf3a34", purple: "#5f3dc4", offline: "#a7b2c1", unknown: "#8794a6", guess: "#d99a0c" };
 
@@ -522,8 +525,10 @@ function threads(rings, spokes) {
 
 PAGES.map = {
   async load(second) {
-    mapNarrow = window.innerWidth < 760;
-    webMap = await ask("GET", `/api/network/map${mapNarrow ? "?narrow=1" : ""}`);
+    const narrow = mapNarrow = window.innerWidth < 760;
+    const answer = await ask("GET", `/api/network/map${narrow ? "?narrow=1" : ""}`);
+    if (narrow !== mapNarrow) return;  // the window changed size while this was on its way, so another one is coming
+    webMap = answer;
     if (second && this.asked !== second && webMap.about[second]) mapPick = second;
     this.asked = second;
     if (!webMap.about[mapPick]) mapPick = webMap.ask[0]?.id in webMap.about ? webMap.ask[0].id : webMap.centre;
@@ -539,13 +544,14 @@ PAGES.map = {
     // Without a switch to ask, everything on a cable looks as if it's plugged straight into the gateway.
     const blind = can.admin && !Object.values(m.about).some((a) => a.kind === "switch" && a.asked);
     const questions = m.ask.slice(0, 4).map((q) => this.question(q)).join("") + (blind ? `<section class="box question"><span class="mark">?</span><div><h2>Box Beacon can't ask any switches yet</h2><span class="s">This is what UniFi can see. Once your switches answer, the map shows what's really plugged into what.</span></div><div class="buttons"><a class="btn primary" href="#network/find">Find switches</a></div></section>` : "");
-    const text = searchText.toLowerCase(), found = !text ? [] : Object.entries(m.about).filter(([, a]) => `${a.name} ${a.address} ${a.model}`.toLowerCase().includes(text)).slice(0, 12);
+    const text = searchText.toLowerCase(), found = !text ? [] : Object.entries(m.about).filter(([, a]) => `${a.name} ${a.address} ${a.model} ${a.maker} ${a.mac}`.toLowerCase().includes(text)).slice(0, 12);
     const side = text ? `<div class="top"><h2>${found.length ? "Found" : "Nothing matches"}</h2></div>${found.map(([id, a]) => `<button type="button" class="found plain" data-spot="${esc(id)}"><span><b>${esc(a.name)}</b><span class="s">${esc(whereWords(a.where))}</span></span></button>`).join("")}` : this.detail(mapPick);
     const legend = [['<i class="node full"></i>', "Can be asked"], ['<i class="node"></i>', "Can't be asked"], ['<i class="bar" style="background:#4a86ee"></i>', "Cable"], ['<i class="dotted"></i>', "Wi-Fi"], ['<i class="dashed"></i>', "Best guess"],
+      ...(m.containers || Object.values(m.about).some((a) => a.where.link === "inside") ? [['<i class="inside"></i>', "Runs on it"]] : []),
       ...(mapNarrow ? [] : [['<i class="small on"></i>', "On"], ['<i class="small"></i>', "Off"]])];
     const lost = m.unplaced.length ? `<section class="box"><div class="title"><h2>Not on the map yet</h2><span>${plural(m.unplaced.length, "device")}</span></div><p class="note pad-side">No switch has seen these, so Box Beacon can't tell where they're plugged in.</p>
-      <div class="lost-list">${m.unplaced.slice(0, 30).map((id) => `<span>${esc(m.about[id].name)}${can.admin ? ` <button type="button" class="text" data-move="${esc(id)}">Say where</button>` : ""}</span>`).join("")}${m.unplaced.length > 30 ? `<span class="s">and ${m.unplaced.length - 30} more</span>` : ""}</div></section>` : "";
-    return `${top(`${plural(m.count, "device")} and how they're joined.${m.ask.length ? ` ${plural(m.ask.length, "join")} to check.` : ""}`)}
+      <div class="lost-list">${m.unplaced.slice(0, 30).map((id) => `<span>${esc(m.about[id].name)} <span class="muted">${esc(m.about[id].address || m.about[id].mac)}</span>${can.admin ? ` <button type="button" class="text" data-move="${esc(id)}">Say where</button>` : ""}</span>`).join("")}${m.unplaced.length > 30 ? `<span class="s">and ${m.unplaced.length - 30} more</span>` : ""}</div></section>` : "";
+    return `${top(`${plural(m.count, "device")}${m.containers ? ` and ${plural(m.containers, "container")},` : ""} and how they're joined.${m.ask.length ? ` ${plural(m.ask.length, "join")} to check.` : ""}`)}
       ${questions ? `<div class="questions">${questions}</div>` : ""}
       <div class="cols"><section class="box web" style="flex:7 1 480px">${this.web(m)}<div class="legend">${legend.map(([art, words]) => `<span>${art}${words}</span>`).join("")}</div></section>
         <section class="box pad map-side" style="flex:3 1 300px" aria-live="polite">${side}</section></div>${lost}`;
@@ -565,7 +571,7 @@ PAGES.map = {
     const by = Object.fromEntries(m.spots.map((s) => [s.id, s])), icons = Object.fromEntries(state.areas.flatMap((a) => a.types.map((t) => [t.key, t.icon])));
     const lines = m.lines.map(([a, b]) => {
       const A = by[a], B = by[b], join = m.about[b]?.where.to === a ? m.about[b].where : m.about[a]?.where || {}, small = B.kind === "dot", bad = ["warn", "crit", "down", "purple"].includes(m.about[b]?.stage) && B.kind !== "middle";
-      const look = join.how === "guess" && !small ? 'stroke="#d99a0c" stroke-dasharray="7 6"' : join.link === "wifi" ? `stroke="${small ? "#a9b5c4" : "#8794a6"}" stroke-dasharray="0.1 ${small ? 4.5 : 6}"` : `stroke="${small ? "#9dbcf5" : bad ? "#d99a0c" : "#4a86ee"}"`;
+      const look = join.link === "inside" ? 'stroke="#b3bdca"' : join.how === "guess" && !small ? 'stroke="#d99a0c" stroke-dasharray="7 6"' : join.link === "wifi" ? `stroke="${small ? "#a9b5c4" : "#8794a6"}" stroke-dasharray="0.1 ${small ? 4.5 : 6}"` : `stroke="${small ? "#9dbcf5" : bad ? "#d99a0c" : "#4a86ee"}"`;
       return `<path d="M${A.x} ${A.y}L${B.x} ${B.y}" ${look} stroke-width="${small ? 1.6 : B.kind === "leaf" ? 2.2 : 3.2}" stroke-linecap="round"/>`;
     }).join("");
     const nodes = m.spots.map((s) => {
@@ -588,17 +594,23 @@ PAGES.map = {
     if (!a) return `<p class="empty">Press anything on the map.</p>`;
     const hidden = a.kind === "hidden", [how, words] = HOW_KNOWN[a.where.how] || ["", ""], type = state.types.find((t) => t.key === a.type)?.label;
     const known = how ? `<span class="how ${how}">${how === "pen" ? picture("pen", 14) : how === "ok" ? mark("ok", 13) : "?"} ${words}</span>` : "";
-    const under = a.under.slice(0, 8).map(([name, one]) => `<li><button type="button" class="text" data-spot="${esc(one)}">${esc(name)}</button></li>`).join("");
-    const rest = a.under.length + a.more - Math.min(8, a.under.length);
-    const facts = [["Plugged into", a.where.to ? `${a.where.to_name || "Internet"}${a.where.port ? `, port ${a.where.port}` : a.where.link === "wifi" ? ", by Wi-Fi" : ""}` : ""], ["How we know", known, true], ["Speed", speedWords(a.speed)], ["Address", a.address]].filter(([, v]) => v);
+    const inside = a.where.link === "inside", container = a.kind === "container", all = mapAll === id, most = all ? a.under.length : 8;
+    const under = a.under.slice(0, most).map(([name, one]) => `<li><button type="button" class="text" data-spot="${esc(one)}">${esc(name)}</button></li>`).join("");
+    const rest = a.under.length + a.more - Math.min(most, a.under.length), full = state.devices.find((d) => d.id === a.device);
+    // The whole list is on the device's own page. Something without a page, such as a switch nobody can see, opens its list here.
+    const tab = full && (full.connected ? "connected" : full.containers ? "containers" : full.running ? "running" : "");
+    const more = rest <= 0 ? "" : tab ? `<li><a href="${deviceLink(a.device)}/${tab}">and ${rest} more</a></li>` : all ? `<li class="s">and ${rest} more</li>` : `<li><button type="button" class="text" data-map-all="${esc(id)}">and ${rest} more</button></li>`;
+    const facts = [[inside ? "Runs on" : a.where.link === "wifi" ? "Joined to" : "Plugged into", a.where.to ? `${a.where.to_name || "Internet"}${a.where.port ? `, port ${a.where.port}` : a.where.link === "wifi" ? ", by Wi-Fi" : ""}` : ""], ["How we know", inside ? "" : known, true],
+      ["Speed", speedWords(a.speed)], ["Made by", a.model.includes(a.maker) ? "" : a.maker], ["Address", a.address], ["MAC address", a.mac]].filter(([, v]) => v);
     const slow = a.speed && a.speed < 1000 && a.kind === "wifi" ? `<p class="hint">It can do 1 Gb. Either the cable is damaged, or there's a slower switch in between.</p>` : "";
     const buttons = [a.device ? `<a class="btn" href="${deviceLink(a.device)}">Open it</a>` : "", a.kind === "switch" && a.asked && id.startsWith("switch:") ? `<a class="btn" href="${switchLink(id)}">See its ports</a>` : "",
       hidden && can.admin ? `<button type="button" class="btn primary" data-add-switch="${esc(a.where.to)}|${esc(a.where.port)}">Add it</button><button type="button" class="btn" data-fine="${esc(a.where.to)}|${esc(a.where.port)}">It isn't a switch</button>` : "",
-      can.admin && !hidden && !["internet", "outside", "gateway"].includes(a.kind) ? `<button type="button" class="btn" data-move="${esc(id)}">${picture("pen", 14)}Move it</button>` : ""].join("");
-    return `<div class="top"><div><h2>${esc(a.name)}</h2><span class="s">${esc(a.model || type || "")}</span></div>${a.stage === "guess" ? pill("warn", "What is it?") : pill(a.stage, id.startsWith("mac:") ? (a.stage === "ok" ? "On" : "Off") : undefined)}</div>
+      container ? `<a class="btn" href="${deviceLink(a.host)}/containers">See its machine's containers</a>` : "",
+      can.admin && !hidden && !inside && !["internet", "outside", "gateway"].includes(a.kind) ? `<button type="button" class="btn" data-move="${esc(id)}">${picture("pen", 14)}Move it</button>` : ""].join("");
+    return `<div class="top"><div><h2>${esc(a.name)}</h2><span class="s">${esc([container ? "Container" : type === "Other" ? "" : type && oneOf(type), a.model === a.name ? "" : a.model].filter(Boolean).join(" · "))}</span></div>${a.stage === "guess" ? pill("warn", "What is it?") : pill(a.stage, container ? a.summary : id.startsWith("mac:") ? (a.stage === "ok" ? "On" : "Off") : undefined)}</div>
       ${a.stage !== "ok" && a.device && a.summary ? `<p class="hint amber">${esc(a.summary)}</p>` : slow}
       <dl class="facts">${facts.map(([k, v, html]) => `<div><dt>${k}</dt><dd>${html ? v : esc(v)}</dd></div>`).join("")}</dl>
-      ${under ? `<h3>${a.kind === "internet" ? "Joined to it" : "Behind it"}</h3><ul class="under-list">${under}${rest > 0 ? `<li class="s">and ${rest} more</li>` : ""}</ul>` : ""}
+      ${under ? `<h3>${a.kind === "internet" ? "Joined to it" : tab === "containers" || tab === "running" ? "On it" : "Behind it"}</h3><ul class="under-list">${under}${more}</ul>` : ""}
       ${a.behind && a.kind !== "internet" ? `<p class="fails"><b>If it fails,</b> ${plural(a.behind, "device goes", "devices go")} with it. You get one alert, not one for each.</p>` : ""}<div class="buttons">${buttons}</div>`;
   },
 };

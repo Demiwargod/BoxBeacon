@@ -11,7 +11,8 @@ Two ways to log in (set one in config.yaml):
 
 Every UniFi device (gateway, switch, access point) becomes its own tile. UniFi
 also knows which switch or access point everything on the network is connected
-to, so when a switch fails, one email can say what went with it.
+to, so when a switch fails, one email can say what went with it. And it knows
+which networks there are, so New devices can offer to look at them all.
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ LEGACY_STATE = {
 LEGACY_TYPE = {"ugw": "Gateway", "uxg": "Gateway", "udm": "Gateway", "usw": "Switch", "uap": "Access point"}
 LINKS_EVERY_SECONDS = 600  # how often to ask what's connected to what
 MAX_CLIENTS = 2000
+MAX_NETWORKS = 64
+NOT_YOURS = ("wan", "vpn")  # networks of UniFi's that lead somewhere else
 HEALTH = {"ok": Status.OK, "warning": Status.WARN, "error": Status.CRIT}
 
 
@@ -176,6 +179,17 @@ class UniFiCollector(Collector):
             pass
         self.neighbours = [{"ip": c.get("ipAddress"), "mac": c.get("macAddress"), "name": c.get("name"),
                             "behind": ids.get(c.get("uplinkDeviceId"), "")} for c in found]
+        await self._read_networks(sid)
+
+    async def _read_networks(self, sid: str) -> None:
+        """Ask which networks there are. An older version of UniFi can't say, and nothing else depends on it."""
+        try:
+            listed = (await self._int_get(f"/v1/sites/{sid}/networks", {"limit": MAX_NETWORKS})).get("data") or []
+            about = await asyncio.gather(*(self._int_get(f"/v1/sites/{sid}/networks/{n['id']}") for n in listed[:MAX_NETWORKS] if n.get("enabled", True)))
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+            return
+        settings = [(one.get("name"), one.get("ipv4Configuration") or {}) for one in about]
+        self.networks = [{"network": f"{v4['hostIpAddress']}/{v4['prefixLength']}", "name": name} for name, v4 in settings if v4.get("hostIpAddress") and v4.get("prefixLength")]
 
     async def _collect_integration(self) -> list[Device]:
         sites = (await self._int_get("/v1/sites", {"limit": 50})).get("data", [])
@@ -292,6 +306,12 @@ class UniFiCollector(Collector):
                 clients = []
             self.neighbours = [{"ip": c.get("ip"), "mac": c.get("mac"), "name": c.get("name") or c.get("hostname"), "port": str(c.get("sw_port") or "") if c.get("is_wired") else "",
                                 "behind": by_mac.get(str(c.get("sw_mac") if c.get("is_wired") else c.get("ap_mac")).lower(), "")} for c in clients]
+            try:
+                networks = (await self._legacy_get("rest/networkconf"))[:MAX_NETWORKS]
+            except (httpx.HTTPError, ValueError):
+                networks = []  # this account may not be allowed to see them
+            self.networks = [{"network": n["ip_subnet"], "name": n.get("name")} for n in networks
+                             if n.get("ip_subnet") and n.get("enabled", True) and not any(word in str(n.get("purpose")) for word in NOT_YOURS)]
 
         out: list[Device] = []
         for d in devices:

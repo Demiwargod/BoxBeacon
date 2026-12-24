@@ -13,8 +13,8 @@ from tests.conftest import TOKEN_HEADER
 
 
 def test_numbers_are_counted_not_compared_letter_by_letter():
-    names = ["BarhamNas10", "BarhamNas2", "BarhamNas1", "BarhamNas3"]
-    assert sorted(names, key=natural_key) == ["BarhamNas1", "BarhamNas2", "BarhamNas3", "BarhamNas10"]
+    names = ["StudioNas10", "StudioNas2", "StudioNas1", "StudioNas3"]
+    assert sorted(names, key=natural_key) == ["StudioNas1", "StudioNas2", "StudioNas3", "StudioNas10"]
 
 
 def test_capitals_do_not_matter():
@@ -44,9 +44,9 @@ def test_card_lists_volumes_in_order_with_problems_first():
 
 
 def test_dashboard_lists_devices_by_name_not_by_status(client, auth):
-    for name, cpu in (("BarhamNas10", 5), ("BarhamNas2", 99), ("BarhamNas1", 5)):  # NAS2 is the one with a problem
+    for name, cpu in (("StudioNas10", 5), ("StudioNas2", 99), ("StudioNas1", 5)):  # NAS2 is the one with a problem
         client.post("/api/agent/report", headers=TOKEN_HEADER,
                     json={"id": name.lower(), "name": name, "type": "linux", "metrics": {"cpu_percent": cpu}})
-    names = [d["name"] for d in client.get("/api/state", headers=auth).json()["devices"] if d["name"].startswith("Barham")]
-    assert names == ["BarhamNas1", "BarhamNas2", "BarhamNas10"]
+    names = [d["name"] for d in client.get("/api/state", headers=auth).json()["devices"] if d["name"].startswith("StudioNas")]
+    assert names == ["StudioNas1", "StudioNas2", "StudioNas10"]
 

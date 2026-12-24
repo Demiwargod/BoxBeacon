@@ -2,22 +2,24 @@
   Box Beacon dashboard - the menu, the everyday pages, and what every page shares.
 
   What it does: asks the server for the latest state every few seconds and
-  redraws the open page. This file has the Overview (what needs attention, the
-  circle, the last 24 hours), a page for each area (Network, Hardware...) and
-  the page for one device, with its graphs. Plain JavaScript, no build step.
+  redraws the open page. This file has the Overview's searching and filtering
+  (front.js draws it, and the wall screen with it), a page for each area
+  (Network, Hardware...) and the page for one device, with its graphs. Plain
+  JavaScript, no build step.
 
   The address after # says which page is open, so Back, bookmarks and links in
   emails work: #overview, #hardware, #hardware/server, #device/agent:pi5,
-  #issues/12, #cloud/costs, #settings/history.
+  #device/agent:pi5/containers, #issues/12, #cloud/costs, #settings/history.
 
   What uses it: app/static/index.html.
-  What it needs: circle.js loaded before it; pages.js, settings.js and
-  cloud.js, loaded after it, add their own pages to PAGES. The server's /api/state, /api/events
+  What it needs: circle.js and front.js, loaded before it. The others, loaded
+  after it, add their own pages to PAGES. The server's /api/state, /api/events
   and /api/history, all behind the login.
 */
 "use strict";
 
-// The stages' words, colours and order, esc(), lasted(), clock(), until() and the circle come from circle.js.
+// The stages' words, colours and order, esc(), lasted(), clock(), until() and the circle come from circle.js;
+// status labels, plural(), the 24-hour bars and the front page's boxes from front.js.
 
 // Simple line pictures for the menu, the areas and the types (drawn here, no brand logos).
 const PICTURES = {
@@ -35,8 +37,23 @@ const PICTURES = {
   recorder: '<rect x="2.5" y="10" width="19" height="9" rx="2"/><circle cx="7" cy="14.5" r="1.6"/><path d="M11.5 14.5h6"/><path d="M8 10l2-5h4l2 5"/>',
   ups: '<rect x="3" y="6" width="16" height="13" rx="2"/><path d="M19 10.5h2v4h-2"/><path d="M11.5 8.5L8.5 13h4l-3 4.5"/>',
   mobile: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>',
-  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>',
+  tablet: '<rect x="4.5" y="2.5" width="15" height="19" rx="2"/><path d="M10.5 18.5h3"/>',
+  phone: '<path d="M3 10.6c0-7.4 18-7.4 18 0v1.9h-4.6V9.8a14 14 0 0 0-8.8 0v2.7H3z"/><path d="M8 12.5h8l2.4 8H5.6z"/><circle cx="12" cy="16.5" r="1.7"/>',
   printer: '<path d="M7 9V3.5h10V9"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+  printer3d: '<path d="M4 3.5h16v17H4zM4 8h16M12 8v2.5"/><path d="M10.2 10.5h3.6L12 13.3z"/><path d="M8 17.3h8"/>',
+  plug: '<path d="M8.5 3v5M15.5 3v5M6 8h12v3.5a6 6 0 0 1-12 0zM12 17.5V21"/>',
+  smartswitch: '<rect x="4.5" y="3" width="15" height="18" rx="2"/><rect x="9" y="7" width="6" height="10" rx="1.2"/><path d="M9 12h6"/>',
+  light: '<path d="M8.7 14.6a6.3 6.3 0 1 1 6.6 0v2.9H8.7zM10 20.7h4"/>',
+  doorbell: '<rect x="7" y="2.5" width="10" height="19" rx="3"/><circle cx="12" cy="8" r="2"/><circle cx="12" cy="15.8" r="1.8"/>',
+  alarm: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10zM10 19a2.2 2.2 0 0 0 4 0"/>',
+  heating: '<path d="M10 13.8V5a2 2 0 0 1 4 0v8.8a4 4 0 1 1-4 0zM12 9v7"/>',
+  energy: '<path d="M13 2.5L5 13.5h6L10 21.5l8-11h-6z"/>',
+  speaker: '<rect x="5.5" y="2.5" width="13" height="19" rx="2"/><circle cx="12" cy="14.5" r="3.6"/><circle cx="12" cy="6.8" r="1.2"/>',
+  tv: '<rect x="2.5" y="4.5" width="19" height="13" rx="1.5"/><path d="M7 20.5h10"/>',
+  hub: '<circle cx="12" cy="12" r="2.2"/><path d="M7.6 7.6a6.2 6.2 0 0 0 0 8.8M16.4 7.6a6.2 6.2 0 0 1 0 8.8M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/>',
+  appliance: '<rect x="4" y="2.5" width="16" height="19" rx="2"/><circle cx="12" cy="13.5" r="4.6"/><path d="M7.5 6h3"/><circle cx="16.2" cy="6" r=".8"/>',
+  smart: '<rect x="7" y="7" width="10" height="10" rx="1.6"/><path d="M10 7V4M14 7V4M10 20v-3M14 20v-3M7 10H4M7 14H4M20 10h-3M20 14h-3"/>',
+  container: '<path d="M12 3l8 4.3v9.4L12 21l-8-4.3V7.3z"/><path d="M4 7.3l8 4.3 8-4.3M12 11.6V21"/>',
   internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
   web: '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M2.5 8.5h19"/><path d="M7 14l2-2-2-2M11 15h5"/>',
   building: '<rect x="4.5" y="3" width="15" height="18" rx="1.5"/><path d="M8.5 7h2M13.5 7h2M8.5 11h2M13.5 11h2M8.5 15h2M13.5 15h2"/><path d="M10.5 21v-3h3v3"/>',
@@ -52,21 +69,18 @@ const PICTURES = {
   mute: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10zM10 19a2.2 2.2 0 0 0 4 0M4 4l16 16"/>',
   find: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/>',
   back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
-};
-
-// The little marks inside a status label, on a 16 by 16 grid.
-const MARKS = {
-  ok: '<path d="M3.4 8.6l3 3 6.2-6.8"/>', warn: '<path d="M8 3v6.2M8 12.5v.1"/>', crit: '<path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/>',
-  down: '<path d="M8 3v9.5M4 8.7l4 4 4-4"/>', purple: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.2"/>',
-  offline: '<circle cx="8" cy="8" r="4.5"/>', unknown: '<path d="M5.7 6.2a2.3 2.3 0 1 1 3.4 2c-.8.5-1.1.9-1.1 1.6M8 12.7v.1"/>',
+  fold: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
 };
 
 // What to do when an area is empty.
 const HELP = {
   network: "Connect your UniFi network in Settings, or find printers, switches and more in New devices.",
-  hardware: "Add Windows PCs, Macs and Pis in New devices, or a QNAP in Settings.",
+  hardware: "Add Windows PCs, Macs, Pis and printers in New devices, or a QNAP in Settings.",
+  phones: "Add phones and tablets in New devices.",
+  cctv: "Add cameras and recorders in New devices.",
+  iot: "Add smart plugs, doorbells, speakers and more in New devices.",
   internet: "Connect UniFi for internet health, or add a website in Certificates.",
-  software: "Connect Home Assistant in Settings.",
+  software: "Connect Home Assistant in Settings. Docker containers appear by themselves, from the agent on each Pi or Linux machine.",
   other: "Devices Box Beacon couldn't place. Choose their type in Settings, Device types.",
 };
 
@@ -79,6 +93,7 @@ let stageFilter = "";     // the Overview tile that's pressed: "", "down", "crit
 let showAll = false;      // true when the Overview lists every problem, not just the worst few
 let areaShow = "all";     // an area's list: "all", "problems" or "offline"
 let popOpen = "";         // which Mute button has its little window open
+const unfolded = new Set(); // the groups in lists that have been opened, e.g. "iot|Meross smart plugs"
 
 /** Every page by the first part of its address. Each has draw(parts), and perhaps load(parts) and after(parts). */
 const PAGES = {};
@@ -88,21 +103,6 @@ const PAGES = {};
 const picture = (name, size = 18) =>
   `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PICTURES[name] || PICTURES.other}</svg>`;
-/** The mark for a stage, e.g. a tick for OK. */
-const mark = (stage, size = 13) =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-     stroke-linejoin="round" aria-hidden="true">${MARKS[stage] || MARKS.unknown}</svg>`;
-/** A status label with its mark and word, e.g. "✕ Critical". Down flashes. */
-const pill = (stage, text) =>
-  `<span class="pill ${esc(stage)}${stage === "down" ? " flash" : ""}">${stage === "info" || stage === "lock" || stage === "off" ? "" : mark(stage)}${esc(text ?? WORD[stage])}</span>`;
-/** A small coloured square holding a status mark. */
-const dot = (stage) => `<span class="dot ${esc(stage)}${stage === "down" ? " flash" : ""}" aria-hidden="true">${mark(stage, 14)}</span>`;
-const isProblem = (d) => RANK[d.stage] >= RANK.warn;
-const worstOf = (devices) => devices.reduce((w, d) => (RANK[d.stage] > RANK[w] ? d.stage : w), "ok");
-const plural = (n, word, words = `${word}s`) => `${n} ${n === 1 ? word : words}`;
-/** One of a type, e.g. "Servers" -> "Server". UPS, Wi-Fi and Storage stay as they are. */
-const oneOf = (label) => (label === "Switches" ? "Switch" : label.replace(/s$/, ""));
-const byWorst = (a, b) => RANK[b.stage] - RANK[a.stage] || (a.since || 0) - (b.since || 0);
 
 /** "Today 10:42", "Yesterday 17:20" or "21 Dec", with the time for anything this week. */
 function when(ts) {
@@ -217,6 +217,16 @@ function muteButton(kind, id, quiet) {
   return `<div class="pop"><button type="button" class="btn" id="mute-button" aria-expanded="${open}" data-pop="${esc(key)}">${picture("mute", 16)}Mute</button>${sheet}</div>`;
 }
 
+/** A list sorted into groups: a Map from each group's name to what's in it, in the order they were found. */
+function groupBy(list, nameOf) {
+  const groups = new Map();
+  for (const item of list) { const name = nameOf(item); groups.set(name, [...(groups.get(name) || []), item]); }
+  return groups;
+}
+/** A group's name in a list. Pressing it shows or hides what's in it. */
+const foldButton = (key, name, count) =>
+  `<button type="button" class="fold" data-fold="${esc(key)}" aria-expanded="${unfolded.has(key)}">${picture("fold", 14)}<span>${esc(name)}</span><b>${count}</b></button>`;
+
 /** A search box. */
 const searchBox = (label) => `<label class="find">${picture("find", 16)}<span class="sr">${esc(label)}</span>
     <input type="search" id="search" placeholder="${esc(label)}" value="${esc(searchText)}" autocomplete="off" spellcheck="false"></label>`;
@@ -227,43 +237,27 @@ function matchesSearch(d) {
   return searchText.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
-const RANK_NAMES = Object.keys(RANK); // the stage for each number in the 24-hour bars
-/** A 24-hour bar: 48 half hours, coloured by the worst in each. Runs of the same colour are joined, so it stays light to draw. */
-function dayBar(slots, label) {
-  if (!slots?.length) return "";
-  const colours = slots.map((rank) => (rank === null || rank === undefined ? "#e4e9ef" : rank < 0 ? "#c3ccd8" : COLOUR[RANK_NAMES[rank]]));
-  const parts = [];
-  for (let i = 0; i < colours.length;) {
-    let j = i;
-    while (colours[j] === colours[i]) j += 1;
-    parts.push(`${colours[i]} ${(i / 48 * 100).toFixed(1)}% ${(j / 48 * 100).toFixed(1)}%`);
-    i = j;
-  }
-  const seen = slots.filter((rank) => rank !== null && rank !== undefined && rank >= 0);
-  const good = seen.filter((rank) => rank < RANK.warn).length;
-  const words = seen.length ? `${label}, last 24 hours: OK for ${Math.round(good / seen.length * 100)}% of the time it was seen` : `${label}: no data yet`;
-  return `<span class="day" role="img" aria-label="${esc(words)}" title="${esc(words)}" style="background:linear-gradient(90deg,${parts.join(",")})"></span>`;
-}
-
 // ------------------------------------------------------------------ getting around
 /** Part of an address as plain text. One that was cut short when it was copied is used as it is. */
 function plain(text) {
   try { return decodeURIComponent(text); } catch { return text; }
 }
-/** The parts of the address after #, e.g. ["hardware", "server"]. */
+/** The parts of the address after #, e.g. ["hardware", "server"], or ["device", "agent:pi5", "containers"] for a tab on a device's page. */
 function parts() {
   const [first, ...rest] = location.hash.replace(/^#\/?/, "").split("/");
-  return [first || "overview", rest.map(plain).join("/")];
+  const tab = first === "device" && rest.length > 1 && ["connected", "running", "containers"].includes(rest.at(-1)) ? rest.pop() : "";
+  return [first || "overview", rest.map(plain).join("/"), tab];
 }
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
 /** Pages of their own that live under an area in the menu, by the start of their address. */
-const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime" };
+const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime" };
 /** The page to draw: an area by its own name, or one from PAGES. */
 function pageFor(first) {
   const inside = PAGES[INSIDE[`${first}/${parts()[1].split("/")[0]}`]];
   if (inside && (first !== "network" || can.admin || !parts()[1].startsWith("find"))) return inside;
   if (state?.areas.some((a) => a.key === first)) return PAGES.area;
+  if (first === "software") return PAGES.containers; // containers are the only software there is
   if (first === "settings" && !can.admin) return PAGES.overview;
   return PAGES[first] || PAGES.overview;
 }
@@ -276,6 +270,8 @@ function insideArea(area) {
   const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key)]);
   // Switches is there from the start for admins, as it's the way to add the first one.
   if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, ""]);
+  const { hosts: machines, bad, worst } = state.menu.containers;
+  if (area.key === "software" && machines) types.push(["containers", "Containers", bad, worst]);
   return types.length > 1 ? [["all", "All", 0, ""], ...types] : types;
 }
 /** How many of these devices have a problem, and the colour for the worst: [2, "crit"]. */
@@ -294,7 +290,10 @@ function drawMenu() {
   const group = (key, label, icon, pages, count, kind, words) => (!pages.length ? entry(key, label, icon, count, kind, words)
     : `<div class="part" data-part="${key}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map(([page, name, bad, worst]) =>
       `<a class="nav sub" href="#${key}/${page}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`).join("")}</div></div></div>`);
-  const areas = state.areas.map((a) => group(a.key, a.label, a.icon, insideArea(a), ...problemsIn((d) => d.area === a.key), "with problems"));
+  // Containers aren't devices, so on their own they don't make Software appear in the server's list.
+  const listed = [...state.areas], last = listed.at(-1)?.key === "other" ? listed.length - 1 : listed.length;
+  if (m.containers.hosts && !listed.some((a) => a.key === "software")) listed.splice(last, 0, { key: "software", label: "Software", icon: "apps", types: [] });
+  const areas = listed.map((a) => group(a.key, a.label, a.icon, insideArea(a), ...problemsIn((d) => d.area === a.key), "with problems"));
   // Without a cloud connected, only admins see Cloud: they can connect one.
   const cloud = !m.cloud_on && !can.admin ? "" : group("cloud", "Cloud", "cloud", [["storage", "Storage"], ["costs", "Costs"]], m.cloud, "warn", "needs attention");
   const html = [entry("overview", "Overview", "overview"), entry("map", "Map", "map", can.admin ? m.map || "" : "", "", "to check"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
@@ -339,7 +338,7 @@ function keepFocus(inside, redraw) {
   const now = document.activeElement;
   let find = null;
   if (now && inside.contains(now)) {
-    const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show", "data-port", "data-found", "data-spot", "data-why", "data-patch", "data-patch-kind"].find((n) => now.getAttribute(n));
+    const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show", "data-port", "data-found", "data-spot", "data-why", "data-patch", "data-patch-kind", "data-fold", "data-add"].find((n) => now.getAttribute(n));
     if (name) find = `[${name}="${CSS.escape(now.getAttribute(name))}"]`;
   }
   redraw();
@@ -406,14 +405,13 @@ async function refresh() {
 }
 
 // ------------------------------------------------------------------ Overview
-// Critical and over 8 hours share a tile: one is just the other left longer.
-const TILE_STAGES = { down: ["down"], crit: ["crit", "purple"], warn: ["warn"], ok: ["ok", "unknown"], offline: ["offline"] };
 
 /** The circle with a bubble for every device (drawn by circle.js). Bubbles are buttons: they open that device. */
 function circle(chosen = "", all = false) {
   const wanted = TILE_STAGES[stageFilter];
   return drawCircle(state.devices, {
     idOf: (d) => d.id,
+    spotOf: (d) => d.key,
     dimmed: (d) => !all && !((!wanted || wanted.includes(d.stage)) && matchesSearch(d)),
     describe: (d) => d.summary,
     buttons: true,
@@ -421,15 +419,8 @@ function circle(chosen = "", all = false) {
   });
 }
 
-/** One of the five tiles along the top. Pressing one shows only those. */
-function tile(key, label, note) {
-  const count = TILE_STAGES[key].reduce((sum, stage) => sum + (state.stages[stage] || 0), 0);
-  return `<button type="button" class="tile" data-tile="${key}" aria-pressed="${stageFilter === key}">
-    <span class="k"><i style="background:${COLOUR[key]}"></i>${label}</span><strong>${count}</strong><span class="s">${esc(note)}</span></button>`;
-}
-
 PAGES.overview = {
-  /** What needs attention, the circle, the last 24 hours and recent changes. */
+  /** The front page (front.js draws it), with whatever is being searched for or filtered. */
   draw() {
     const head = `<header class="head"><div><h1>Overview</h1><p>Updated ${clock(state.generated)}, every ${state.refresh_seconds} seconds</p></div>${searchBox("Search devices")}</header>`;
     if (!state.devices.length) {
@@ -437,43 +428,18 @@ PAGES.overview = {
         ? `<p>Add your computers and Pis in <a href="#new">New devices</a>, or connect UniFi, Home Assistant or a QNAP in <a href="#settings/connections">Settings</a>.</p>`
         : "<p>Ask a Box Beacon admin to add some devices.</p>"}</section>`;
     }
-    const down = state.devices.filter((d) => d.stage === "down"), muted = state.devices.filter((d) => isProblem(d) && d.quiet).length;
-    const longest = Math.min(...down.map((d) => d.since || Infinity));
-    const tiles = [
-      tile("down", "Down", down.length ? `Longest ${lasted(longest).replaceAll(" ", "\u00a0")}` : "Nothing is down"), // spaces that don't split the time over two lines
-      tile("crit", "Critical", state.stages.purple ? `${state.stages.purple} for over ${state.timing.purple_hours} h` : "None over 8 h"),
-      tile("warn", "Warnings", muted ? `${muted} muted` : "None muted"),
-      tile("ok", "OK", state.stages.unknown ? `${state.stages.unknown} not known` : "No action needed"),
-      tile("offline", "Offline", "PCs and phones"),
-    ].join("");
-    const wanted = TILE_STAGES[stageFilter];
+    const wanted = TILE_STAGES[stageFilter], choosing = Boolean(stageFilter || searchText);
     const show = state.devices.filter((d) => (wanted ? wanted.includes(d.stage) : searchText ? true : isProblem(d)) && matchesSearch(d)).sort(byWorst);
-    const title = stageFilter || searchText ? `${plural(show.length, "device")} found` : "Needs attention";
-    const most = wanted || searchText || showAll ? show.length : 9; // as many as sit beside the circle; the rest are in Issues
-    const rows = show.slice(0, most).map((d) => `<tr class="opens${d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
-        <th scope="row" class="c-name"><a href="${deviceLink(d.id)}">${esc(d.name)}</a><span class="s">${esc(oneOf(d.type_label))}</span></th>
-        <td class="c-status">${pill(d.stage)}</td><td class="c-what">${esc(d.summary)}${d.quiet ? `<span class="s">Quiet until ${until(d.quiet.until)}</span>` : ""}</td>
-        <td class="r nowrap c-for">${d.since ? lasted(d.since) : ""}</td></tr>`).join("");
-    const list = show.length
-      ? `<div class="scroll"><table class="list-table"><thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">What's happening</th><th scope="col" class="r">For</th></tr></thead><tbody>${rows}</tbody></table></div>${show.length > most ? `<p class="foot-note">And ${show.length - most} more. <button type="button" class="text" data-all>Show them all</button></p>` : ""}`
-      : `<div class="empty">${stageFilter || searchText ? "Nothing matches." : "Everything is fine. Nothing needs attention."}</div>`;
-    const link = stageFilter || searchText ? `<button type="button" class="text" data-tile="">Show everything</button>` : `<a href="#issues">Open in Issues</a>`;
-    const changes = events.slice(0, 7).map((e) => `<li><span class="muted">${clock(e.ts)}</span><i style="background:${COLOUR[e.new_status] || COLOUR.unknown}"></i>
-        <span title="${esc(e.summary)}"><b>${esc(e.device_name)}</b> ${changeWords(e)}</span></li>`).join("");
-    return `${head}<div class="tiles" role="group" aria-label="Show only">${tiles}</div>
-      <div class="over"><div><section class="box" aria-labelledby="list-title"><div class="title"><h2 id="list-title">${title}</h2>${link}</div>${list}</section>
-          <section class="box" aria-labelledby="day-title"><h2 id="day-title">Last 24 hours</h2><div class="areas">${state.areas.map((a) => `<div class="area"><span>${esc(a.label)}</span>
-            ${dayBar(a.history, a.label)}<b>${a.uptime === null ? "–" : `${a.uptime}%`}</b></div>`).join("")}</div></section></div>
-        <div><section class="box" aria-labelledby="circle-title"><div class="title"><h2 id="circle-title">All ${plural(state.devices.length, "device")}</h2><span>bigger is waiting longer</span></div>
-            <div class="circle">${circle()}</div></section>
-          <section class="box" aria-labelledby="changes-title"><h2 id="changes-title">Recent changes</h2>${changes ? `<ul class="changes">${changes}</ul>` : `<p class="empty">No changes yet.</p>`}</section></div></div>`;
+    const most = choosing || showAll ? show.length : 6; // as many as sit beside the circle; the rest are in Issues
+    const list = !show.length ? `<div class="empty">${choosing ? "Nothing matches." : "Everything is fine. Nothing needs attention."}</div>`
+      : `${deviceList(show.slice(0, most), true)}${show.length > most ? `<p class="foot-note">And ${show.length - most} more. <button type="button" class="text" data-all>Show them all</button></p>` : ""}`;
+    const needs = { title: choosing ? `${plural(show.length, "device")} found` : "Needs attention", list,
+      side: choosing ? `<button type="button" class="text" data-tile="">Show everything</button>` : `<a href="#issues">Open in Issues</a>` };
+    const changes = events.map((e) => ({ id: e.id, ts: e.ts, name: e.device_name, stage: e.new_status, summary: e.summary }));
+    const view = { ...state, muted: state.devices.filter((d) => isProblem(d) && d.quiet).length, changes };
+    return head + frontPage(view, { circle: circle(), needs, pressed: stageFilter });
   },
 };
-
-/** A change in words, e.g. "went offline". */
-function changeWords(e) {
-  return { ok: "is OK again", offline: "went offline", warn: "has a warning", crit: "turned critical", unknown: "stopped giving data" }[e.new_status] || esc(e.new_status);
-}
 
 // ------------------------------------------------------------------ an area: Network, Hardware and so on
 /** The readings a list can have a column for. Each finds the worst one on a device. */
@@ -483,10 +449,18 @@ const COLUMNS = [
   { label: "Fullest disk", of: (d) => fullest(d.gauges.filter((g) => /^(Disk|Volume|Pool) /.test(g.label))) },
   { label: "Response", of: (d) => d.gauges.find((g) => g.label === "Latency") },
   { label: "Hottest", of: (d) => fullest(d.gauges.filter((g) => /temp/i.test(g.label))) },
+  { label: "Lowest toner or ink", of: (d) => (d.type === "printer" ? d.gauges.filter((g) => / (toner|ink)$/.test(g.label)).sort((a, b) => a.value - b.value)[0] : null) },
 ];
 const fullest = (gauges) => gauges.reduce((most, g) => (!most || g.value > most.value ? g : most), null);
 const reading = (g) => `${Math.round(g.value)}${g.unit.trim() === "%" ? "%" : ` ${g.unit.trim()}`}`;
 const share = (g) => `${Math.max(2, Math.min(100, (g.value / (g.max || 100)) * 100)).toFixed(0)}%`;
+
+/** A line for several of the same sort of thing, and their own lines under it when it's open. The only group on a page is `always` open. */
+function groupRows(key, name, members, wide, row, always) {
+  const open = always || unfolded.has(key), away = members.filter((d) => d.stage === "offline").length, removable = members.filter((d) => d.removable && d.id.startsWith("watched:"));
+  const stop = can.admin && open && removable.length === members.length ? `<button type="button" class="text" data-stop-all="${esc(members.map((d) => d.id).join(" "))}" data-name="${esc(name)}">Stop watching all of these</button>` : "";
+  return `<tr class="group-line"><th scope="row" colspan="${wide}"><span class="group-row">${always ? `<b>${esc(name)}</b>` : foldButton(key, name, members.length)}<span class="s">${away ? `${away} offline` : "All answering"}</span>${stop}</span></th></tr>${open ? members.map(row).join("") : ""}`;
+}
 
 PAGES.area = {
   /** One list, worst first: everything in an area, or only the type chosen in the menu. */
@@ -504,13 +478,20 @@ PAGES.area = {
       const g = d.stage === "offline" || d.stage === "down" ? null : c.of(d); // an old reading would look like a live one
       return `<td class="c-num">${g ? `<span class="meter ${g.status}"><i style="--v:${share(g)}"></i><span>${esc(reading(g))}</span></span>` : ""}</td>`;
     };
-    const rows = show.map((d) => `<tr class="opens${d.stage === "down" ? " is-down" : d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
+    const row = (d) => `<tr class="opens${d.stage === "down" ? " is-down" : d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
         <td class="c-status">${pill(d.stage)}</td>
         <th scope="row" class="c-name"><a href="${deviceLink(d.id)}">${esc(d.name)}</a><span class="s">${esc([oneOf(d.type_label), d.address].filter(Boolean).join(" · "))}</span></th>
         <td class="c-what">${d.stage === "ok" ? "" : esc(d.summary)}</td><td class="nowrap c-for">${(isProblem(d) || d.stage === "offline") && d.since ? lasted(d.since) : ""}</td>
-        ${columns.map((c) => cell(d, c)).join("")}<td class="c-day">${dayBar(d.history, d.name)}</td></tr>`).join("");
+        ${columns.map((c) => cell(d, c)).join("")}<td class="c-day">${dayBar(d.history, d.name)}</td></tr>`;
+    // There can be dozens of the same smart plug. The ones with nothing wrong are kept together, a line for each maker, which opens to show them.
+    const together = area.key === "iot" && areaShow === "all" && !searchText, order = state.types.map((t) => t.key);
+    const groups = together ? [...groupBy(show.filter((d) => !isProblem(d)), (d) => d.group)].sort((a, b) => order.indexOf(a[1][0].type) - order.indexOf(b[1][0].type)) : [];
+    const alone = groups.length === 1 && groups[0][1].length === show.length; // the only group there is doesn't need to be opened first
+    const folds = ([name, members]) => members.length > 2 && `${area.key}|${name}`;
+    const rows = (together ? show.filter(isProblem) : show).map(row).join("") + groups.map((group) => (folds(group) ? groupRows(folds(group), ...group, columns.length + 5, row, alone) : group[1].map(row).join(""))).join("");
+    const allFolded = groups.length && !alone && groups.every((group) => folds(group) && !unfolded.has(folds(group))) && !show.some(isProblem); // nothing under the headings yet
     const list = show.length
-      ? `<div class="scroll"><table class="list-table"><thead><tr><th scope="col">Status</th><th scope="col">Device</th><th scope="col">What's happening</th><th scope="col">For</th>
+      ? `<div class="scroll"><table class="list-table"><thead${allFolded ? " hidden" : ""}><tr><th scope="col">Status</th><th scope="col">Device</th><th scope="col">What's happening</th><th scope="col">For</th>
           ${columns.map((c) => `<th scope="col" class="r">${c.label}</th>`).join("")}<th scope="col">Last 24 hours</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty">${searchText || areaShow !== "all" || type ? "Nothing here matches." : esc(HELP[area.key] || "Nothing here yet.")}</div>`;
     return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${searchBox("Name, address or problem")}</header>
@@ -522,6 +503,7 @@ PAGES.area = {
 // ------------------------------------------------------------------ one device
 let deviceEvents = [];                                    // the open device's own changes
 let graph = { id: "", label: "", span: "day", data: null }; // the graph being shown
+let models = null;                                         // the 3D printers to choose from, and what the open one's name says it is
 const SPANS = { day: ["24 h", "last 24 hours"], week: ["7 days", "last 7 days"], month: ["30 days", "last 30 days"], year: ["1 year", "last year"] };
 
 /** Choose the reading to graph first: the one that's wrong, or else the first one. */
@@ -530,11 +512,20 @@ function firstReading(d) {
   return bad && RANK[bad.status] >= RANK.warn ? bad.label : d.gauges[0]?.label || "";
 }
 
+/** The list of 3D printers, to say which one this is. Its name often says so already. */
+function modelPicker(d) {
+  if (!models) return esc(d.model);
+  const lists = Object.entries(models.makes).map(([make, names]) => `<optgroup label="${esc(make)}">${names.map((name) => `<option value="${esc(`${make} ${name}`)}"${models.chosen === `${make} ${name}` ? " selected" : ""}>${esc(name)}</option>`).join("")}</optgroup>`).join("");
+  return `<select class="pick" id="model" aria-label="Model"><option value="">${models.by_name ? `${esc(models.by_name)} (from its name)` : "Choose its model"}</option>${lists}</select>`;
+}
+
 PAGES.device = {
-  /** Fetch the open device's graph and its own changes. */
+  /** Fetch the open device's graph and its own changes, or what its open tab shows. */
   async load(id) {
-    const d = state.devices.find((x) => x.id === id);
+    const d = state.devices.find((x) => x.id === id), tab = parts()[2];
     if (!d) return;
+    if (tab) { await loadTab(d, tab); return; }
+    if (d.type === "printer3d" && can.admin) models = await ask("GET", `/api/printers-3d?${new URLSearchParams({ device: id })}`);
     if (graph.id !== id) { graph = { id, label: firstReading(d), span: graph.span, data: null }; deviceEvents = []; }
     const wanted = `${graph.id} ${graph.label} ${graph.span}`;
     const [data, changes] = await Promise.all([
@@ -543,7 +534,7 @@ PAGES.device = {
     if (wanted === `${graph.id} ${graph.label} ${graph.span}`) { graph.data = data; deviceEvents = changes; }
   },
   after() { drawGraph(); },
-  /** The circle and problems down the side; the device's readings, graph, changes and details beside them. */
+  /** The circle and problems down the side; the device's name, its tabs and what's in the open one beside them. */
   draw(id) {
     const d = state.devices.find((x) => x.id === id);
     if (!d) {
@@ -553,10 +544,20 @@ PAGES.device = {
     const area = state.areas.find((a) => a.key === d.area), problems = state.devices.filter(isProblem).sort(byWorst);
     const items = problems.slice(0, 12).map((p) => `<a class="item" href="${deviceLink(p.id)}"${p.id === id ? ' aria-current="true"' : ""}>${dot(p.stage)}
         <span style="min-width:0"><b>${esc(p.name)}</b><span class="s">${esc(p.summary)}</span></span><span class="for ${p.stage}">${p.since ? lasted(p.since) : ""}</span></a>`).join("");
-    const lead = d.stage === "ok" ? `<b class="ok">OK.</b> All checks are fine.` : d.stage === "offline" ? `<b>Offline${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}. PCs and phones are expected to come and go.`
+    const lead = d.stage === "ok" ? `<b class="ok">OK.</b> All checks are fine.` : d.stage === "offline" ? `<b>Offline${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}. ${["computer", "mobile", "tablet"].includes(d.type) ? "PCs and phones are" : "It's"} expected to come and go.`
       : `<b class="${d.stage}">${d.stage === "purple" ? WORD.crit : WORD[d.stage]}${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}`;
-    const numbers = Object.values(d.issues), old = d.stage === "offline" || d.stage === "down";
+    const numbers = Object.values(d.issues), tab = parts()[2];
     const issue = numbers.length ? `<a class="btn primary" href="#issues/${numbers[0]}">Open issue ${numbers[0]}</a>` : "";
+    return `<div class="device"><aside class="side" aria-label="Every device">${circle(id, true)}
+        <div class="title"><h2>Needs attention</h2><span>${problems.length} of ${state.devices.length}</span></div><div>${items || '<p class="note" style="padding:0 10px">Nothing else needs attention.</p>'}</div></aside>
+      <div class="main"><div><a class="back" href="#${esc(d.area)}">${picture("back", 15)}${esc(area?.label || "Back")}</a>
+        <div class="head" style="align-items:flex-start"><div><h1 style="font-size:26px">${esc(d.name)}</h1><p class="lead">${lead}</p></div>
+          <div class="buttons">${muteButton("device", d.id, d.quiet)}${issue}</div></div>${deviceTabs(d, tab)}</div>
+        ${tab ? drawTab(d, tab) : this.properties(d)}</div></div>`;
+  },
+  /** The Properties tab: readings, graph, checks, changes and details. */
+  properties(d) {
+    const id = d.id, old = d.stage === "offline" || d.stage === "down";
     const readings = d.gauges.map((g) => `<button type="button" class="reading ${old ? "" : g.status}" data-reading="${esc(g.label)}" aria-pressed="${graph.label === g.label}">
         <span class="k" title="${esc(g.label)}">${esc(g.label)}</span><strong>${esc(reading(g))}</strong><i style="--v:${share(g)}"></i></button>`).join("");
     const spans = Object.entries(SPANS).map(([key, [label]]) => `<button type="button" class="btn small" data-span="${key}" aria-pressed="${graph.span === key}">${label}</button>`).join("");
@@ -565,25 +566,21 @@ PAGES.device = {
         <div class="graph-part"><div class="head"><div><h2>${esc(graph.label)}, ${SPANS[graph.span][1]}</h2><span class="s">${graph.span === "year" ? "One average for each day" : "Every reading"}</span></div>
           <div class="buttons" role="group" aria-label="How far back">${spans}</div></div><div class="graph" id="graph"></div></div></section>` : "";
     const checks = d.checks.map((c) => `<tr><td style="width:1%">${pill(c.status)}</td><th scope="row">${esc(c.name)}</th><td>${esc(c.detail)}</td></tr>`).join("");
-    const log = deviceEvents.map((e) => `<tr><td class="nowrap muted">${when(e.ts)}</td><td>${pill(e.new_status in WORD ? e.new_status : "unknown")}</td><td>${esc(e.new_status === "ok" ? "Back to normal" : e.summary)}</td></tr>`).join("");
+    const log = deviceEvents.map((e) => `<tr class="opens" data-event="${e.id}"><td class="nowrap muted">${when(e.ts)}</td><td>${pill(e.new_status in WORD ? e.new_status : "unknown")}</td><td><button type="button" class="text">${esc(e.new_status === "ok" ? "Back to normal" : e.summary)}</button></td></tr>`).join("");
     const through = state.devices.find((x) => x.id === d.behind);
     const found = state.devices.find((x) => x.id === d.link_found); // what UniFi says, used unless something else is chosen
     const choose = `<select class="pick" id="behind" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (worked out)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
       .sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${esc(x.id)}"${x.id === d.behind && d.behind !== d.link_found ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
-    const facts = [["Type", esc(oneOf(d.type_label))], ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...Object.entries(d.info).map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
+    const model = d.type === "printer3d" && can.admin ? modelPicker(d) : esc(d.model), extra = Object.entries(d.info).filter(([k]) => k !== "Make" && k !== "Model");
+    const facts = [["Type", esc(oneOf(d.type_label))], ...(d.maker ? [["Make", esc(d.maker)]] : []), ...(model ? [["Model", model]] : []), ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...extra.map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
     const watched = d.id.startsWith("watched:");
     const remove = can.admin && d.removable ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
-    return `<div class="device"><aside class="side" aria-label="Every device">${circle(id, true)}
-        <div class="title"><h2>Needs attention</h2><span>${problems.length} of ${state.devices.length}</span></div><div>${items || '<p class="note" style="padding:0 10px">Nothing else needs attention.</p>'}</div></aside>
-      <div class="main"><div><a class="back" href="#${esc(d.area)}">${picture("back", 15)}${esc(area?.label || "Back")}</a>
-        <div class="head" style="align-items:flex-start"><div><h1 style="font-size:26px">${esc(d.name)}</h1><p class="lead">${lead}</p></div>
-          <div class="buttons">${muteButton("device", d.id, d.quiet)}${issue}</div></div></div>
-        ${readingsBox}
+    return `${readingsBox}
         <div class="cols"><div style="flex:3 1 380px;min-width:0;display:flex;flex-direction:column;gap:16px">
             <section class="box"><h2>Checks</h2><div class="scroll"><table><tbody>${checks}</tbody></table></div></section>
-            <section class="box"><div class="title"><h2>Errors and events</h2><span>the last 40</span></div>${log ? `<div class="scroll"><table><tbody>${log}</tbody></table></div>` : '<p class="empty">Nothing has changed yet.</p>'}</section></div>
+            <section class="box"><div class="title"><h2>Errors and events</h2><span>Press one to see what it means</span></div>${log ? `<div class="scroll"><table><tbody>${log}</tbody></table></div>` : '<p class="empty">Nothing has changed yet.</p>'}</section></div>
           <section class="box" style="flex:2 1 270px"><h2>About</h2><dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
-            ${d.notes.length ? `<h2>Notes</h2><ul class="notes">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${remove}</section></div></div></div>`;
+            ${d.notes.length ? `<h2>Notes</h2><ul class="notes">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${remove}</section></div>`;
   },
 };
 
@@ -688,6 +685,8 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (on("all")) { showAll = true; render(); return; }
+  const fold = on("fold");
+  if (fold) { const key = fold.dataset.fold; if (!unfolded.delete(key)) unfolded.add(key); render(); return; }
   const show = on("show");
   if (show) { areaShow = show.dataset.show; render(); return; }
   const pick = on("reading") || on("span");
@@ -704,6 +703,12 @@ document.addEventListener("click", async (ev) => {
     if (confirm(stop ? "Stop watching this? Its graphs and history go too." : "Forget this device? Its graphs and history go too. It comes back if it reports again.")) {
       if (await tryTo("DELETE", `/api/devices/${encodeURIComponent(forget.dataset.forget)}`, null, stop ? "Stopped watching it" : "Forgotten")) { location.hash = "overview"; refresh(); }
     }
+    return;
+  }
+  const stopAll = on("stop-all");
+  if (stopAll) {
+    const ids = stopAll.dataset.stopAll.split(" ");
+    if (confirm(`Stop watching all ${ids.length} ${stopAll.dataset.name}? Their graphs and history go too.`)) { await tryTo("POST", "/api/checks/stop", { devices: ids }, `Stopped watching ${ids.length}`); refresh(); }
     return;
   }
   if (on("window-close")) { closeWindow(); return; }
@@ -723,6 +728,11 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("change", async (ev) => {
   if (ev.target.id === "behind") {
     await tryTo("PUT", `/api/joins/${encodeURIComponent(parts()[1])}`, { to: ev.target.value }, "Saved");
+    ev.target.blur();
+    refresh();
+  }
+  if (ev.target.id === "model") {
+    await tryTo("PUT", `/api/device-types/devices/${encodeURIComponent(parts()[1])}`, { model: ev.target.value }, "Saved");
     ev.target.blur();
     refresh();
   }
@@ -778,7 +788,7 @@ window.addEventListener("hashchange", () => {
   if (document.getElementById("window").open) closeWindow();
   popOpen = "";
   showAll = false;
-  if (!["overview", ...(state?.areas.map((a) => a.key) || [])].includes(parts()[0]) || INSIDE[parts()[0] + "/" + parts()[1].split("/")[0]]) searchText = "";
+  if (!["overview", ...(state?.areas.map((a) => a.key) || [])].includes(parts()[0]) || parts()[1] === "containers" || INSIDE[parts()[0] + "/" + parts()[1].split("/")[0]]) searchText = "";
   render();
   loadPage();
   window.scrollTo(0, 0);
