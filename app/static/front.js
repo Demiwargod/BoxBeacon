@@ -21,7 +21,7 @@
 const MARKS = {
   ok: '<path d="M3.4 8.6l3 3 6.2-6.8"/>', warn: '<path d="M8 3v6.2M8 12.5v.1"/>', crit: '<path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/>',
   down: '<path d="M8 3v9.5M4 8.7l4 4 4-4"/>', purple: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.2"/>',
-  offline: '<circle cx="8" cy="8" r="4.5"/>', unknown: '<path d="M5.7 6.2a2.3 2.3 0 1 1 3.4 2c-.8.5-1.1.9-1.1 1.6M8 12.7v.1"/>',
+  offline: '<circle cx="8" cy="8" r="4.5"/>', info: '<path d="M8 7.4v5.2M8 3.6v.1"/>', unknown: '<path d="M5.7 6.2a2.3 2.3 0 1 1 3.4 2c-.8.5-1.1.9-1.1 1.6M8 12.7v.1"/>',
 };
 /** The mark for a stage, e.g. a tick for OK. It's as tall as it says, or as the writing round it when it says nothing. */
 const mark = (stage, size = "1.04em") =>

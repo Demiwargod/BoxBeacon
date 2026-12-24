@@ -24,7 +24,7 @@ from ..models import Check, Device, Status
 from ..snmp import NoAnswer, Snmp
 from ..switch_ports import KIND, maker_number, read_about, read_now
 from ..switches import SwitchBook
-from ..thresholds import human_uptime, metric
+from ..thresholds import human_uptime, metric, started_at
 from .base import Collector
 
 ABOUT_EVERY = 300   # seconds between asking what's plugged in where: cables rarely move
@@ -63,6 +63,7 @@ class SwitchCollector(Collector):
         self.book.note(self.id, now, self.heard)
         self.last = self._device(*self._readings(now))
         self.last.info["Up for"] = human_uptime(now.up_for)
+        self.last.booted = started_at(time.time(), now.up_for)
         self.last.info = {k: v for k, v in self.last.info.items() if v not in (None, "", "-")}
         return [self.last]
 

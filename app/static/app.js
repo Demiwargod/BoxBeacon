@@ -64,6 +64,7 @@ const PICTURES = {
   issues: '<path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-9l-4.5 4v-4H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z"/><path d="M12 8v3.5M12 14v.1"/>',
   maintenance: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M12 12.5v3l2 1.2"/>',
   new: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  report: '<path d="M6 2.8h8.5L19 7.3v13.9H6z"/><path d="M14 3v5h5M9 12.5h7M9 16.5h5"/>',
   certificate: '<path d="M12 3l8 3v5.5c0 4.8-3.3 8-8 9.7-4.7-1.7-8-4.9-8-9.7V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   settings: '<path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/>',
   mute: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10zM10 19a2.2 2.2 0 0 0 4 0M4 4l16 16"/>',
@@ -113,6 +114,8 @@ function when(ts) {
   const date = d.toLocaleDateString([], { day: "numeric", month: "short", ...(Math.abs(days) > 300 ? { year: "numeric" } : {}) });
   return days > 1 && days < 7 ? `${date} ${time}` : date;
 }
+/** The same, for the middle of a sentence: "today 14:02", but still "25 Dec". */
+const whenInside = (ts) => when(ts).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase());
 
 /** Turn a time (seconds since 1970) into "5m ago" style text. */
 function ago(ts) {
@@ -252,7 +255,7 @@ function parts() {
 /** The address of a device's own page. */
 const deviceLink = (id) => `#device/${encodeURIComponent(id)}`;
 /** Pages of their own that live under an area in the menu, by the start of their address. */
-const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime" };
+const INSIDE = { "network/switch": "switches", "network/find": "findSwitches", "software/containers": "containers", "maintenance/": "patches", "maintenance/updates": "patches", "maintenance/downtime": "downtime", "internet/connection": "connection" };
 /** The page to draw: an area by its own name, or one from PAGES. */
 function pageFor(first) {
   const inside = PAGES[INSIDE[`${first}/${parts()[1].split("/")[0]}`]];
@@ -269,7 +272,8 @@ function pageFor(first) {
  * Other has no types to choose from. The menu never goes deeper than this.
  */
 function insideArea(area) {
-  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), devicesUnder(area.key, t)]);
+  // There's one internet connection, so Connection is its page and not a list of one.
+  const types = area.types.filter((t) => t.key !== area.key).map((t) => [t.key, t.label, ...problemsIn((d) => d.type === t.key), t.key === "connection" && t.count === 1 ? [] : devicesUnder(area.key, t)]);
   // Switches is there from the start for admins, as it's the way to add the first one.
   if (area.key === "network" && can.admin && !types.some(([key]) => key === "switch")) types.push(["switch", "Switches", 0, "", []]);
   const { hosts: machines, bad, worst, machines: each } = state.menu.containers;
@@ -320,8 +324,9 @@ function drawMenu() {
   const cloud = !m.cloud_on && !can.admin ? "" : group("cloud", "Cloud", "cloud", [["storage", "Storage"], ["costs", "Costs"]], m.cloud, "warn", "needs attention");
   const html = [entry("overview", "Overview", "overview"), entry("map", "Map", "map", can.admin ? m.map || "" : "", "", "to check"), ...areas, cloud, '<span class="gap" aria-hidden="true"></span>',
     entry("issues", "Issues", "issues", m.issues.open || "", "", "open"), group("maintenance", "Maintenance", "maintenance", [["updates", "Updates", m.security, "warn"], ["downtime", "Downtime"]], m.security, "warn", "for security"),
-    entry("new", "New devices", "new", m.new_devices || "", "", "found"),
+    m.arrivals ? entry("new", "New devices", "new", m.arrivals, "warn", "just joined") : entry("new", "New devices", "new", m.new_devices || "", "", "found"),
     entry("certificates", "Certificates", "certificate", m.certificates || "", m.certificates_worst, "running out"),
+    group("reports", "Reports", "report", Object.entries(REPORTS).map(([key, [name]]) => [key, name])),
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
   const menu = document.getElementById("menu");
   if (menu.dataset.html !== html) { keepFocus(menu, () => { menu.innerHTML = html; }); menu.dataset.html = html; }
@@ -523,7 +528,7 @@ PAGES.area = {
       ? `<div class="scroll"><table class="list-table"><thead${allFolded ? " hidden" : ""}><tr><th scope="col">Status</th><th scope="col">Device</th><th scope="col">What's happening</th><th scope="col">For</th>
           ${columns.map((c) => `<th scope="col" class="r">${c.label}</th>`).join("")}<th scope="col">Last 24 hours</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty">${searchText || areaShow !== "all" || type ? "Nothing here matches." : esc(HELP[area.key] || "Nothing here yet.")}</div>`;
-    return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${searchBox("Name, address or problem")}</header>
+    return `<header class="head"><div><h1>${esc((type || area).label)}</h1><p>${bad ? `${bad} of ${here.length} need${bad === 1 ? "s" : ""} attention` : `${plural(here.length, "device")}, nothing needs attention`}</p></div>${sheetButton("devices")}${searchBox("Name, address or problem")}</header>
       <section class="box"><div class="bar-row" role="group" aria-label="Show">${button("all", "Everything")}${button("problems", "Problems only")}${button("offline", "Offline only")}<span class="note">Worst first. Press a device to open it.</span></div>
         ${list}</section>`;
   },
@@ -548,12 +553,24 @@ function modelPicker(d) {
   return `<select class="pick" id="model" aria-label="Model"><option value="">${models.by_name ? `${esc(models.by_name)} (from its name)` : "Choose its model"}</option>${lists}</select>`;
 }
 
+/** Internet → Connection: the page of the one connection there is. */
+PAGES.connection = {
+  one: () => state.devices.find((d) => d.type === "connection"),
+  async load() { const d = this.one(); if (d) await PAGES.device.load(d.id); },
+  draw(second, first) { const d = this.one(); return d ? PAGES.device.draw(d.id) : PAGES.area.draw(second, first); },
+  after() { const d = this.one(); if (d) PAGES.device.after(d.id); },
+};
+
+/** When a disk will be full, in words. */
+const fullIn = (days) => (days < 1 ? "Full today at this rate" : `Full in about ${plural(days, "day")} at this rate`);
+
 PAGES.device = {
   /** Fetch the open device's graph and its own changes, and what's connected to it or running on it. */
   async load(id, asSwitch = false) {
     const d = state.devices.find((x) => x.id === id);
     if (!d) return;
     if (d.type === "switch" && !asSwitch) { await PAGES.switches.load(`switch/${id}`); return; } // it has a page of its own kind
+    if (d.type === "connection") await loadLine();
     if (!asSwitch) await loadConnected(d);
     if (d.type === "printer3d" && can.admin) models = await ask("GET", `/api/printers-3d?${new URLSearchParams({ device: id })}`);
     if (graph.id !== id) { graph = { id, label: firstReading(d), span: graph.span, data: null }; deviceEvents = []; }
@@ -573,6 +590,7 @@ PAGES.device = {
     }
     if (graph.id !== id) graph = { id, label: firstReading(d), span: graph.span, data: null };
     if (HUBS.includes(d.type)) return this.hub(d);
+    if (d.type === "connection") return internetPage(d);
     const area = state.areas.find((a) => a.key === d.area), problems = state.devices.filter(isProblem).sort(byWorst);
     const items = problems.slice(0, 12).map((p) => `<a class="item" href="${deviceLink(p.id)}"${p.id === id ? ' aria-current="true"' : ""}>${dot(p.stage)}
         <span style="min-width:0"><b>${esc(p.name)}</b><span class="s">${esc(p.summary)}</span></span><span class="for ${esc(p.stage)}">${p.since ? lasted(p.since) : ""}</span></a>`).join("");
@@ -613,8 +631,8 @@ PAGES.device = {
     const spans = Object.entries(SPANS).map(([key, [label]]) => `<button type="button" class="btn small" data-span="${key}" aria-pressed="${graph.span === key}">${label}</button>`).join("");
     const readingsBox = d.gauges.length ? `<section class="box" aria-label="Readings">${old ? `<p class="note" style="padding:12px 16px 0">These are the last readings it sent, ${ago(d.last_seen)}.</p>` : ""}
         <div class="readings" role="group" aria-label="Choose a reading to graph">${readings}</div>
-        <div class="graph-part"><div class="head"><div><h2>${esc(graph.label)}, ${SPANS[graph.span][1]}</h2><span class="s">${graph.span === "year" ? "One average for each day" : "Every reading"}</span></div>
-          <div class="buttons" role="group" aria-label="How far back">${spans}</div></div><div class="graph" id="graph"></div></div></section>` : "";
+        <div class="graph-part"><div class="head"><div><h2>${esc(graph.label)}, ${SPANS[graph.span][1]}</h2><span class="s">${graph.span === "year" ? "One average for each day" : "Every reading"}${graph.label in (d.full_in || {}) ? `. <b class="filling">${esc(fullIn(d.full_in[graph.label]))}</b>` : ""}</span></div>
+          <div class="buttons" role="group" aria-label="How far back">${spans}<a class="btn small" href="/api/export/readings?${esc(new URLSearchParams({ device: id, label: graph.label, span: graph.span }))}" download title="These readings as a spreadsheet">Spreadsheet</a></div></div><div class="graph" id="graph"></div></div></section>` : "";
     const checks = d.checks.map((c) => `<tr><td style="width:1%">${pill(c.status)}</td><th scope="row">${esc(c.name)}</th><td>${esc(c.detail)}</td></tr>`).join("");
     const log = deviceEvents.map((e) => `<tr class="opens" data-event="${e.id}"><td class="nowrap muted">${when(e.ts)}</td><td>${pill(e.new_status in WORD ? e.new_status : "unknown")}</td><td><button type="button" class="text">${esc(e.new_status === "ok" ? "Back to normal" : e.summary)}</button></td></tr>`).join("");
     const through = state.devices.find((x) => x.id === d.behind);
@@ -622,7 +640,7 @@ PAGES.device = {
     const choose = `<select class="pick" id="behind" data-of="${esc(id)}" aria-label="Connected through"><option value="">${found ? `${esc(found.name)} (worked out)` : "Not set"}</option>${state.devices.filter((x) => x.id !== id && ["network", "hardware"].includes(x.area))
       .sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${esc(x.id)}"${x.id === d.behind && d.behind !== d.link_found ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
     const model = d.type === "printer3d" && can.admin ? modelPicker(d) : esc(d.model), extra = Object.entries(d.info).filter(([k]) => k !== "Make" && k !== "Model");
-    const facts = [["Type", esc(oneOf(d.type_label))], ...(d.maker ? [["Make", esc(d.maker)]] : []), ...(model ? [["Model", model]] : []), ["Connected through", can.admin ? choose : esc(through?.name || "Not set")], ...extra.map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
+    const facts = [["Type", esc(oneOf(d.type_label))], ...(d.maker ? [["Make", esc(d.maker)]] : []), ...(model ? [["Model", model]] : []), ...(d.type === "connection" ? [] : [["Connected through", can.admin ? choose : esc(through?.name || "Not set")]]), ...extra.map(([k, v]) => [esc(k), esc(v)]), ["Last heard from", ago(d.last_seen)]];
     const watched = d.id.startsWith("watched:");
     const remove = can.admin && d.removable ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
     return `${readingsBox}${more}

@@ -14,6 +14,8 @@ What it does:
         whole story, says it has returned, and alerts again.
       * Someone can resolve it by hand. If it's still broken an hour later it
         comes back the same way, so a real fault can't be hidden by accident.
+      * If nobody takes it, comments or mutes it for a while, whoever is down
+        as the backup is told once too.
       * A mute lasts 8 hours at most. If it's still broken when the mute ends,
         it goes back to being an open issue and alerts again.
       * During a maintenance window (app/maintenance.py) issues are written
@@ -45,9 +47,12 @@ MAX_COMMENT = 4000
 LEVELS = {"warn": 1, "crit": 2, "down": 3}
 LEVEL_WORDS = {"warn": "Warning", "crit": "Critical", "down": "Down"}
 BOX_BEACON = "Box Beacon"  # who the automatic lines in an issue's story are from
+# Issues a person opened. No reading can say when they're over, so they stay open until a person resolves them.
+STRANGER, REPORTED = "Unknown device", "Reported"
+BY_HAND = (STRANGER, REPORTED)
 
 FIELDS = ("id", "device_id", "device_name", "area", "check_name", "detail", "level", "status", "opened", "crit_since",
-          "closed", "closed_by", "owner", "returned", "alerted", "why", "cleared")
+          "closed", "closed_by", "owner", "returned", "alerted", "why", "cleared", "told_at", "passed_on")
 
 
 @dataclass
@@ -64,7 +69,7 @@ class Problem:
 
 @dataclass
 class Alert:
-    """An alert that's due. `kind` is new, returned, worse, unmuted or back."""
+    """An alert that's due. `kind` is new, returned, worse, unmuted, nobody (nobody has responded) or back."""
 
     kind: str
     issue: dict
@@ -83,7 +88,7 @@ class Issues:
             CREATE TABLE IF NOT EXISTS issues (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT, device_name TEXT, area TEXT, check_name TEXT,
                 detail TEXT, level TEXT, status TEXT, opened REAL, crit_since REAL, closed REAL, closed_by TEXT,
-                owner TEXT, returned INTEGER, alerted INTEGER, why TEXT, cleared INTEGER
+                owner TEXT, returned INTEGER, alerted INTEGER, why TEXT, cleared INTEGER, told_at REAL, passed_on INTEGER DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS issues_key ON issues(device_id, check_name);
             CREATE TABLE IF NOT EXISTS issue_story (
@@ -96,6 +101,11 @@ class Issues:
             );
             """
         )
+        # When people were told, and whether the backup has been, are new since 2.3. An older table gets them here.
+        columns = {column[1] for column in db.execute("PRAGMA table_info(issues)")}
+        for name, kind in (("told_at", "REAL"), ("passed_on", "INTEGER DEFAULT 0")):
+            if name not in columns:
+                db.execute(f"ALTER TABLE issues ADD COLUMN {name} {kind}")
         # The open issues, by (device, check), kept in memory because they're looked at every half minute.
         self.open: dict[tuple[str, str], dict] = {
             (row["device_id"], row["check_name"]): row for row in self._read("status = 'open'")}
@@ -171,7 +181,7 @@ class Issues:
         self._end_mutes(now)
         alerts: list[Alert] = []
         current = {(p.device_id, p.check): p for p in problems}
-        cannot_say = lambda key: key in unsure or key[0] in unsure  # noqa: E731
+        cannot_say = lambda key: key[1] in BY_HAND or key in unsure or key[0] in unsure  # noqa: E731
 
         # Problems that stopped before they counted, and ones someone resolved by hand that are now really fixed.
         for key in [k for k in self.bad_since if k not in current and not cannot_say(k)]:
@@ -203,9 +213,29 @@ class Issues:
         for issue in self.open.values():
             if LEVELS[issue["level"]] > issue["alerted"] and not self.quiet(issue["device_id"], issue["area"], now, issue["id"], issue["level"]):
                 alerts.append(Alert(issue["why"] if issue["alerted"] == 0 else "worse", dict(issue)))
-                self._change(issue, alerted=LEVELS[issue["level"]])
+                self._change(issue, alerted=LEVELS[issue["level"]], told_at=now, passed_on=0)
         self.db.commit()
         return alerts
+
+    def unanswered(self, after: float, now: float | None = None) -> list[Alert]:
+        """Critical issues that people were told about this many seconds ago and nobody has touched. Each is only given once.
+
+        Taking it, commenting on it, muting it or resolving it all count as responding.
+        """
+        now, due = now or time.time(), []
+        for issue in self.open.values():
+            told_at = issue["told_at"]
+            if issue["passed_on"] or not told_at or now - told_at < after or issue["alerted"] < LEVELS["crit"] or issue["level"] == "warn" or issue["owner"]:
+                continue
+            touched = self.db.execute("SELECT 1 FROM issue_story WHERE issue = ? AND ts >= ? AND who != ? LIMIT 1", (issue["id"], told_at, BOX_BEACON)).fetchone()
+            if touched or self.quiet(issue["device_id"], issue["area"], now, issue["id"], issue["level"]):
+                continue
+            self._change(issue, passed_on=1)
+            self._tell(issue["id"], f"Nobody has responded in {spell(now - told_at)}, so the backup has been told too", now)
+            due.append(Alert("nobody", dict(issue)))
+        if due:
+            self.db.commit()
+        return due
 
     def _still_wrong(self, issue: dict, problem: Problem, now: float) -> None:
         """An open issue's problem is still there: keep its details up to date."""
@@ -235,7 +265,7 @@ class Issues:
         else:
             cursor = self.db.execute(
                 "INSERT INTO issues (device_id, device_name, area, check_name, detail, level, status, opened, crit_since, "
-                "closed_by, owner, returned, alerted, why, cleared) VALUES (?,?,?,?,?,?,'open',?,?,'','',0,0,'new',1)",
+                "closed_by, owner, returned, alerted, why, cleared, passed_on) VALUES (?,?,?,?,?,?,'open',?,?,'','',0,0,'new',1,0)",
                 (*key[:1], problem.device_name, problem.area, key[1], problem.detail, problem.level, since, crit_since))
             issue = self._read("id = ?", (cursor.lastrowid,))[0]
             self._tell(issue["id"], f"Box Beacon opened this issue: {problem.detail}", now)
@@ -290,8 +320,26 @@ class Issues:
         issue = self.find(issue_id)
         if issue["status"] != "open":
             raise ValueError("That issue is already resolved.")
-        self._close(issue, now or time.time(), "Resolved", who, cleared=0)
+        self._close(issue, now or time.time(), "Resolved", who, cleared=int(issue["check_name"] in BY_HAND))
         self.db.commit()
+
+    def raise_by_hand(self, device_id: str, name: str, area: str, check: str, detail: str, who: str, now: float | None = None) -> int:
+        """Someone has something to report. It's an issue at once, and people are told at the next look. Returns its number.
+
+        If the same thing has already been reported, theirs is added to that as a comment.
+        """
+        now, key = now or time.time(), (device_id, check)
+        if key in self.open:
+            self._tell(self.open[key]["id"], detail, now, who, "comment")
+            self.db.commit()
+            return self.open[key]["id"]
+        cursor = self.db.execute(
+            "INSERT INTO issues (device_id, device_name, area, check_name, detail, level, status, opened, closed_by, owner, returned, alerted, why, cleared, passed_on) "
+            "VALUES (?,?,?,?,?,'warn','open',?,'','',0,0,'new',1,0)", (device_id, name, area, check, detail, now))
+        self.open[key] = self._read("id = ?", (cursor.lastrowid,))[0]
+        self._tell(cursor.lastrowid, detail, now, who, "comment")
+        self.db.commit()
+        return cursor.lastrowid
 
     def reopen(self, issue_id: int, who: str, now: float | None = None) -> None:
         """Open a resolved issue again by hand."""
@@ -408,6 +456,10 @@ class Issues:
     def for_device(self, device_id: str) -> dict:
         """The open issues on one device: check name -> issue number."""
         return {check: issue["id"] for (device, check), issue in self.open.items() if device == device_id}
+
+    def opened_by_hand(self) -> dict:
+        """The open issues that a person reported: device id -> issue number."""
+        return {device: issue["id"] for (device, check), issue in self.open.items() if check in BY_HAND}
 
     def prune(self, keep_days: int, now: float | None = None) -> None:
         """Delete issues resolved longer ago than Settings says to keep them, with their comments."""

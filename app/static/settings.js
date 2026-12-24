@@ -2,9 +2,9 @@
   Box Beacon dashboard - the Settings pages. Only admins can open them.
 
   What it does: one page for each part of Settings, chosen from a list down the
-  side: connections (UniFi, Home Assistant, QNAP), agents, device types, email
-  alerts, users and roles, history, the wall screen, sign-in, and updates with
-  the settings backup.
+  side: connections (UniFi, Home Assistant, QNAP), agents, device types,
+  alerts (drawn by alerts.js), users and roles, history, the wall screen,
+  sign-in, and updates with the settings backup.
   What uses it: app/static/index.html, after app.js and pages.js.
   What it needs: app.js for the shared helpers. Passwords, keys and tokens are
   never sent here: the server only says whether one is saved.
@@ -13,10 +13,10 @@
 
 // Each page: its place in the address, its name, a line about it, the parts it's made of, and what fetches them.
 const SETTINGS = [
-  ["connections", "Connections", "What Box Beacon watches by asking it directly.", ["unifi", "homeassistant", "qnap"], () => loadConnections()],
+  ["connections", "Connections", "What Box Beacon watches by asking it directly.", ["line", "unifi", "homeassistant", "qnap"], () => { loadLinePart(); loadConnections(); }],
   ["agents", "Agents", "Small programs that report from each Windows PC, Mac, Raspberry Pi and Linux machine.", ["agents"], () => loadAgents()],
   ["types", "Device types", "Which list each device goes in, and the short name in its bubble.", ["types"], () => loadTypes()],
-  ["email", "Email alerts", "One email when something fails and one when it's back. Nothing in between.", ["email"], () => loadEmail()],
+  ["alerts", "Alerts", "One message when something fails and one when it's back. Nothing in between.", ["ways", "email", "when"], () => loadAlerts()],
   ["users", "Users and roles", "Give each person their own sign-in, with only what they need.", ["users"], () => loadUsers()],
   ["history", "History", "How long Box Beacon keeps what your devices report. The oldest goes first when a limit is reached.", ["history"], () => loadHistory()],
   ["wall", "Wall screen", "A view-only screen for a TV, with no sign-in.", ["wall"], () => loadWall()],
@@ -24,10 +24,13 @@ const SETTINGS = [
   ["updates", "Updates and backup", "Keep Box Beacon up to date, and keep a copy of your settings.", ["updates", "backup"], () => loadUpdates()],
 ];
 
+/** One of those by its place in the address. Alerts was called "email" up to 2.3, so an old link still finds it. */
+const settingsPage = (key) => SETTINGS.find((p) => p[0] === (key === "email" ? "alerts" : key)) || SETTINGS[0];
+
 PAGES.settings = {
   /** The list of pages, and empty parts that are filled in by after(). */
   draw(second) {
-    const [key, name, about, sections] = SETTINGS.find((p) => p[0] === second) || SETTINGS[0];
+    const [key, name, about, sections] = settingsPage(second);
     const nav = SETTINGS.map(([k, label]) => `<a href="#settings/${k}"${k === key ? ' aria-current="page"' : ""}>${label}</a>`).join("");
     return `<header class="head"><div><h1>Settings</h1><p>Only admins can see this</p></div></header>
       <div class="set"><nav class="set-nav" aria-label="Settings">${nav}</nav>
@@ -36,7 +39,7 @@ PAGES.settings = {
   },
   /** Fill the page in once. The regular refresh leaves it alone, so nothing being typed is lost. */
   after(second) {
-    const box = document.getElementById("settings"), page = SETTINGS.find((p) => p[0] === second) || SETTINGS[0];
+    const box = document.getElementById("settings"), page = settingsPage(second);
     if (box.dataset.loaded && page[0] !== "updates") return;
     box.dataset.loaded = "1";
     page[4]();
@@ -113,70 +116,6 @@ async function loadHistory(message = "") {
 FORMS.history = async (form) => {
   await ask("PUT", "/api/settings/history", { days: form.days.value, max_gb: form.max_gb.value, daily: form.daily.checked, daily_days: form.daily_days.value, event_days: form.event_days.value });
   await loadHistory("Saved.");
-};
-
-// ------------------------------------------------------------------ Email alerts
-let email = null; // the latest answer from /api/settings/email
-const GETS = { all: "Everything", critical: "Critical and down", down: "Down only" };
-
-/** Fetch and draw the email settings. */
-async function loadEmail(message = "") {
-  try { email = await ask("GET", "/api/settings/email"); } catch (err) { notLoaded("email", err); return; }
-  drawEmail(message);
-}
-// The three data- words ask password managers to leave the box alone: it isn't somebody signing in.
-const whoRow = (p = {}) => `<div class="who-row"><input type="text" class="who-email" inputmode="email" autocapitalize="off" spellcheck="false" aria-label="Email" data-lpignore="true" data-1p-ignore data-bwignore placeholder="ops@example.com" value="${esc(p.email || "")}">
-    <select class="who-gets" aria-label="Gets">${Object.entries(GETS).map(([k, v]) => `<option value="${k}" ${p.gets === k ? "selected" : ""}>${v}</option>`).join("")}</select>
-    <button type="button" class="btn icon" data-who-remove aria-label="Remove this person">✕</button></div>`;
-
-/** How to send, who gets them, and what they look like. */
-function drawEmail(message = "") {
-  const box = document.getElementById("settings-email"), e = email, m365 = e.how === "m365";
-  if (!box) return;
-  const card = (key, name, about) => `<button type="button" class="choice-card" data-email-how="${key}" aria-pressed="${e.how === key}"><b>${name}</b><span class="note">${about}</span></button>`;
-  const text = (name, label, value, note = "", more = "") => `<label>${label}<input type="text" name="${name}" value="${esc(value)}" autocapitalize="off" spellcheck="false" ${more}>${note ? `<small>${note}</small>` : ""}</label>`;
-  const same = e.signin_app && !e.client_id ? e.signin_app : null; // the app already used for signing in
-  const microsoft = `<div class="pair">${text("tenant", "Tenant ID", e.tenant || same?.tenant || "")}${text("client_id", "Application ID", e.client_id || same?.client_id || "", "The app you made for signing in with Microsoft can send email too.")}</div>
-    ${secretBox("Client secret", "secret", e.secret_saved || Boolean(same), "Its Value, not its Secret ID")}
-    <details class="more"><summary>What to do in Microsoft first</summary><ol style="margin:0;padding-left:20px;line-height:1.6">
-      <li>In the Exchange admin centre, make a <b>shared mailbox</b> such as alerts@example.com. It needs no licence.</li>
-      <li>In Entra, open the app registration, then <b>API permissions</b> → <b>Add a permission</b> → <b>Microsoft Graph</b> → <b>Application permissions</b>. Tick <b>Mail.Send</b>, add it, then press <b>Grant admin consent</b>.</li>
-      <li>That lets the app send as any mailbox. To limit it to this one, use Exchange's <b>RBAC for Applications</b> <b>instead of</b> step 2; the README has the commands.</li></ol></details>`;
-  const smtp = `<div class="pair">${text("host", "Mail server", e.host, "", 'placeholder="mail.example.com"')}<label>Port<input type="number" name="port" min="1" max="65535" value="${e.port || 587}"><small>Usually 587, or 465. Always encrypted.</small></label></div>
-    <div class="pair">${text("username", "Username", e.username)}${secretBox("Password", "password", e.password_saved)}</div>
-    <details class="more"><summary>If an email doesn't arrive</summary><ol style="margin:0;padding-left:20px;line-height:1.6">
-      <li>Look in <b>Junk</b>, then in quarantine. For Microsoft 365 that's <a href="https://security.microsoft.com/quarantine" target="_blank" rel="noreferrer">security.microsoft.com/quarantine</a>.</li>
-      <li>Check the mail service has <b>verified your domain</b>. In Cloudflare, the DNS records it gave you have to be set to <b>DNS only</b>.</li>
-      <li>Look at the mail service's own list of what it sent. <b>“451 Server busy”</b> means Microsoft 365 is holding back a sender it isn't used to. It's tried again by itself. To stop it, add a connector for your domain in the Exchange admin centre; the README has the steps.</li></ol></details>`;
-  const s = e.status;
-  const status = s.problem ? `<p class="wrong">${s.waiting ? `${plural(s.waiting, "email")} waiting. ` : ""}${esc(s.problem)}</p>` : s.last ? `<p class="note">Last sent: “${esc(s.last.subject)}” to ${esc(s.last.address)}, ${when(s.last.sent).toLowerCase()}.</p>` : "";
-  const link = e.link || (/^\d|localhost|\.local$/.test(location.hostname) || location.protocol === "https:" ? location.origin : "");
-  const saved = e.recipients.length && e.from;
-  box.innerHTML = `<form class="form" data-form="email" autocomplete="off">
-      <h3>Send with ${e.enabled ? pill("ok", "On") : pill("off", "Off")}</h3>
-      <div class="choices">${card("m365", "Microsoft 365 mailbox", "Free with your tenant: a shared mailbox needs no licence")}${card("smtp", "SMTP relay", "Any mail service that gives you a server name and password")}</div>
-      <label>Send from<input type="text" name="from" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="alerts@example.com" value="${esc(e.from)}"></label>
-      ${m365 ? microsoft : smtp}
-      <fieldset><legend>Who gets them</legend><div id="who-rows" style="display:flex;flex-direction:column;gap:8px">${(e.recipients.length ? e.recipients : [{}]).map(whoRow).join("")}</div>
-        <button type="button" class="btn small" data-who-add style="align-self:flex-start">Add someone</button></fieldset>
-      <label>Address of this Box Beacon<input type="text" name="link" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://192.168.1.50:8444" value="${esc(link)}"><small>So emails can link straight to the issue. Leave empty for no link.</small></label>
-      <label class="toggle"><input type="checkbox" name="enabled" ${e.enabled ? "checked" : ""}> Send email alerts</label>
-      <div id="email-said">${message}</div><div class="buttons"><button class="btn primary">Save</button>${saved ? `<select class="pick" id="test-to" aria-label="Send a test to" style="width:auto">${e.recipients.map((p) => `<option>${esc(p.email)}</option>`).join("")}</select><button type="button" class="btn" data-email-test>Send a test</button>` : ""}</div>${status}</form>
-    <h3>What they look like</h3>
-    <div class="choices"><div class="mail"><b style="background:#fbe9e8;color:#a82722">Down: Core switch</b><p>Not answering since 14:02. 6 behind it can't be reached either: Backup NAS, File server, Main NAS, Office AP, Reception AP, Warehouse AP.</p></div>
-      <div class="mail"><b style="background:#e3f2e9;color:#1d6439">Back: Core switch</b><p>Back to normal at 14:26, after 24 minutes. 6 behind it are back too.</p></div></div>
-    <p class="note">When a switch or router fails, everything behind it goes in the same email. The <a href="#map">Map</a> knows what's plugged into what. If it has something wrong, move it there.</p>`;
-}
-/** What's typed in the form now, for saving or for switching between the two ways of sending. */
-function emailTyped(form) {
-  const typed = { how: email.how, enabled: form.enabled.checked, from: form.from.value, link: form.link.value,
-    recipients: [...form.querySelectorAll(".who-row")].map((row) => ({ email: row.querySelector(".who-email").value, gets: row.querySelector(".who-gets").value })) };
-  for (const name of ["tenant", "client_id", "secret", "host", "port", "username", "password"]) if (form[name]) typed[name] = form[name].value;
-  return typed;
-}
-FORMS.email = async (form) => {
-  email = await ask("PUT", "/api/settings/email", { ...email, ...emailTyped(form) });
-  drawEmail(`<p class="good" role="status">${email.enabled ? "Saved. Alerts are on. Send a test to be sure." : "Saved, but switched off."}</p>`);
 };
 
 // ------------------------------------------------------------------ Users and roles
@@ -1316,28 +1255,6 @@ document.getElementById("main").addEventListener("input", (ev) => {
 
 document.addEventListener("click", async (ev) => {
   const on = (name) => ev.target.closest?.(`[data-${name}]`);
-  const how = on("email-how");
-  if (how) { email = { ...email, ...emailTyped(how.closest("form")), how: how.dataset.emailHow }; drawEmail(); return; }
-  if (on("who-add")) { document.getElementById("who-rows").insertAdjacentHTML("beforeend", whoRow()); document.querySelector("#who-rows .who-row:last-child input").focus(); return; }
-  if (on("who-remove")) {
-    const rows = document.getElementById("who-rows");
-    if (rows.children.length > 1) on("who-remove").closest(".who-row").remove(); else rows.querySelector("input").value = "";
-    return;
-  }
-  const test = on("email-test");
-  if (test) {
-    // Only the answer is put on the page, so anything typed but not saved yet stays as it is.
-    const to = document.getElementById("test-to").value, said = document.getElementById("email-said");
-    test.disabled = true;
-    test.textContent = "Sending…";
-    try {
-      await ask("POST", "/api/settings/email/test", { to });
-      said.innerHTML = `<p class="good" role="status">${email.how === "m365" ? "Microsoft 365" : "Your mail service"} took it and is passing it on to ${esc(to)}. If it isn't there in a few minutes, look in their junk folder, then in quarantine if their mailbox is with Microsoft 365: <a href="https://security.microsoft.com/quarantine" target="_blank" rel="noopener">security.microsoft.com/quarantine</a>. Emails from a new domain often wait there.</p>`;
-    } catch (err) { said.innerHTML = `<p class="wrong" role="alert">${esc(err.message)}</p>`; }
-    test.disabled = false;
-    test.textContent = "Send a test";
-    return;
-  }
   const person = on("person");
   if (person) { personWindow(person.dataset.person); return; }
   const gone = on("person-remove");

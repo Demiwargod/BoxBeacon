@@ -451,6 +451,16 @@ class NetworkScan:
             raise KeyError(address)
         self.db.commit()
 
+    def is_ignored(self, mac: str) -> bool:
+        """True if something with this hardware address is on the ignored list: somebody knows what it is."""
+        return bool(self.db.execute("SELECT 1 FROM found WHERE mac = ? AND ignored = 1 LIMIT 1", (mac,)).fetchone())
+
+    def without_mac(self) -> list[dict]:
+        """What answered the last scan without anyone knowing its hardware address, for app/arrivals.py. It can only be told by its address."""
+        rows = self.db.execute("SELECT address, name, maker, kind FROM found WHERE mac = '' AND last_seen >= ?", (self.last_scan or 0,)) if self.answered else []
+        return [{"mac": "", "address": address, "where": "", **{part: known[part] for part in ("name", "named", "maker")}, "type": known["suggested"]}
+                for address, name, maker, kind in rows if address not in self.macs for known in [about(name, "", address, kind, self.models.get(address, ""), maker)]]
+
     def where_now(self, mac: str, address: str) -> str:
         """The address something has now, going by its hardware address. The one it had, if it hasn't moved or nobody can say."""
         if mac in self.unifi_at:

@@ -1,20 +1,21 @@
 """
-Email alerts: one when something fails, one when it's back.
+Alerts in words, and the emails: one when something fails, one when it's back.
 
 What it does:
+    * puts alerts into plain words with tell(), for emails here and for
+      phones, Teams and Slack in app/messages.py, so they all say the same;
     * writes the emails, in Box Beacon's colours, with a plain text copy;
     * sends them from a Microsoft 365 mailbox (through Microsoft Graph, using
       an app registration, so no mailbox password is needed) or through any
-      SMTP relay;
-    * keeps each email until it has really gone. If the internet is down,
-      which is exactly when alerts matter, they wait and are tried again for
-      up to a day.
+      SMTP relay.
 
-    Each person chooses what they get: everything, critical and down, or down
-    only. When several things fail together they arrive as one email, with
-    anything that sits behind a failed switch or router listed under it.
+    Each person chooses what they get: everything, critical and down, down
+    only, or only what nobody has responded to. When several things fail
+    together they arrive as one email, with anything that sits behind a
+    failed switch or router listed under it.
 
-What uses it: app/main.py. app/issues.py decides when an alert is due.
+What uses it: app/main.py and app/messages.py. app/issues.py decides when an
+alert is due, and app/outbox.py keeps each email until it has really gone.
 What it needs: httpx for Microsoft Graph; smtplib comes with Python.
 """
 
@@ -24,9 +25,9 @@ import asyncio
 import re
 import smtplib
 import socket
-import sqlite3
 import ssl
 import time
+from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from html import escape
@@ -35,34 +36,40 @@ from urllib.parse import quote
 import httpx
 
 from .issues import LEVELS, Alert, spell
+from .outbox import NotSent
 
 LOGIN = "https://login.microsoftonline.com"
 GRAPH = "https://graph.microsoft.com/v1.0"
 EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 MAX_RECIPIENTS = 50
-# What each person can ask for, and the least serious level they then get.
-GETS = {"all": 1, "critical": 2, "down": 3}
-GIVE_UP_SECONDS = 24 * 3600
-WAITS = (60, 120, 300, 600, 900, 1800)  # how long to wait after each failed try; the last is repeated
-KEEP_SENT = 50  # how many sent emails to remember, for "last sent" in Settings
+# What each person or phone can ask for, and the least serious level they then get. "backup" is told only when
+# nobody has responded to something critical (Issues.unanswered), and "none" is for someone who only wants the weekly report.
+GETS = {"all": 1, "critical": 2, "down": 3, "backup": 2, "none": 9}
 
 HEADINGS = {"new": {"warn": "Warning", "crit": "Critical", "down": "Down"}, "worse": {"crit": "Now critical", "down": "Now down"},
-            "returned": "Returned", "unmuted": "Still wrong", "back": "Back"}
-COLOURS = {"warn": ("#fdf3d9", "#7a5300"), "crit": ("#fbe9e8", "#a82722"), "down": ("#fbe9e8", "#a82722"), "back": ("#e3f2e9", "#1d6439")}
+            "returned": "Returned", "unmuted": "Still wrong", "nobody": "Nobody has responded", "back": "Back"}
+COLOURS = {"news": ("#e8effb", "#1d4aa8"), "warn": ("#fdf3d9", "#7a5300"), "crit": ("#fbe9e8", "#a82722"), "down": ("#fbe9e8", "#a82722"), "back": ("#e3f2e9", "#1d6439")}
 
 
-class MailProblem(Exception):
-    """An email that couldn't be sent. The message says what to do next. `worth_retrying` is False for a wrong setting."""
+class MailProblem(NotSent):
+    """An email that couldn't be sent. The message says what to do next."""
 
-    def __init__(self, message: str, worth_retrying: bool = True):
-        super().__init__(message)
-        self.worth_retrying = worth_retrying
+
+@dataclass
+class Story:
+    """One thing to tell someone about, in plain words."""
+
+    title: str          # "Down: Core switch"
+    detail: str
+    level: str          # "warn", "crit", "down" or "back", which chooses the colour
+    link: str = ""      # where to see it in Box Beacon, or ""
+    issue: dict | None = None
 
 
 # ------------------------------------------------------------------ writing the emails
 def heading(alert: Alert) -> str:
-    """The first word of the subject: Down, Critical, Warning, Returned, Still wrong or Back."""
+    """How the subject starts: Down, Critical, Warning, Returned, Still wrong, Nobody has responded or Back."""
     words = HEADINGS[alert.kind]
     return words if isinstance(words, str) else words.get(alert.issue["level"], "Problem")
 
@@ -94,17 +101,17 @@ def group_behind(alerts: list[Alert], behind) -> list[tuple[Alert, list[Alert]]]
     return [(alert, under.get(id(alert), [])) for alert in tops]
 
 
-def write(alerts: list[Alert], behind, link: str, now: float) -> tuple[str, str, str]:
-    """One email about some alerts of the same sort: (subject, plain text, HTML)."""
+def tell(alerts: list[Alert], behind, link: str, now: float) -> tuple[str, list[Story]]:
+    """Some alerts of the same sort in plain words: a subject for all of them, and a story for each."""
     groups = group_behind(sorted(alerts, key=lambda a: -LEVELS[a.issue["level"]]), behind)
     first = groups[0][0]
     others = len(alerts) - 1
     # A subject has to be one line, and a device's name can hold anything.
     subject = " ".join(f"{heading(first)}: {first.issue['device_name']}".split()) + (f" and {others} more" if others else "")
-    text, blocks = [], []
+    clock = lambda ts: time.strftime("%H:%M" if now - ts < 20 * 3600 else "%d %b %H:%M", time.localtime(ts))  # noqa: E731
+    stories = []
     for alert, below in groups:
         issue, back = alert.issue, alert.kind == "back"
-        clock = lambda ts: time.strftime("%H:%M" if now - ts < 20 * 3600 else "%d %b %H:%M", time.localtime(ts))  # noqa: E731
         if back:
             detail = f"Back to normal at {clock(issue['closed'])}, after {spell(issue['closed'] - issue['opened'])}."
         else:
@@ -114,20 +121,38 @@ def write(alerts: list[Alert], behind, link: str, now: float) -> tuple[str, str,
                 detail += " This has happened before; the issue has its story so far."
             if alert.kind == "unmuted":
                 detail += " The mute has ended and it's still wrong."
+            if alert.kind == "nobody":
+                detail += " Nobody has taken it or left a comment yet, so you're being told too."
         if below:
             names = ", ".join(sorted(b.issue["device_name"] for b in below))
             detail += (f" {len(below)} behind it {'is' if len(below) == 1 else 'are'} back too: {names}." if back else
                        f" {len(below)} behind it can't be reached either: {names}.")
-        where = f"{link}/#issues/{issue['id']}" if link else ""
-        text += [f"{heading(alert)}: {issue['device_name']}", detail, *([f"Open the issue: {where}"] if where else [f"Issue {issue['id']}"]), ""]
-        paper, ink = COLOURS["back" if back else issue["level"]]
-        button = (f'<p style="margin:12px 0 0"><a href="{escape(where)}" style="color:#2458c6;font-weight:600">Open issue {issue["id"]}</a></p>'
-                  if where else f'<p style="margin:12px 0 0;color:#56627a">Issue {issue["id"]}</p>')
+        stories.append(Story(f"{heading(alert)}: {issue['device_name']}", detail, "back" if back else issue["level"],
+                             f"{link}/#issues/{issue['id']}" if link else "", issue))
+    return subject, stories
+
+
+def write(alerts: list[Alert], behind, link: str, now: float) -> tuple[str, str, str]:
+    """One email about some alerts of the same sort: (subject, plain text, HTML)."""
+    subject, stories = tell(alerts, behind, link, now)
+    return subject, *letter(stories)
+
+
+def letter(stories: list[Story]) -> tuple[str, str]:
+    """The inside of an email about these, a box for each: (plain text, HTML)."""
+    text, blocks = [], []
+    for story in stories:
+        number = f"issue {story.issue['id']}" if story.issue else ""
+        where = f"Open {number or 'it'}" if story.link else number.capitalize()
+        text += [story.title, story.detail, *([f"Open {'the issue' if number else 'it'}: {story.link}"] if story.link else [where] if where else []), ""]
+        paper, ink = COLOURS[story.level]
+        button = (f'<p style="margin:12px 0 0"><a href="{escape(story.link)}" style="color:#2458c6;font-weight:600">{where}</a></p>' if story.link else
+                  f'<p style="margin:12px 0 0;color:#56627a">{where}</p>' if where else "")
         blocks.append(f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #dde3ea;border-radius:8px;margin:0 0 14px">'
-                      f'<tr><td style="background:{paper};color:{ink};padding:12px 16px;font-weight:700;font-size:16px">{escape(heading(alert))}: '
-                      f'{escape(issue["device_name"])}</td></tr><tr><td style="padding:14px 16px;font-size:15px;line-height:1.55">{escape(detail)}{button}</td></tr></table>')
+                      f'<tr><td style="background:{paper};color:{ink};padding:12px 16px;font-weight:700;font-size:16px">{escape(story.title)}</td></tr>'
+                      f'<tr><td style="padding:14px 16px;font-size:15px;line-height:1.55">{escape(story.detail)}{button}</td></tr></table>')
     text += ["Box Beacon. Produced by Demi War Gods Software."]
-    return subject, "\n".join(text), page("".join(blocks))
+    return "\n".join(text), page("".join(blocks))
 
 
 def page(inside: str) -> str:
@@ -136,20 +161,23 @@ def page(inside: str) -> str:
             '<table role="presentation" align="center" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto">'
             '<tr><td style="background:#0e1a2b;color:#ffffff;border-radius:8px 8px 0 0;padding:14px 18px;font-size:17px;font-weight:700;border-bottom:3px solid #f5b400">Box Beacon</td></tr>'
             f'<tr><td style="background:#ffffff;border-radius:0 0 8px 8px;padding:18px">{inside}'
-            '<p style="margin:6px 0 0;color:#56627a;font-size:12.5px">Produced by Demi War Gods Software. Choose who gets these in Settings, Email alerts.</p>'
+            '<p style="margin:6px 0 0;color:#56627a;font-size:12.5px">Produced by Demi War Gods Software. Choose who gets these in Settings, Alerts.</p>'
             "</td></tr></table></body></html>")
 
 
+def batches_for(gets: str, alerts: list[Alert]) -> list[list[Alert]]:
+    """The alerts someone has asked for, failures and recoveries apart, because they're told about them separately."""
+    least = GETS.get(gets, 1)
+    if gets == "backup":  # told late, and then told when it's back
+        mine = [a for a in alerts if a.kind == "nobody" or (a.kind == "back" and a.issue["passed_on"])]
+    else:
+        mine = [a for a in alerts if a.kind != "nobody" and LEVELS[a.issue["level"]] >= least]
+    return [batch for batch in ([a for a in mine if a.kind != "back"], [a for a in mine if a.kind == "back"]) if batch]
+
+
 def emails_for(alerts: list[Alert], recipients: list[dict], behind, link: str, now: float) -> list[tuple[str, str, str, str]]:
-    """Who gets what: a list of (address, subject, text, HTML). Failures and recoveries are separate emails."""
-    out = []
-    for person in recipients:
-        least = GETS.get(person["gets"], 1)
-        mine = [a for a in alerts if LEVELS[a.issue["level"]] >= least]
-        for batch in ([a for a in mine if a.kind != "back"], [a for a in mine if a.kind == "back"]):
-            if batch:
-                out.append((person["email"], *write(batch, behind, link, now)))
-    return out
+    """Who gets what: a list of (address, subject, text, HTML)."""
+    return [(person["email"], *write(batch, behind, link, now)) for person in recipients for batch in batches_for(person["gets"], alerts)]
 
 
 # ------------------------------------------------------------------ sending
@@ -261,71 +289,3 @@ async def send(conf: dict, to: str, subject: str, text: str, html: str) -> None:
         await send_microsoft(conf, to, subject, html)
     else:
         await asyncio.to_thread(send_smtp, conf, to, subject, text, html)  # smtplib waits, so it gets its own thread
-
-
-# ------------------------------------------------------------------ the outbox
-class Outbox:
-    """Emails waiting to go, kept in the database so a restart doesn't lose one."""
-
-    def __init__(self, db: sqlite3.Connection, get_settings, sender=send):
-        """`get_settings()` gives the email settings; tests swap in their own `sender`."""
-        self.db, self.get_settings, self.sender = db, get_settings, sender
-        db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS outbox (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, made REAL, address TEXT, subject TEXT, body TEXT, html TEXT,
-                tries INTEGER, next_try REAL, sent REAL, problem TEXT
-            );
-            """
-        )
-
-    def add(self, emails: list[tuple[str, str, str, str]], now: float | None = None) -> None:
-        """Put emails in the outbox. They go at the next look, within seconds."""
-        now = now or time.time()
-        self.db.executemany("INSERT INTO outbox (made, address, subject, body, html, tries, next_try, sent, problem) "
-                            "VALUES (?,?,?,?,?,0,?,NULL,'')", [(now, *email, now) for email in emails])
-        self.db.commit()
-
-    async def send_due(self, now: float | None = None) -> int:
-        """Try every email that's due. Returns how many went."""
-        now, went = now or time.time(), 0
-        conf = self.get_settings()
-        if not conf["enabled"]:
-            return 0
-        # Old news (alerts were switched off, or Box Beacon was) would only worry people about things long over.
-        self.db.execute("UPDATE outbox SET next_try = NULL WHERE sent IS NULL AND next_try IS NOT NULL AND made < ?", (now - GIVE_UP_SECONDS,))
-        self.db.commit()
-        due = self.db.execute("SELECT id, made, address, subject, body, html, tries FROM outbox "
-                              "WHERE sent IS NULL AND next_try IS NOT NULL AND next_try <= ? ORDER BY id LIMIT 50", (now,)).fetchall()
-        for number, made, address, subject, body, html, tries in due:
-            try:
-                await self.sender(conf, address, subject, body, html)
-            except Exception as problem:
-                expected = isinstance(problem, MailProblem)
-                words = str(problem) if expected else f"This email couldn't be sent ({type(problem).__name__})."
-                again = now + WAITS[min(tries, len(WAITS) - 1)]
-                # Give up after a day. A wrong setting is tried again too, in case someone puts it right.
-                self.db.execute("UPDATE outbox SET tries = ?, next_try = ?, problem = ? WHERE id = ?",
-                                (tries + 1, again if again - made < GIVE_UP_SECONDS else None, words, number))
-                self.db.commit()
-                if expected:
-                    break  # the rest would fail the same way: leave them for the next look
-                print(f"[email] {type(problem).__name__}: {problem}")
-                continue  # something odd about this one email: it mustn't hold up the others
-            self.db.execute("UPDATE outbox SET sent = ?, body = '', html = '', problem = '' WHERE id = ?", (now, number))
-            self.db.commit()
-            went += 1
-        self.db.execute("DELETE FROM outbox WHERE sent IS NOT NULL AND id NOT IN "
-                        "(SELECT id FROM outbox WHERE sent IS NOT NULL ORDER BY id DESC LIMIT ?)", (KEEP_SENT,))
-        self.db.execute("DELETE FROM outbox WHERE next_try IS NULL AND made < ?", (now - 7 * 86400,))
-        self.db.commit()
-        return went
-
-    def status(self) -> dict:
-        """For Settings: the last email that went, how many are waiting, and what's stopping them (nothing, once a later one has gone)."""
-        last = self.db.execute("SELECT sent, address, subject FROM outbox WHERE sent IS NOT NULL ORDER BY sent DESC LIMIT 1").fetchone()
-        waiting = self.db.execute("SELECT COUNT(*) FROM outbox WHERE sent IS NULL AND next_try IS NOT NULL").fetchone()[0]
-        stuck = self.db.execute("SELECT problem FROM outbox WHERE sent IS NULL AND problem != '' AND (next_try IS NOT NULL OR "
-                                "id > (SELECT COALESCE(MAX(id), 0) FROM outbox WHERE sent IS NOT NULL)) ORDER BY id DESC LIMIT 1").fetchone()
-        return {"last": dict(zip(("sent", "address", "subject"), last)) if last else None, "waiting": waiting,
-                "problem": stuck[0] if stuck else ""}

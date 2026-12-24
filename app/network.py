@@ -235,6 +235,18 @@ class Network:
             at, steps = joined.joins.get(at.to), steps + 1
         return ""
 
+    def unwatched_now(self, now: float | None = None) -> list[dict]:
+        """Everything on the network now that isn't watched, and what each is connected to in words, for app/arrivals.py."""
+        joined, _, facts = self.picture(now)
+        here = []
+        for one, fact in facts.items():
+            if one.startswith("mac:") and (fact["stage"] == "ok" or fact["address"] in self.scan.answered):
+                place = self.where(one, joined, facts)
+                at = f"port {place['port']} of {place['to_name']}" if place["port"] and place["link"] != "wifi" else place["to_name"]
+                here.append({"mac": fact["mac"], "address": fact["address"], "name": fact["name"], "named": fact["real_name"], "maker": fact["maker"], "type": fact["type"],
+                             "where": at if place["to"] != INTERNET else ""})
+        return here
+
     def found_link(self, device_id: str) -> str:
         """The same, but only when Box Beacon worked it out: "" if a person chose it."""
         join = self.picture()[0].joins.get(device_id)

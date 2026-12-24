@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 
 from qnapstats import QNAPStats
 
 from ..models import Check, Device, Status
-from ..thresholds import human_bytes, metric
+from ..thresholds import human_bytes, metric, number, started_at
 from .base import Collector
 
 
@@ -118,6 +119,7 @@ class QNAPCollector(Collector):
             dev.checks.append(Check("Firmware", Status.WARN, f"Update available: {data['firmware_update']}"))
 
         up = system.get("uptime", {})
+        dev.booted = started_at(time.time(), sum((number(up.get(part)) or 0) * size for part, size in (("days", 86400), ("hours", 3600), ("minutes", 60), ("seconds", 1))))
         fw = system.get("firmware", {})
         dev.updates = [{"name": "Firmware", "new": str(data["firmware_update"]), "now": str(fw.get("version") or "")}] if data["firmware_update"] else []
         sysinfo = system.get("system", {})

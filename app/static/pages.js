@@ -43,7 +43,7 @@ PAGES.issues = {
   },
   /** The list on the left, the chosen issue on the right. On a phone, one or the other. */
   draw(id) {
-    const head = `<header class="head"><div><h1>Issues</h1><p>${can.change ? "Every problem lands here. Comment on it, mute it or resolve it." : "Every problem lands here, with what's being done about it."}</p></div>${searchBox("Device, problem or number")}</header>`;
+    const head = `<header class="head"><div><h1>Issues</h1><p>${can.change ? "Every problem lands here. Comment on it, mute it or resolve it." : "Every problem lands here, with what's being done about it."}</p></div>${sheetButton("issues")}${searchBox("Device, problem or number")}</header>`;
     if (!desk) return `${head}<p class="empty">Loading…</p>`;
     const groups = {
       open: desk.issues.filter((i) => listOf(i) === "open"),

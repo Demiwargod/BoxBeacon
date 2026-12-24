@@ -23,7 +23,7 @@ import time
 import httpx
 
 from ..models import Check, Device, Status
-from ..thresholds import human_uptime, metric, number
+from ..thresholds import human_uptime, metric, number, started_at
 from .base import Collector
 
 # Integration API (api_key) device states
@@ -229,6 +229,7 @@ class UniFiCollector(Collector):
                 number(st.get("cpuUtilizationPct")), number(st.get("memoryUtilizationPct")),
                 d.get("firmwareUpdatable"), d.get("firmwareVersion"),
             )
+            dev.booted = started_at(time.time(), st.get("uptimeSec"))
             dev.info = {
                 k: str(v) for k, v in {
                     "Model": d.get("model"),
@@ -337,6 +338,7 @@ class UniFiCollector(Collector):
                 gauge, check = metric("Temperature", max(temps), th["temp_c"], "°C")
                 dev.gauges.append(gauge)
                 dev.checks.append(check)
+            dev.booted = started_at(time.time(), d.get("uptime"))
             dev.info = {
                 k: str(v) for k, v in {
                     "Type": LEGACY_TYPE.get(d.get("type"), d.get("type")),

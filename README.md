@@ -26,8 +26,10 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 - [The Map and your switches](#the-map-and-your-switches)
 - [Issues and mutes](#issues-and-mutes)
 - [Updates and downtime](#updates-and-downtime)
-- [Email alerts](#email-alerts)
+- [Alerts](#alerts)
 - [Certificates](#certificates)
+- [The internet record](#the-internet-record)
+- [Reports](#reports)
 - [Cloud storage and costs](#cloud-storage-and-costs)
 - [Users and roles](#users-and-roles)
 - [History](#history)
@@ -54,6 +56,8 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 | **Printers** | Built in, nothing to set up | Ready, printing or stopped, paper jams and empty trays, and how full each toner or ink is |
 | **Anything else** | Built in | Ping, port or web-page checks: cameras, recorders, 3D printers, smart plugs, doorbells, alarms, iPads, DNS, web apps |
 | **Websites** | Built in | When each website's certificate runs out |
+| **The internet** | Built in | Every dropout, whether your own router was still there, how quickly it answers, and its speed if you switch tests on |
+| **Battery backups (UPS)** | Found by themselves, through the NAS or computer they're plugged into, or their own network card | On the mains or the battery, how full it is, how long it would last, and how much is plugged in |
 | **Azure and AWS** | Read-only keys, added in Settings | How much is in each storage account and S3 bucket, and what the account costs |
 
 Each device gets a list of checks, and shows the worst one:
@@ -335,7 +339,19 @@ If UniFi knows about a network that isn't being looked at, there's a line at the
 
 It knocks on each address and sees what answers. Nothing on your devices is changed. Only scan networks you look after.
 
-Finding and adding devices is part of the free edition.
+### Who's that?
+
+Box Beacon spends its first day learning what belongs on your network. After that, it tells you when something joins that it has never seen: what it looks like, and which access point or port it's on.
+
+It's also at the top of **New devices**. Press **It's ours** and it won't be mentioned again. Press **Don't know it** and an issue is opened, with where it's connected, so somebody finds it.
+
+- Phones often hide their real address and make one up. One that changes it but keeps its name is recognised as the same phone.
+- It knows from UniFi, your switches and the hourly scan. With only the scan, something new is noticed within the hour.
+- It only looks and tells. It can't block anything.
+
+Switch the message off in **Settings → Alerts**.
+
+Finding and adding devices, and being told about new ones, is part of the free edition.
 
 ### Printers
 
@@ -538,13 +554,74 @@ Checks carry on during planned downtime; only the alerts stop. If something is s
 
 Updates is part of the free edition. Planning downtime is part of the paid edition.
 
-## Email alerts
+## Alerts
 
-One email when something fails, and one when it's back. Nothing in between, however long it lasts. Things that fail together arrive in one email.
+One message when something fails, and one when it's back. Nothing in between, however long it lasts. Things that fail together arrive in one message, with whatever is behind a failed switch listed under it.
 
-Open **Settings → Email alerts**, choose how to send, add who gets them, and press **Send a test**. Each person can have everything, critical and down, or down only. If the internet is down, emails wait and are tried again for a day.
+They can go to phones, Microsoft Teams, Slack, email, or any program that takes JSON. Set them up in **Settings → Alerts**, and press **Test** or **Send a test** to be sure. If the internet is down, messages wait and are tried again for a day.
 
-### From a Microsoft 365 mailbox
+![Settings, Alerts: two phones and a Teams channel, each with what it gets and whether it's working](docs/alerts.png)
+
+Each phone, channel and person gets what you choose:
+
+| Gets | What that means |
+|---|---|
+| **Everything** | Warnings, critical, down, and anything new on the network |
+| **Critical and down** | Nothing that can wait |
+| **Down only** | Something has stopped answering |
+| **Only if nobody responds** | The backup. They're told when something critical has waited 30 minutes, or as long as you choose, without anyone taking it, commenting on it or muting it |
+
+### On a phone
+
+Alerts reach phones through [ntfy](https://ntfy.sh), a free app for iPhone and Android with nothing to sign up for.
+
+1. Press **Add a phone**, and say whose it is.
+2. Put the ntfy app on it.
+3. **Android:** scan the code with the camera. **iPhone:** press **+** in the app and type the name shown.
+4. Press **Send a test**.
+
+Something down or critical makes a sound and pops up. "It's back" arrives quietly, so good news doesn't wake anyone.
+
+Box Beacon makes up a long random name for each phone to listen to. Anyone who knows it can read the alerts, so treat it like a password. Messages pass through ntfy.sh, which is a public service. To keep them to yourself, run your own ntfy server and choose it under **Use your own ntfy server**.
+
+### In Microsoft Teams or Slack
+
+- **Teams:** press **…** beside the channel, then **Workflows → Send webhook alerts to a channel**. Copy the address it gives you and paste it in Box Beacon. The old Teams "connectors" stopped working in May 2026, so an address with `webhook.office.com` in it won't work.
+- **Slack:** at [api.slack.com/apps](https://api.slack.com/apps), make an app, switch on **Incoming Webhooks**, press **Add New Webhook** and choose the channel. Copy the address and paste it in Box Beacon.
+
+Anyone with one of these addresses can post in your channel, so Box Beacon keeps it like a password and never shows it again.
+
+### To another program
+
+A **webhook** sends each alert to an address of your choice, as JSON, with POST. Use it for Home Assistant, Node-RED or a help desk:
+
+```json
+{
+  "from": "Box Beacon",
+  "sent": "2026-12-24T14:04:10Z",
+  "subject": "Down: Core switch",
+  "alerts": [
+    {
+      "title": "Down: Core switch",
+      "text": "Not answering since 14:02. 6 behind it can't be reached either: …",
+      "level": "down",
+      "link": "https://192.168.1.50:8444/#issues/41",
+      "device": "Core switch",
+      "device_id": "switch:bccf4f000001",
+      "check": "Reachable",
+      "issue": 41
+    }
+  ]
+}
+```
+
+`level` is `warn`, `crit`, `down`, `back` or `news`. News, such as something new on the network, has no `device`, `check` or `issue`. Any answer from 200 to 299 means it arrived.
+
+### By email
+
+Choose how to send in **Settings → Alerts**, then add who gets them.
+
+#### From a Microsoft 365 mailbox
 
 1. In the Exchange admin centre, make a **shared mailbox** such as `alerts@example.com`. It needs no licence.
 2. In Microsoft Entra, open **App registrations** and make one called **Box Beacon** (or use the one you made for signing in). Add a client secret under **Certificates & secrets**.
@@ -565,13 +642,13 @@ Open **Settings → Email alerts**, choose how to send, add who gets them, and p
    - **From any mailbox (quicker).** In the app's **API permissions**, add **Microsoft Graph → Application permissions → Mail.Send**, then press **Grant admin consent**.
 4. Copy the **Tenant ID**, **Application ID** and the secret's **Value** into Settings.
 
-### Through an SMTP relay
+#### Through an SMTP relay
 
 Any mail service that gives you a server name, a username and a password. The connection is always encrypted; port 587 or 465.
 
 First, verify the domain you send from with the mail service. It gives you two or three DNS records to add, which show that the emails really are from you. If your DNS is with Cloudflare, set those records to **DNS only**.
 
-### If an email doesn't arrive
+#### If an email doesn't arrive
 
 **Send a test** says whether the mail service took the email. If it did, and nothing has come:
 
@@ -581,13 +658,66 @@ First, verify the domain you send from with the mail service. It gives you two o
    - Send them [from a Microsoft 365 mailbox](#from-a-microsoft-365-mailbox) instead, if they go to your own Microsoft 365. Then they never leave it.
    - Tell Microsoft 365 to expect them. In the Exchange admin centre, open **Mail flow → Connectors → Add a connector**. The connection is from a **Partner organization**, and it's identified by the domain you send from.
 
-Email alerts are part of the paid edition.
+Alerts to one phone are part of the free edition. More phones, Teams, Slack, webhooks, email and a backup are part of the paid edition.
 
 ## Certificates
 
 **Certificates** lists every website's certificate, soonest to run out first. Press **Add a website** for your own site, webmail or booking page. Anything Box Beacon already reaches over https is listed by itself. They're read four times a day, turning amber with 14 days left and red with 3; both can be changed there.
 
 Certificates are part of the free edition.
+
+## The internet record
+
+**Internet → Connection** keeps a record of your internet connection. There's nothing to set up.
+
+![The internet record: a block for each of the last 30 days, the speed against what was promised, and a list of dropouts](docs/internet.png)
+
+- **Dropouts.** Every 30 seconds, Box Beacon opens and closes a connection to Cloudflare, Google or Quad9. Nothing is sent. If none of them answers twice running, the internet is down, and it's written down from when until when.
+- **Your router.** Each dropout says whether your own router was still there. If it was, the fault was on the line or with the provider, which is the first thing they'll ask.
+- **Speed.** Choose how often to test it, or press **Test the speed now**. Each test takes about 16 seconds and uses up to 300 MB on a fast line, so tests are off until you choose. They use Cloudflare's speed test, which sees your internet address.
+- **What you were promised.** Type the speeds from your contract and the page says how close you get. With enough tests, it also says if evenings are slower.
+- **Print or save as PDF** makes one page to send to your provider.
+
+A small computer can't keep up with a very fast line, so a result near 1,000 Mb/s can read low. To switch the record off, open **Settings → Connections → Internet connection**. If UniFi also has a card for the internet, this one takes its place, so you're only told once.
+
+Seeing the record is part of the free edition. Keeping more than seven days of it, and printing it, is part of the paid edition.
+
+## Reports
+
+Pages to read, print or send on. Each has **Print or save as PDF**.
+
+### Your week
+
+What went wrong last week and for how long, in plain words, with what needs doing this week: what's still broken, security updates that have waited too long, certificates about to run out, and disks filling up.
+
+![The weekly report: last week in four sentences, and what to do this week](docs/week.png)
+
+It's always at **Reports → This week**. To get it by email every Monday at 8:00, tick **Weekly report** beside someone's address in **Settings → Alerts**. Someone who only wants the report can be set to **No alerts**.
+
+### Power cuts
+
+When the power goes, the hard part is knowing what didn't come back. **Reports → Power cuts** lists it for each one: what went off and came back, what stayed on, and what's still missing. Ten minutes after the power is back, everyone who gets every alert is told.
+
+Box Beacon works it out from how long each thing says it has been on. If your network equipment, your storage and Box Beacon's own machine all started within a few minutes of each other, that was a power cut. PCs restarting for updates don't count.
+
+With a **battery backup (UPS)** it knows to the second. One that's plugged into a NAS, a Pi or a Linux machine by USB is found by itself, once it's shared as a network UPS:
+
+- **QNAP:** in **Control Panel → External Device → UPS**, switch on network UPS support and add Box Beacon's address.
+- **Synology:** in **Control Panel → Hardware & Power → UPS**, switch on the network UPS server and allow Box Beacon's address.
+- **A Pi or Linux machine:** share it with NUT (Network UPS Tools), on its usual port, 3493.
+- **A UPS with a network card:** it's asked over SNMP, with the same read-only name as your switches.
+
+Not found? Press **New devices → Something else**, choose the type **UPS** and type the address.
+
+### Disks filling up
+
+Box Beacon watches how fast each disk fills. One that will be full within a month says so above its graph. One that will be full within two weeks gets a warning, while there's still time to do something.
+
+### Spreadsheets
+
+**Spreadsheet** downloads what you're looking at as a file for Excel, Google Sheets or Numbers. It's on every list of devices, and on Issues, Updates, Switches, the internet record and each graph.
+
+Power cuts, battery backups, disk warnings and spreadsheets are part of the free edition. The weekly report is part of the paid edition.
 
 ## Cloud storage and costs
 

@@ -281,6 +281,17 @@ class History:
                                 (number, day_number(since)))
         return [[day_start(day) + DAY / 2, value] for day, value in older if day_start(day) + DAY <= first] + points
 
+    def by_day(self, device_id: str, label: str, days: int, now: float | None = None) -> list[tuple[float, float]]:
+        """One average for each of the last few days, oldest first, as (day, value). The day is a plain number, one more each day."""
+        number = self.series.get((device_id, label))
+        if number is None:
+            return []
+        self._flush_if_possible()
+        since = day_start(day_number((now or time.time()) - days * DAY))
+        found = dict(self.db.execute("SELECT day, average FROM daily WHERE series = ? AND day >= ?", (number, day_number(since))))
+        found.update(self.db.execute(f"SELECT {LOCAL_DAY}, AVG(value) FROM readings WHERE series = ? AND ts >= ? GROUP BY 1", (number, int(since))))
+        return [(round(day_start(day) / DAY), value) for day, value in sorted(found.items())]
+
     def usage(self) -> dict:
         """What Settings → History shows: space used, the limit, free disk space, and how much is kept."""
         self._flush_if_possible()

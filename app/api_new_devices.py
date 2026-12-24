@@ -22,12 +22,13 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 
 from .collectors.watched import device_id_of
+from .mailer import HOST
 from .pi_installer import PiCodes, check_name, fingerprint_of, install_line, program
 from .scan import NetworkScan
 from .settings import MAX_CHECKS, Settings
 
 
-def routes(settings: Settings, scan: NetworkScan, codes: PiCodes, scan_view, scanned, watch_changed, choose_type, forget_device, dashboard_url, agent_token, token_can_be_guessed, read_json) -> APIRouter:
+def routes(settings: Settings, scan: NetworkScan, codes: PiCodes, look_for_ups, scan_view, scanned, watch_changed, choose_type, forget_device, dashboard_url, agent_token, token_can_be_guessed, read_json) -> APIRouter:
     """The routes. Everything after `codes` is a function from app/main.py, named after what it does."""
     api = APIRouter()
 
@@ -78,6 +79,9 @@ def routes(settings: Settings, scan: NetworkScan, codes: PiCodes, scan_view, sca
     async def add_check(request: Request):
         """Start watching something with nothing to install."""
         body = await read_json(request)
+        host = str(body.get("host") or "").strip()
+        if body.get("type") == "ups" and HOST.match(host) and await look_for_ups([host]):
+            return scan_view()  # it can say how its battery is, which is a lot more than whether it's answering
         try:
             check = settings.add_check(body.get("name", ""), body.get("how", ""), body.get("host", ""), body.get("port"), body.get("url", ""),
                                        scan.macs.get(str(body.get("host") or "").strip(), ""))

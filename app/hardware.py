@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 
 from .models import Check, Device, Gauge, Status
-from .thresholds import human_bytes, human_uptime, level, metric, number, objects
+from .thresholds import human_bytes, human_uptime, level, metric, number, objects, started_at
 
 # How Windows describes a drive's health, and the colour each gets.
 DRIVE_HEALTH = {"healthy": Status.OK, "warning": Status.WARN, "unhealthy": Status.CRIT}
@@ -130,6 +130,7 @@ def build_pc_device(pc: dict, payload: dict, received: float, cfg: dict, now: fl
         "Certificate valid to": time.strftime("%d %b %Y", time.localtime(pc["cert_expires"])) if pc.get("cert_expires") else None,
         "Agent": payload.get("agent_version"),
     }
+    dev.booted = started_at(received, payload.get("uptime_s"))
     if cpu_temp is None:
         info["CPU temperature"] = "Not reported by this PC"
     dev.info = {k: _text(v, 120) for k, v in info.items() if v not in (None, "", "-")}

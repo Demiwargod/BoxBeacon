@@ -50,10 +50,10 @@ def test_poor_passwords_are_refused(poor):
 READERS_MAY = {("GET", p) for p in (
     "/", "/api/state", "/api/events", "/api/events/{event_id}", "/api/containers", "/api/issues", "/api/issues/{issue_id}", "/api/maintenance", "/api/certificates", "/api/scan", "/api/cloud/storage", "/api/cloud/costs",
     "/api/history/{device_id:path}", "/api/network/switches", "/api/network/map", "/api/network/port",
-    "/api/network/connected/{device_id:path}", "/api/patches")} | {("PUT", "/api/me/password")}
+    "/api/network/connected/{device_id:path}", "/api/patches", "/api/internet", "/api/reports/week", "/api/reports/power", "/api/export/{what}")} | {("PUT", "/api/me/password")}
 POWER_MAY = READERS_MAY | {("POST", "/api/issues/{issue_id}/{what}"), ("POST", "/api/mutes"), ("DELETE", "/api/mutes/{mute_id}"),
                            ("PUT", "/api/maintenance"), ("DELETE", "/api/maintenance/{window_id}"),
-                           ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked")}
+                           ("POST", "/api/patches/skip"), ("POST", "/api/patches/looked"), ("POST", "/api/arrivals"), ("POST", "/api/internet/test")}
 
 
 def every_route():

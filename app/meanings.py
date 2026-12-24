@@ -39,6 +39,18 @@ MEANINGS = [
     ("Connection", r"being removed", "Someone was removing this {it} from UniFi.", "Nothing."),
     ("Connection", r"^(offline|disconnected)", "UniFi lost touch with this {it}. It had restarted, lost its power or been unplugged, or something between it and UniFi had stopped.",
      "If it keeps happening, check its power and its cable, then whatever it's plugged into."),
+    # ---- the internet
+    ("Connection", r"^nothing outside answers", "Nothing on the internet answered, though Box Beacon asked three different companies. The line was down, the provider had a fault, or your own router had stopped.",
+     "Look at the Internet page: it says whether your router was still there. If it was, tell your provider, and send them that page."),
+    ("Response", r"", "The internet answered, but slowly. That's usually a busy line: a big download, a backup or a video call.", "Nothing, unless it lasts. The Internet page shows whether it's worse in the evenings."),
+    # ---- battery backups
+    ("Mains", r"", "The mains was off at the UPS, so everything plugged into it was running on its battery.", "Check whether the power is off everywhere, or only at that socket. If it won't be back soon, shut down whatever is plugged into the UPS properly."),
+    ("Battery health", r"", "The UPS has tested its battery and says it's worn out.", "Fit a new battery. They usually last three to five years."),
+    ("Battery", r"not charging", "The battery was low and wasn't filling up again.", "Check the UPS is switched on at the wall. If it is, the battery or its charger may have failed."),
+    ("Load", r"", "A lot was plugged into the UPS, close to the most it can take.", "Move something that can do without a battery, such as a printer, to an ordinary socket."),
+    # ---- things people told us
+    ("Unknown device", r"", "Something joined your network, and nobody recognised it.", "Go to where it's connected and see what's there. If nobody owns it, change your Wi-Fi password, or unplug it."),
+    ("Reported", r"", "Someone reported this by hand, so no reading can say when it's over.", "Deal with it, then press Resolve."),
     # ---- switches
     ("Connection", r"has nothing on it", "The port this switch is plugged into had no link. The switch was off, or its cable was out.", "Check its power, then the cable between the two."),
     ("Connection", r"^everything behind it", "This switch can't be asked anything, but everything plugged into it went quiet at once, so it's most likely the switch itself.", "Check its power, then its cable."),
@@ -65,6 +77,8 @@ MEANINGS = [
     ("Latency", r"", "It answered, but slowly. A busy connection, a weak Wi-Fi signal or a busy machine does this.", "Nothing, unless it lasts. Then check how strong its Wi-Fi is, or what else is using the connection."),
     # ---- agents
     ("Agent|Reports", r"", "The Box Beacon agent on it stopped reporting. The {it} was off, asleep, restarting or off the network.", "If it's on and online, restart it, or check that the agent is running."),
+    (r".* filling up", r"", "Box Beacon has watched this disk for a few weeks. It fills a little every day, and at this rate it will be full soon. A full disk stops things working.",
+     "Clear something out, move something off it, or get a bigger one, while there's still time."),
     ("CPU", r"", "Its processor was very busy.", "A few minutes is normal. If it goes on, look at what's running on it."),
     ("Memory", r"", "It was nearly out of memory, which makes everything on it slow.", "If it goes on, close or restart whatever is using the most, or give it more."),
     (r".*temp(erature)?|Throttling", r"", "It was hotter than it should be, so it may have slowed itself down.", "Check nothing is blocking its vents, and clean out any dust."),

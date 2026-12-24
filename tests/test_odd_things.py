@@ -240,7 +240,7 @@ def test_the_history_gives_its_space_back(history):
 
 # ------------------------------------------------------------------ email
 def test_one_email_nobody_can_send_does_not_hold_up_the_rest():
-    from app.mailer import Outbox
+    from app.outbox import Outbox
     sent = []
 
     async def sender(_conf, to, subject, _text, _html):
@@ -264,7 +264,7 @@ def test_a_subject_is_always_one_line():
 
 
 def test_old_news_is_never_emailed():
-    from app.mailer import Outbox
+    from app.outbox import Outbox
     sent = []
 
     async def sender(_conf, to, *_):

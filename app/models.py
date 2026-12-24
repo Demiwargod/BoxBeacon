@@ -117,6 +117,8 @@ class Device:
     removable: bool = False       # agents can be "forgotten" from the UI
     behind: str = ""              # the id of the device it's connected through, when a collector knows
     behind_port: str = ""         # and the port there
+    booted: float | None = None   # when it last started, for things that say how long they've been on
+    extra: dict = field(default_factory=dict)  # facts for other parts of Box Beacon, such as a UPS running on its battery
     updates: list | None = None   # newer versions waiting, [{"name", "new", "now"}]. None when it can't say
     macs: list[str] = field(default_factory=list)  # hardware addresses, when it has more than one network socket and says so
 

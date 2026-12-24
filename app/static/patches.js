@@ -52,7 +52,7 @@ PAGES.patches = {
       && (!text || `${r.name} ${r.kind} ${r.title} ${r.now} ${r.names.join(" ")}`.toLowerCase().includes(text)));
   },
   draw() {
-    const head = `<header class="head"><div><h1>Updates</h1><p>What's waiting on all your hardware and software. Box Beacon tells you; it never installs anything.</p></div>${searchBox("Find a device or program")}</header>`;
+    const head = `<header class="head"><div><h1>Updates</h1><p>What's waiting on all your hardware and software. Box Beacon tells you; it never installs anything.</p></div>${sheetButton("updates")}${searchBox("Find a device or program")}</header>`;
     if (!patches) return `${head}<p class="empty">Loading…</p>`;
     const tiles = Object.entries(WHY).map(([key, [label, colour, note]]) => `<button type="button" class="tile" data-why="${key}" aria-pressed="${patchWhy === key}">
         <span class="k"><i class="sq" style="background:${colour}"></i>${label}</span><strong>${patches.counts[key]}</strong><span class="s">${note}</span></button>`).join("");

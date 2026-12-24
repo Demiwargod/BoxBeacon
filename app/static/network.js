@@ -245,7 +245,7 @@ PAGES.switches = {
   },
   /** Every switch, each with a small picture that opens its own page. */
   list() {
-    const find = can.admin ? `<a class="btn" href="#network/find">Find switches</a>` : "";
+    const find = `${network?.switches.length ? sheetButton("ports") : ""}${can.admin ? `<a class="btn" href="#network/find">Find switches</a>` : ""}`;
     const top = (words) => `<header class="head"><div><h1>Switches</h1><p>${words}</p></div>${network?.switches.length ? searchBox("Find what's plugged in") : ""}${find}</header>`;
     if (!network) return `${top("&nbsp;")}<p class="empty">Loading…</p>`;
     const { switches, hidden } = network, bad = switches.reduce((n, s) => n + (s.ports || []).filter((p) => p.bad).length, 0), text = searchText.toLowerCase();
