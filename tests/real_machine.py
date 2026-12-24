@@ -16,7 +16,9 @@ What it does:
          a launchd job or a systemd service;
       5. a version that doesn't work is left alone, and so is a file that isn't
          the right one, and the version that was there carries on;
-      6. removing the agent leaves nothing behind.
+      6. removing the agent leaves nothing behind;
+      7. this version goes on from scratch with its own line, and the line
+         refuses a program that was changed on its way here.
 
     A little web server here plays GitHub. The address of the official releases
     is built into the agent and nothing can change it from outside, so the copy
@@ -238,11 +240,11 @@ FOLDER = {"windows": Path(os.environ.get("ProgramData", "C:/ProgramData")) / "Bo
           "mac": Path("/Library/Application Support/BoxBeacon"), "linux": Path("/opt/boxbeacon-agent")}[SYSTEM]
 
 
-def paste(line: str) -> str:
+def paste(line: str, wrong_is_fine: bool = False) -> str:
     """Do what a person does with a line from Box Beacon: paste it in a terminal opened as administrator."""
     if SYSTEM == "windows":
-        return run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", line)
-    return run("bash", "-c", line)
+        return run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", line, wrong_is_fine=wrong_is_fine)
+    return run("bash", "-c", line, wrong_is_fine=wrong_is_fine)
 
 
 def add_this_machine(site: Site) -> str:
@@ -296,7 +298,10 @@ def start_from_the_last_release() -> None:
     tag, agent, version = last_release()
     say(f"The last release was {tag}, with agent {version}. This one is {ours()}.")
     SITE.comes_with(pointed_here(f"the agent in {tag}", agent))
-    say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
+    line = add_this_machine(SITE)
+    if SYSTEM == "mac" and b"--program" not in agent:  # it checks its own file since 2.3.1, and before that its line didn't ask it to
+        line = re.sub(r" --program \w+$", "", line)
+    say(paste(line).strip().splitlines()[-1])
     before = until(f"agent {version} has reported", lambda: SITE.is_on(version), 90)
     if version == ours():  # nothing to move to. But an agent that changed without a new number would never reach anyone.
         check("the agent hasn't changed since", agent.replace(b"\r\n", b"\n") == (ROOT / AGENT).read_bytes().replace(b"\r\n", b"\n"))
@@ -314,6 +319,33 @@ def version_of(agent: bytes) -> str:
 def ours() -> str:
     """The version of the agent in this copy of the code."""
     return version_of(SITE.this_one)
+
+
+def take_it_off() -> None:
+    """Remove the agent the way the guide says, and make sure it's all gone."""
+    if SYSTEM == "windows":
+        run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(FOLDER / "boxbeacon-secure-agent.ps1"), "-Uninstall")
+    elif SYSTEM == "mac":
+        run("sudo", "/usr/bin/python3", str(FOLDER / "agent.py"), "uninstall")
+    else:
+        run("sudo", "bash", "-c", "systemctl disable --now boxbeacon-agent && rm -rf /opt/boxbeacon-agent /etc/boxbeacon-agent.env /etc/systemd/system/boxbeacon-agent.service")
+    check("nothing is left behind", not left_behind(), left_behind())
+
+
+def from_scratch() -> None:
+    """Put this version on with its own line. First with a program that was changed after the line was made, as someone in between could do."""
+    SITE.comes_with(SITE.this_one)
+    for pc in SITE.ask("GET", "/api/agents")["pcs"]:
+        SITE.ask("DELETE", f"/api/agents/pcs/{pc['id']}")
+    line = add_this_machine(SITE)
+    (SITE.folder / AGENT).write_bytes(SITE.this_one + b"\n# changed on the way\n")
+    said = paste(line, wrong_is_fine=True)
+    check("a program changed on the way is refused", "isnottheprogramyourBoxBeaconmade" in "".join(said.split()), said)  # PowerShell starts a new line wherever it likes
+    check("and nothing was put on", not left_behind(), left_behind())
+    (SITE.folder / AGENT).write_bytes(SITE.this_one)
+    say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
+    until(f"with the right one, {ours()} goes on and reports", lambda: SITE.is_on(ours()), 120)
+    take_it_off()
 
 
 def main() -> None:
@@ -390,13 +422,10 @@ def main() -> None:
     check("its page still has readings on it", len(SITE.page()["gauges"]) >= 3)
 
     say("---- 6. Taking it off")
-    if SYSTEM == "windows":
-        run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(FOLDER / "boxbeacon-secure-agent.ps1"), "-Uninstall")
-    elif SYSTEM == "mac":
-        run("sudo", "/usr/bin/python3", str(FOLDER / "agent.py"), "uninstall")
-    else:
-        run("sudo", "bash", "-c", "systemctl disable --now boxbeacon-agent && rm -rf /opt/boxbeacon-agent /etc/boxbeacon-agent.env /etc/systemd/system/boxbeacon-agent.service")
-    check("nothing is left behind", not left_behind(), left_behind())
+    take_it_off()
+
+    say("---- 7. This version, from scratch")
+    from_scratch()
     SITE.stop()
     say("All of it worked.")
 
