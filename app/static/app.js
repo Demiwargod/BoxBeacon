@@ -283,13 +283,13 @@ function problemsIn(which) {
 /** The menu: areas with how many have problems, then the pages for dealing with them. */
 function drawMenu() {
   const m = state.menu;
-  const badge = (count, kind, words) => (count ? `<b class="${kind}" title="${esc(words)}">${count}<span class="sr"> ${esc(words)}</span></b>` : "");
+  const badge = (count, kind, words) => (count ? `<b class="${esc(kind)}" title="${esc(words)}">${count}<span class="sr"> ${esc(words)}</span></b>` : "");
   const entry = (key, label, icon, count = "", kind = "", words = "") =>
-    `<a class="nav" href="#${key}">${picture(icon)}<span class="t">${esc(label)}</span>${badge(count, kind, words)}</a>`;
+    `<a class="nav" href="#${esc(key)}">${picture(icon)}<span class="t">${esc(label)}</span>${badge(count, kind, words)}</a>`;
   // An entry with pages of its own. They're always there, folded away until it's open.
   const group = (key, label, icon, pages, count, kind, words) => (!pages.length ? entry(key, label, icon, count, kind, words)
-    : `<div class="part" data-part="${key}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map(([page, name, bad, worst]) =>
-      `<a class="nav sub" href="#${key}/${page}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`).join("")}</div></div></div>`);
+    : `<div class="part" data-part="${esc(key)}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map(([page, name, bad, worst]) =>
+      `<a class="nav sub" href="#${esc(key)}/${esc(page)}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`).join("")}</div></div></div>`);
   // Containers aren't devices, so on their own they don't make Software appear in the server's list.
   const listed = [...state.areas], last = listed.at(-1)?.key === "other" ? listed.length - 1 : listed.length;
   if (m.containers.hosts && !listed.some((a) => a.key === "software")) listed.splice(last, 0, { key: "software", label: "Software", icon: "apps", types: [] });
@@ -476,7 +476,7 @@ PAGES.area = {
     const columns = [...COLUMNS].filter(having).sort((a, b) => having(b) - having(a)).slice(0, 3).sort((a, b) => COLUMNS.indexOf(a) - COLUMNS.indexOf(b));
     const cell = (d, c) => {
       const g = d.stage === "offline" || d.stage === "down" ? null : c.of(d); // an old reading would look like a live one
-      return `<td class="c-num">${g ? `<span class="meter ${g.status}"><i style="--v:${share(g)}"></i><span>${esc(reading(g))}</span></span>` : ""}</td>`;
+      return `<td class="c-num">${g ? `<span class="meter ${esc(g.status)}"><i style="--v:${share(g)}"></i><span>${esc(reading(g))}</span></span>` : ""}</td>`;
     };
     const row = (d) => `<tr class="opens${d.stage === "down" ? " is-down" : d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
         <td class="c-status">${pill(d.stage)}</td>
@@ -543,9 +543,9 @@ PAGES.device = {
     if (graph.id !== id) graph = { id, label: firstReading(d), span: graph.span, data: null };
     const area = state.areas.find((a) => a.key === d.area), problems = state.devices.filter(isProblem).sort(byWorst);
     const items = problems.slice(0, 12).map((p) => `<a class="item" href="${deviceLink(p.id)}"${p.id === id ? ' aria-current="true"' : ""}>${dot(p.stage)}
-        <span style="min-width:0"><b>${esc(p.name)}</b><span class="s">${esc(p.summary)}</span></span><span class="for ${p.stage}">${p.since ? lasted(p.since) : ""}</span></a>`).join("");
+        <span style="min-width:0"><b>${esc(p.name)}</b><span class="s">${esc(p.summary)}</span></span><span class="for ${esc(p.stage)}">${p.since ? lasted(p.since) : ""}</span></a>`).join("");
     const lead = d.stage === "ok" ? `<b class="ok">OK.</b> All checks are fine.` : d.stage === "offline" ? `<b>Offline${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}. ${["computer", "mobile", "tablet"].includes(d.type) ? "PCs and phones are" : "It's"} expected to come and go.`
-      : `<b class="${d.stage}">${d.stage === "purple" ? WORD.crit : WORD[d.stage]}${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}`;
+      : `<b class="${esc(d.stage)}">${d.stage === "purple" ? WORD.crit : WORD[d.stage]}${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}`;
     const numbers = Object.values(d.issues), tab = parts()[2];
     const issue = numbers.length ? `<a class="btn primary" href="#issues/${numbers[0]}">Open issue ${numbers[0]}</a>` : "";
     return `<div class="device"><aside class="side" aria-label="Every device">${circle(id, true)}
@@ -558,7 +558,7 @@ PAGES.device = {
   /** The Properties tab: readings, graph, checks, changes and details. */
   properties(d) {
     const id = d.id, old = d.stage === "offline" || d.stage === "down";
-    const readings = d.gauges.map((g) => `<button type="button" class="reading ${old ? "" : g.status}" data-reading="${esc(g.label)}" aria-pressed="${graph.label === g.label}">
+    const readings = d.gauges.map((g) => `<button type="button" class="reading ${old ? "" : esc(g.status)}" data-reading="${esc(g.label)}" aria-pressed="${graph.label === g.label}">
         <span class="k" title="${esc(g.label)}">${esc(g.label)}</span><strong>${esc(reading(g))}</strong><i style="--v:${share(g)}"></i></button>`).join("");
     const spans = Object.entries(SPANS).map(([key, [label]]) => `<button type="button" class="btn small" data-span="${key}" aria-pressed="${graph.span === key}">${label}</button>`).join("");
     const readingsBox = d.gauges.length ? `<section class="box" aria-label="Readings">${old ? `<p class="note" style="padding:12px 16px 0">These are the last readings it sent, ${ago(d.last_seen)}.</p>` : ""}

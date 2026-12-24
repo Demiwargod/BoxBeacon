@@ -10,7 +10,10 @@ What it does:
       1. Box Beacon sends the browser to Microsoft's sign-in page, with three
          random values it remembers: `state` (to know the answer is for this
          sign-in), `nonce` (to know the pass was made for this sign-in) and a
-         PKCE code (so a stolen answer is useless to anyone else).
+         PKCE code (so a stolen answer is useless to anyone else). The browser
+         also gets a short-lived cookie, so the answer only counts in the
+         browser that asked: nobody can be sent a link that signs them in as
+         someone else.
       2. Microsoft signs the person in and sends the browser back to
          /auth/entra/callback with a one-time code.
       3. Box Beacon swaps the code for an ID token, a pass signed by Microsoft,
@@ -51,6 +54,7 @@ SESSION_SECONDS = 12 * 3600
 MAX_PENDING = 200
 MAX_SESSIONS = 500
 COOKIE = "bb_session"
+STARTED_COOKIE = "bb_signing_in"  # shows that a browser is the one that started a sign-in
 CLOCK_LEEWAY_SECONDS = 60
 
 
@@ -63,7 +67,7 @@ def check_allowed(given) -> list[str]:
 
     An empty list means anyone in your organisation's Entra directory.
     """
-    text = given if isinstance(given, str) else "\n".join(str(g) for g in (given or []))
+    text = given if isinstance(given, str) else "\n".join(map(str, given)) if isinstance(given, list) else ""
     allowed: list[str] = []
     for part in re.split(r"[\s,;]+", text.strip().lower()):
         if not part:
@@ -99,6 +103,7 @@ class Pending:
     verifier: str
     redirect_uri: str
     then: str
+    browser: str  # the STARTED_COOKIE of the browser that started it
     started: float = field(default_factory=time.time)
 
 
@@ -118,14 +123,14 @@ class EntraSignIn:
         self.pending: dict[str, Pending] = {}
 
     # ------------------------------------------------------------ step 1: off to Microsoft
-    def start(self, redirect_uri: str, then: str = "/") -> str:
-        """Begin a sign-in. Returns the Microsoft address to send the browser to."""
+    def start(self, redirect_uri: str, then: str, browser: str) -> str:
+        """Begin a sign-in. Returns the Microsoft address to send the browser to. `browser` is the value of its STARTED_COOKIE."""
         self._tidy()
         state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         verifier, challenge = _pkce()
         # Only ever return to a page on this Box Beacon, never another site.
         then = then if then.startswith("/") and not then.startswith("//") else "/"
-        self.pending[state] = Pending(nonce, verifier, redirect_uri, then)
+        self.pending[state] = Pending(nonce, verifier, redirect_uri, then, browser)
         query = urlencode({"client_id": self.client_id, "response_type": "code", "redirect_uri": redirect_uri,
                            "response_mode": "query", "scope": "openid profile email", "state": state,
                            "nonce": nonce, "code_challenge": challenge, "code_challenge_method": "S256",
@@ -140,10 +145,11 @@ class EntraSignIn:
             self.pending.pop(next(iter(self.pending)))
 
     # ------------------------------------------------------------ steps 2 and 3: back from Microsoft
-    async def finish(self, code: str, state: str) -> tuple[str, str]:
-        """Finish a sign-in. Returns (email, page to go to). Raises SignInRefused with what to do next."""
+    async def finish(self, code: str, state: str, browser: str) -> tuple[str, str]:
+        """Finish a sign-in in the browser that started it. Returns (email, page to go to). Raises SignInRefused with what to do next."""
         pending = self.pending.pop(state or "", None)
-        if pending is None or time.time() - pending.started > PENDING_SECONDS:
+        same = pending is not None and secrets.compare_digest(pending.browser.encode(), browser.encode(errors="replace"))
+        if not same or time.time() - pending.started > PENDING_SECONDS:
             raise SignInRefused("This sign-in had expired or wasn't started here. Start again from the Box Beacon page.")
         if not code:
             raise SignInRefused("Microsoft didn't send a sign-in code. Start again from the Box Beacon page.")

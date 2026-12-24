@@ -442,7 +442,7 @@ document.addEventListener("click", async (ev) => {
     chosen.port = port.dataset.port;
     render();
     await PAGES.switches.loadTraffic().catch(() => null);
-    if (parts()[1].startsWith("switch")) render();
+    if (parts()[1]?.startsWith("switch")) render();
     return;
   }
   const other = on("switch");
@@ -585,7 +585,7 @@ PAGES.map = {
         <circle cx="${s.x}" cy="${s.y}" r="${s.size}" fill="${full ? "#0e1a2b" : "#fff"}" stroke="${RINGS[a.stage] || RINGS.ok}" stroke-width="${ring}"${a.kind === "hidden" ? ' stroke-dasharray="5 4"' : ""}/>
         <svg x="${s.x - size / 2}" y="${s.y - size / 2}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${full ? "#fff" : "#14202f"}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>${warn}${count}</g>`;
     }).join("");
-    const names = m.spots.filter((s) => s.words.length).map((s) => `<text text-anchor="${s.anchor}">${s.words.map((w, i) => `<tspan x="${s.word_x}" y="${s.word_y + i * m.words * 1.18}"${w.startsWith("port ") ? ` class="port" style="font-size:${m.small}px"` : ""}>${esc(w)}</tspan>`).join("")}</text>`).join("");
+    const names = m.spots.filter((s) => s.words.length).map((s) => `<text text-anchor="${esc(s.anchor)}">${s.words.map((w, i) => `<tspan x="${s.word_x}" y="${s.word_y + i * m.words * 1.18}"${w.startsWith("port ") ? ` class="port" style="font-size:${m.small}px"` : ""}>${esc(w)}</tspan>`).join("")}</text>`).join("");
     return `<svg class="web-art" viewBox="${m.frame.join(" ")}" style="max-height:${Math.round(m.frame[3] * 1.15)}px" role="group" aria-label="Map of the network">${threads(m.rings, m.spokes)}<g fill="none">${lines}</g>${nodes}<g class="names" style="font-size:${m.words}px">${names}</g></svg>`;
   },
   /** The pressed thing in full. */

@@ -121,6 +121,8 @@ class Patches:
     def _from_agent(self, device, report: dict, now: float) -> list[dict]:
         """A machine with an agent on it."""
         waiting, system = report.get("updates"), cut(report.get("os"), 60)
+        waiting = waiting if isinstance(waiting, dict) else {}
+        kind = cut(waiting.get("by"))
         reboot = next((cut(i.get("detail")) for i in listed(report.get("issues")) if isinstance(i, dict) and i.get("name") == "Reboot"), "")
         out = []
         if report.get("restart_pending") or reboot:
@@ -129,19 +131,20 @@ class Patches:
                                   how=["Save any work on it, then restart it."], source="Its agent said so", count=1))
         else:
             self.waiting_since(f"{device.id}|restart", [], now)
-        if not isinstance(waiting, dict) or waiting.get("by") not in SYSTEMS:
+        if kind not in SYSTEMS:
             if not out:
                 older, by_itself = "updates" not in report, report.get("can_update") and self.settings.values["agent_updates"]
                 title = "It can't say" if not older else "Its agent is an older one, and updates itself soon" if by_itself else "Its agent is too old to say"
                 out.append(self._line(device, "unknown", system, title, "", [], how=["Look on the machine itself.", *(["To see it here, bring its agent up to date in *Settings*, *Agents*."] if older and not by_itself else [])]))
             return out
-        word, how = SYSTEMS[waiting["by"]]
+        word, how = SYSTEMS[kind]
         items = [i for i in listed(waiting.get("names")) if isinstance(i, dict)][:MOST_NAMES]
-        names = [cut(" ".join(filter(None, (i.get("name"), i.get("new"))))) for i in items]
-        count, security, looked = (int(number(waiting.get(k)) or 0) for k in ("count", "security", "looked"))
+        names = [cut(f"{cut(i.get('name'))} {cut(i.get('new'))}") for i in items]
+        count, security = (min(99_999, max(0, int(number(waiting.get(k)) or 0))) for k in ("count", "security"))
+        looked = min(now, max(0.0, number(waiting.get("looked")) or 0))  # a clock can be wrong by years, and a date before 1970 can't be written
         since = self.waiting_since(device.id, [cut(i.get("name")) for i in items], now)
         if count:
-            title = names[0] if count == 1 and waiting["by"] == "macos" else f"{count} {word}{'' if count == 1 else 's'}"
+            title = names[0] if count == 1 and names and kind == "macos" else f"{count} {word}{'' if count == 1 else 's'}"
             out.append(self._line(device, "security" if security else "update", system, title, f"{security} of them for security" if security and count > 1 else "For security" if security else "",
                                   names, since, how=how, source="Its agent asked the system", count=count, note="" if not security else "At least one of these closes a known security hole."))
         elif now - looked > OLD_NEWS and not out:          # nothing waiting means nothing if it hasn't looked

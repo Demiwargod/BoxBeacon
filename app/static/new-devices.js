@@ -60,7 +60,7 @@ function foundGroup(area, group, hidden) {
   const { group: name, steps } = group[0], key = `${hidden ? "ignored" : "new"}|${area}|${name}`, open = unfolded.has(key);
   const addresses = esc(group.flatMap((i) => [i.address, ...i.also]).join(" ")), several = `${group.length} ${esc(name)}`;
   const all = !can.admin ? "" : hidden ? `<button type="button" class="btn small" data-ignore="${addresses}" data-to="" aria-label="Bring back all ${several}">Bring back all</button>`
-    : `${steps === "watch" ? `<button type="button" class="btn small" data-add-all="${addresses}" data-name="${esc(name)}" aria-label="Add all ${several}">Add all ${group.length}</button> ` : ""}<button type="button" class="btn small" data-ignore="${addresses}" data-to="1" aria-label="Ignore all ${several}">Ignore all</button>`;
+    : `${steps === "watch" ? `<button type="button" class="btn small" data-add-all="${addresses}" data-count="${group.length}" data-name="${esc(name)}" aria-label="Add all ${several}">Add all ${group.length}</button> ` : ""}<button type="button" class="btn small" data-ignore="${addresses}" data-to="1" aria-label="Ignore all ${several}">Ignore all</button>`;
   return `<tr class="group-line"><th scope="row" colspan="2">${foldButton(key, name, group.length)}</th><td class="nowrap muted c-seen">${when(Math.max(...group.map((i) => i.first_seen)))}</td><td class="r nowrap c-do">${all}</td></tr>
     ${open ? group.map((i) => foundLine(i, hidden, true)).join("") : ""}`;
 }
@@ -201,7 +201,7 @@ document.addEventListener("click", async (ev) => {
   const every = on("add-all");
   if (every) {
     const addresses = every.dataset.addAll.split(" "), name = every.dataset.name;
-    if (!confirm(`Start watching ${addresses.length} ${name}? You can stop watching them again whenever you like.`)) return;
+    if (!confirm(`Start watching ${every.dataset.count} ${name}? You can stop watching them again whenever you like.`)) return;
     every.disabled = true;
     const answer = await tryTo("POST", "/api/checks/many", { addresses });
     if (answer) { found = answer; say(`Watching ${answer.added} more. They show up within a minute.`); refresh(); }

@@ -87,6 +87,7 @@ import base64
 import hashlib
 import hmac
 import os
+import secrets
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -116,9 +117,9 @@ from .certs import Certificates
 from .cloud import Cloud
 from .incoming import json_object, read_body
 from .episodes import episode
-from .entra import COOKIE, SESSION_SECONDS, EntraSignIn, Sessions, SignInRefused
+from .entra import COOKIE, PENDING_SECONDS, SESSION_SECONDS, STARTED_COOKIE, EntraSignIn, Sessions, SignInRefused
 from .catalogue import CATALOGUE
-from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, area_of, comes_and_goes, maker_and_model, short_name, sort_device
+from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, Sorted, area_of, comes_and_goes, host_in, maker_and_model, short_name, sort_device
 from .hardware import build_pc_device
 from .history import History
 from .issues import Issues, Problem
@@ -134,7 +135,8 @@ from .models import CATEGORIES, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
 from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
-from .users import MAIN_ADMIN, SavedSessions, SlowDown, Users, may
+from .passwords import matches
+from .users import MAIN_ADMIN, SavedSessions, SlowDown, TooManyTries, Users, may
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .store import Store
 from .switch_finder import SwitchFinder
@@ -144,6 +146,7 @@ STATIC = Path(__file__).parent / "static"
 WINDOWS_AGENT = Path(__file__).parent.parent / "agents" / "windows" / "boxbeacon-secure-agent.ps1"
 MAC_AGENT = Path(__file__).parent.parent / "agents" / "mac" / "boxbeacon_mac_agent.py"
 MAX_REPORT_BYTES = 256 * 1024
+MAX_AGENTS = 500  # that use the token. Someone who got hold of it could otherwise make up machines until the memory ran out
 
 cfg = load_config()
 store = Store(cfg["general"]["data_dir"])
@@ -159,6 +162,7 @@ cloud = Cloud(store.db, lambda: settings.values["cloud"]["connections"], lambda:
 pi_codes = PiCodes()
 users = Users(cfg["general"]["data_dir"])
 slow_down = SlowDown()
+password_helpers = ThreadPoolExecutor(2, thread_name_prefix="passwords")  # checking one is hard work on purpose: this keeps it away from everything else
 wired_to: dict[str, tuple[str, str]] = {}  # an IP or hardware address -> the switch or access point it's connected to and the port, from UniFi
 running: list[Collector] = []  # every collector running now: config.yaml's and Settings'
 changing_collectors = asyncio.Lock()  # so two people saving Settings together can't start the same collector twice
@@ -378,7 +382,11 @@ def classified(now: float | None = None) -> list[tuple]:
     now = now or time.time()
     rows = []
     for device in sorted(store.devices.values(), key=lambda d: natural_key(d.name)):
-        kind = sort_device(device, settings.values["device_types"])
+        try:
+            kind = sort_device(device, settings.values["device_types"])
+        except Exception as problem:  # every page and every alert goes through here, so one odd device mustn't stop the rest
+            trouble(device.id, problem)
+            kind = Sorted("other", "Not recognised", False)
         since, crit_since = store.problem_times(device.id)
         st = stage(device, crit_since, now, cfg["timing"], comes_and_goes(kind.type))
         if st == "offline":
@@ -559,6 +567,8 @@ async def lifespan(_app: FastAPI):
 
     if not cfg["agents"]["token"]:
         print("[agents] WARNING: no AGENT_TOKEN set - agent reports will be refused")
+    elif token_can_be_guessed():
+        print("[agents] WARNING: AGENT_TOKEN can be guessed, so anyone who can reach Box Beacon could send it made-up reports. See Settings, Agents.")
     print(f"[boxbeacon] {len(collectors)} collector(s): {', '.join(c.source for c in collectors) or 'none'}")
 
     await apply_settings()
@@ -584,7 +594,7 @@ async def lifespan(_app: FastAPI):
         await collector.close()
 
 
-app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 # Squeeze every answer before it's sent: an open dashboard asks for everything every 15 seconds, and this makes that about 7 times smaller.
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
@@ -682,12 +692,15 @@ async def https_watch() -> None:
 UI_USER = os.environ.get("UI_USERNAME", "")
 UI_PASS = os.environ.get("UI_PASSWORD", "")
 # Agents and the updater use AGENT_TOKEN instead; a PC joining uses its one-time code;
-# healthz is for Docker; the logo is public.
-OPEN_PATHS = ("/api/agent/report", "/api/updater/", "/api/enrol", "/healthz", "/static/logo.svg")
+# healthz is for Docker; the logo is public. These are whole addresses, never the start of one:
+# /static/logo.svg/../app.js starts like the logo, but it isn't the logo.
+OPEN_PATHS = frozenset({"/api/agent/report", "/api/updater/instructions", "/api/updater/report", "/healthz", "/static/logo.svg",
+                        "/api/enrol", "/api/enrol/windows", "/api/enrol/mac", "/api/enrol/linux"})
 # The sign-in pages themselves: they can't need a login to show (see "sign-in pages" below).
 SIGNIN_PATHS = ("/auth/signin", "/auth/password", "/auth/entra/start", "/auth/entra/callback", "/password-signin", "/auth/signout")
 PASSWORD_COOKIE = "bb_login"
 MIN_PASSWORD_LENGTH = 12
+TOO_MANY = "Lots of passwords are being tried at once. Wait a few seconds, then try again."
 SSO = CloudflareAccess.from_env()  # None unless CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set
 password_sessions = SavedSessions(cfg["general"]["data_dir"], hashlib.sha256(f"{UI_USER}\n{UI_PASS}".encode()).hexdigest())
 
@@ -744,16 +757,49 @@ async def sso_user(request: Request) -> str | None:
     return await asyncio.to_thread(SSO.user, token)
 
 
-def person_for(name: str, password: str) -> dict | None:
-    """Who a name and password belong to: the main admin from .env, or someone on the list. None if they're wrong.
+def known_at_once(name: str, password: str) -> dict | None:
+    """Who a name and password belong to, when that takes no time to tell: the main admin from .env, or someone who has used them before.
 
     hmac.compare_digest takes the same time whether the guess is nearly right or
     totally wrong, so attackers learn nothing from timing.
     """
-    if login_configured() and hmac.compare_digest(name.encode(), UI_USER.encode()) \
-            and hmac.compare_digest(password.encode(), UI_PASS.encode()):
+    if login_configured() and hmac.compare_digest(name.encode(errors="replace"), UI_USER.encode()) \
+            and hmac.compare_digest(password.encode(errors="replace"), UI_PASS.encode()):
         return {"id": MAIN_ADMIN, "name": UI_USER, "role": "admin"}
-    return users.by_password(name, password)
+    return users.checked_before(name, password)
+
+
+async def person_for(name: str, password: str, address: str) -> dict | None:
+    """Who a name and password belong to. None if they're wrong, once whoever tried them has been made to wait.
+
+    Raises TooManyTries, without looking, when a flood of them is being tried at once.
+    """
+    person = known_at_once(name, password)
+    if not person:
+        with slow_down.one_try():
+            person = await asyncio.get_running_loop().run_in_executor(password_helpers, users.by_password, name, password)
+            if not person:
+                await slow_down.after_wrong(address)
+                return None
+    slow_down.right(address)
+    return person
+
+
+async def is_right(password: str, kept: str, request: Request) -> bool:
+    """Whether a password is the one that's kept, for someone who's already signed in. A wrong one waits, as it does on the sign-in page."""
+    try:
+        with slow_down.one_try():
+            right = await asyncio.get_running_loop().run_in_executor(password_helpers, matches, password, kept)
+            if not right:
+                await slow_down.after_wrong(address_of_visitor(request))
+    except TooManyTries:
+        raise HTTPException(429, TOO_MANY)
+    return right
+
+
+def address_of_visitor(request: Request) -> str:
+    """Where a request came from, as far as anyone can tell."""
+    return request.client.host if request.client else ""
 
 
 def basic_login(header: str) -> tuple[str, str] | None:
@@ -794,12 +840,12 @@ async def who_is_asking(request: Request) -> dict | None:
         given = basic_login(request.headers.get("authorization", ""))
         if not given:
             return None
-        address = request.client.host if request.client else ""
-        person = await asyncio.to_thread(person_for, *given)
-        if not person:
-            await slow_down.after_wrong(address)
+        try:
+            person = await person_for(*given, address_of_visitor(request))
+        except TooManyTries:
             return None
-        slow_down.right(address)
+        if not person:
+            return None
     return {"id": person["id"], "name": person["name"], "email": person.get("email", ""), "role": person["role"], "via": "password"}
 
 
@@ -828,9 +874,13 @@ async def require_login(request: Request, call_next):
 
     If no kind of login has been set up, show a page explaining how, instead of
     leaving the dashboard open to anyone on the network.
+
+    The path is taken from where the page itself is chosen by. request.url is put
+    together from what the visitor sends, the name of the site included, and
+    someone could choose a name that makes it look like a different page.
     """
-    path = request.url.path
-    if path.startswith(OPEN_PATHS) or path in SIGNIN_PATHS:
+    path = request.scope["path"]
+    if path in OPEN_PATHS or path in SIGNIN_PATHS:
         return await call_next(request)
     if not passwords_in_use() and SSO is None and entra is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
@@ -850,12 +900,20 @@ async def require_login(request: Request, call_next):
     return await call_next(request)
 
 
+# What a page may load and run: only Box Beacon's own files. The names on the dashboard come from whatever is plugged into the
+# network, and all of them are made safe before they're shown. If one ever slipped through, a browser still wouldn't run it.
+POLICY = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
+          "object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
+SAFETY_HEADERS = {"X-Frame-Options": "SAMEORIGIN", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "Content-Security-Policy": POLICY}
+
+
 @app.middleware("http")
 async def safety_headers(request: Request, call_next):
     """Tell browsers how careful to be: no other website may show the dashboard inside its own pages, where it
-    could trick someone into pressing its buttons, or learn which page they came from."""
+    could trick someone into pressing its buttons, or learn which page they came from, and nothing but Box Beacon's
+    own scripts may run in it."""
     response = await call_next(request)
-    for name, value in (("X-Frame-Options", "SAMEORIGIN"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin")):
+    for name, value in SAFETY_HEADERS.items():
         response.headers.setdefault(name, value)
     return response
 
@@ -874,6 +932,12 @@ def ask_to_sign_in(request: Request) -> Response:
 
 
 # ------------------------------------------------------------------ sign-in pages
+# Keeps the part of the address after #, so a link in an email still opens its issue. It's the one script written into a page
+# rather than kept in a file, because files need a sign-in. The policy names it by its fingerprint, so it runs and nothing else does.
+KEEP_THE_PLACE = "document.forms[0].then.value += location.hash"
+SIGNIN_POLICY = POLICY.replace("script-src 'self'", f"script-src 'sha256-{base64.b64encode(hashlib.sha256(KEEP_THE_PLACE.encode()).digest()).decode()}'")
+
+
 def signin_page(title: str, message: str, button: str = "", status: int = 200) -> HTMLResponse:
     """A small branded page for signing in, signing out, or saying why sign-in didn't work."""
     html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -898,7 +962,7 @@ small{{display:block;color:#56627a;font-size:12.5px;margin-top:22px}}
 <small>Produced by Demi War Gods Software</small></main></body></html>"""
     # Not "no-referrer": with that, a browser won't say where the form came from, and from_another_site() refuses it.
     return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
-                                                           "X-Frame-Options": "DENY"})
+                                                           "X-Frame-Options": "DENY", "Content-Security-Policy": SIGNIN_POLICY})
 
 
 BUTTON = '<p style="margin-top:18px"><a class="go" href="{href}">{text}</a></p>'
@@ -907,12 +971,13 @@ BUTTON = '<p style="margin-top:18px"><a class="go" href="{href}">{text}</a></p>'
 def safe_then(then: str) -> str:
     """Only ever go back to a page on this Box Beacon, never to another site.
 
-    A browser reads /\\ the same as //, which starts another site's address.
+    A browser reads /\\ the same as //, which starts another site's address, and
+    takes no notice of a tab between the two.
     """
-    return then if then.startswith("/") and then[1:2] not in ("/", "\\") and not then.startswith("/auth/") else "/"
+    return then if then.startswith("/") and then[1:2] not in ("/", "\\") and not then.startswith("/auth/") and then.isprintable() else "/"
 
 
-def signin_form(request: Request, then: str, wrong: str = "", name: str = "") -> HTMLResponse:
+def signin_form(request: Request, then: str, wrong: str = "", name: str = "", status: int = 200) -> HTMLResponse:
     """The sign-in page: Microsoft when it's on at this address, and a name and password when anyone has one."""
     then = safe_then(then)
     microsoft = entra is not None and request.url.scheme == "https"
@@ -922,14 +987,13 @@ def signin_form(request: Request, then: str, wrong: str = "", name: str = "") ->
     if passwords_in_use():
         if microsoft:
             parts.append('<div class="or">or use a password</div>')
-        # The script keeps the part of the address after #, so a link in an email still opens its issue.
         parts.append(f"""<form method="post" action="/auth/password"><input type="hidden" name="then" value="{escape(then)}">
 <label>Name<input type="text" name="name" value="{escape(name)}" autocomplete="username" autocapitalize="off" spellcheck="false" required {"" if name else "autofocus"}></label>
 <label>Password<input type="password" name="password" autocomplete="current-password" required {"autofocus" if name else ""}></label>
 <label class="keep"><input type="checkbox" name="keep" value="1">Keep me signed in on this device</label>
 <button class="go{" plain" if microsoft else ""}">Sign in</button></form>
-<script>document.forms[0].then.value += location.hash</script>""")
-    return signin_page("Sign in", "".join(parts), status=401 if wrong else 200)
+<script>{KEEP_THE_PLACE}</script>""")
+    return signin_page("Sign in", "".join(parts), status=status)
 
 
 @app.get("/auth/signin")
@@ -947,15 +1011,15 @@ async def signin_password(request: Request):
         return signin_page("Refused", "<p>That came from another site. Open Box Beacon and sign in there.</p>", status=403)
     body = await read_body(request, 4096)
     given = {key: values[0] for key, values in parse_qs(body.decode(errors="ignore"), keep_blank_values=True).items()}
-    name, address = given.get("name", "").strip(), request.client.host if request.client else ""
-    # Checking a password is slow on purpose, so it runs in a thread and doesn't hold up everyone else.
-    person = await asyncio.to_thread(person_for, name, given.get("password", ""))
+    name, then = given.get("name", "").strip(), given.get("then", "/")
+    try:
+        person = await person_for(name, given.get("password", ""), address_of_visitor(request))
+    except TooManyTries:
+        return signin_form(request, then, TOO_MANY, name[:60], status=429)
     if not person:
-        await slow_down.after_wrong(address)
-        return signin_form(request, given.get("then", "/"), "That name and password don't match. Check both and try again.", name[:60])
-    slow_down.right(address)
+        return signin_form(request, then, "That name and password don't match. Check both and try again.", name[:60], status=401)
     cookie, lasts = password_sessions.open(person["id"], bool(given.get("keep")))
-    response = RedirectResponse(safe_then(given.get("then", "/")), status_code=303)
+    response = RedirectResponse(safe_then(then), status_code=303)
     response.set_cookie(PASSWORD_COOKIE, cookie, max_age=lasts, httponly=True, secure=request.url.scheme == "https",
                         samesite="lax", path="/")
     return response
@@ -974,12 +1038,14 @@ async def entra_start(request: Request, then: str = "/"):
         return signin_page("Microsoft sign-in isn't on here",
                            "<p>Open Box Beacon at its local HTTPS address, or switch on Microsoft sign-in in "
                            "Settings → Sign-in.</p>", status=404)
-    return RedirectResponse(entra.start(f"https://{request.url.netloc}/auth/entra/callback", safe_then(then)),
-                            status_code=303)
+    browser = request.cookies.get(STARTED_COOKIE, "") or secrets.token_urlsafe(24)  # the same for every tab, so two can be signing in at once
+    response = RedirectResponse(entra.start(f"https://{request.url.netloc}/auth/entra/callback", safe_then(then), browser), status_code=303)
+    response.set_cookie(STARTED_COOKIE, browser, max_age=PENDING_SECONDS, httponly=True, secure=True, samesite="lax", path="/auth/")
+    return response
 
 
 @app.get("/auth/entra/callback")
-async def entra_callback(code: str = "", state: str = "", error: str = "", error_description: str = ""):
+async def entra_callback(request: Request, code: str = "", state: str = "", error: str = "", error_description: str = ""):
     """Back from Microsoft: check the pass, then give this browser a session."""
     again = BUTTON.format(href="/auth/signin", text="Try again")
     if entra is None:
@@ -991,7 +1057,7 @@ async def entra_callback(code: str = "", state: str = "", error: str = "", error
                            "<p>If you weren't given access, ask your administrator to assign you to the Box Beacon "
                            "app in Microsoft Entra.</p>", again, status=401)
     try:
-        email, then = await entra.finish(code, state)
+        email, then = await entra.finish(code, state, request.cookies.get(STARTED_COOKIE, ""))
     except SignInRefused as problem:
         return signin_page("Sign-in didn't work", f"<p>{escape(str(problem))}</p>", again, status=401)
     response = RedirectResponse(safe_then(then), status_code=303)
@@ -1121,10 +1187,15 @@ def state_payload() -> dict:
 def menu_counts(now: float) -> dict:
     """The numbers beside Map, Cloud, Issues, New devices and Certificates in the menu."""
     bad = [row["level"] for row in site_certificates.rows(now) if row["level"] in ("warn", "crit")]
+    try:
+        security = patches.view(classified(now), every_report(), now)["counts"]["security"]
+    except Exception as problem:  # the menu is on every page: better without this number than no pages at all
+        trouble("updates", problem)
+        security = 0
     return {"issues": issues.counts(now), "new_devices": len(scan_view()["new"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
             "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
-            "security": patches.view(classified(now), every_report(), now)["counts"]["security"]}
+            "security": security}
 
 
 def every_report() -> dict[str, dict]:
@@ -1139,7 +1210,7 @@ def scan_view() -> dict:
     for device in store.devices.values():
         for name in ("IP", "Address", "URL"):
             text = str(device.info.get(name) or "")
-            addresses.add((urlsplit(text).hostname or "") if "://" in text else text.split(":")[0])
+            addresses.add(host_in(text) if "://" in text else text.split(":")[0])
         macs |= {tidy_mac(mac) for mac in (device.info.get("MAC"), *device.macs)}
     addresses |= {q["host"] for q in settings.values["qnap"]["devices"]} | {str(q.get("host")) for q in cfg.get("qnap") or []}
     addresses |= {urlsplit(entry["url"]).hostname for _, entry in settings.connection_entries()}
@@ -1218,6 +1289,9 @@ async def agent_report(request: Request):
     agent_id = str(payload.get("id") or payload.get("hostname") or "")
     if not ID_PATTERN.fullmatch(agent_id):
         raise HTTPException(400, "id must be 1-64 letters, numbers, dot, dash or underscore")
+
+    if agent_id not in agent_reports and len(agent_reports) >= MAX_AGENTS:
+        raise HTTPException(403, f"Box Beacon already has {MAX_AGENTS} agents. Remove one that has gone from its own page first.")
 
     received = time.time()
     if is_changes(payload):
@@ -1491,6 +1565,15 @@ async def remove_device_type_rule(index: int):
 
 
 # ------------------------------------------------------------------ secure Windows agents
+EXAMPLE_TOKEN = "change-me-to-a-long-random-string"  # what .env.example came with until 2.3.1, so anyone can look it up
+
+
+def token_can_be_guessed() -> bool:
+    """True when the agents' token is the one from the example file, or only a few letters long."""
+    token = str(cfg["agents"]["token"] or "")
+    return bool(token) and (token == EXAMPLE_TOKEN or len(token) < 16)
+
+
 def agents_view() -> dict:
     """What Settings → Agents shows: whether the agent port is open, every agent, and how up to date each one is."""
     view = secure.view(listener.status())
@@ -1506,6 +1589,7 @@ def agents_view() -> dict:
                              "last_report": store.devices[agent].last_seen, "agent": state_of(agent, "linux", linux)}
                             for agent, report in linux.items() if agent in store.devices), key=lambda row: natural_key(row["name"]))
     view["updates"] = {"on": settings.values["agent_updates"], "by_hand": updates.by_hand()}
+    view["token_can_be_guessed"] = token_can_be_guessed()
     return view
 
 
@@ -1577,6 +1661,11 @@ async def set_agent_address(request: Request):
     return agents_view()
 
 
+def agent_program(system: str) -> str:
+    """The Windows or Mac agent, exactly as it's sent to a computer that's joining. The line pasted there knows its fingerprint."""
+    return (MAC_AGENT if system == "mac" else WINDOWS_AGENT).read_text(encoding="utf-8")
+
+
 @app.post("/api/agents/pcs")
 async def add_pc(request: Request):
     """Add a PC or a Mac. Its one-time code and install line are in this answer only."""
@@ -1586,7 +1675,7 @@ async def add_pc(request: Request):
     except AgentError as problem:
         raise agent_problem(problem)
     return {**agents_view(), "added": {"id": pc["id"], "name": pc["name"], "system": pc["system"], "code": code,
-                                       "install_line": secure.install_line(code, pc["system"])}}
+                                       "install_line": secure.install_line(code, pc["system"], agent_program(pc["system"]))}}
 
 
 @app.post("/api/agents/pcs/{pc_id}/code")
@@ -1598,7 +1687,7 @@ async def new_pc_code(pc_id: str):
     pc = secure.pcs()[pc_id]
     system = pc.get("system") or "windows"
     return {**agents_view(), "added": {"id": pc_id, "name": pc["name"], "system": system, "code": code,
-                                       "install_line": secure.install_line(code, system)}}
+                                       "install_line": secure.install_line(code, system, agent_program(system))}}
 
 
 @app.put("/api/agents/pcs/{pc_id}")
@@ -1643,7 +1732,7 @@ async def windows_agent_script(request: Request):
         secure.find_waiting(request.headers.get("x-enrol-code", ""))
     except AgentError as problem:
         raise agent_problem(problem)
-    return PlainTextResponse(WINDOWS_AGENT.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(agent_program("windows"), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/api/enrol/mac")
@@ -1653,7 +1742,7 @@ async def mac_agent_script(request: Request):
         secure.find_waiting(request.headers.get("x-enrol-code", ""))
     except AgentError as problem:
         raise agent_problem(problem)
-    return PlainTextResponse(MAC_AGENT.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(agent_program("mac"), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/api/enrol/linux")
@@ -1686,8 +1775,10 @@ async def index():
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+@app.exception_handler(OverflowError)  # a number too big to look up: there's no issue 99999999999999999999
 @app.exception_handler(ValueError)
-async def bad_json(_request: Request, exc: ValueError):
+async def bad_json(_request: Request, exc: Exception):
+    """Something that was sent makes no sense: say so, rather than "Internal Server Error"."""
     return JSONResponse({"detail": f"bad request: {exc}"}, status_code=400)
 
 
@@ -1839,11 +1930,11 @@ app.include_router(api_network.routes(
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
-    users, password_sessions, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object,
+    users, password_sessions, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object, is_right=is_right,
     cookie_of=lambda request: request.cookies.get(PASSWORD_COOKIE, "")))
 app.include_router(api_new_devices.routes(
     settings, scan, pi_codes, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,
-    dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "", agent_token=lambda: cfg["agents"]["token"], read_json=json_object))
+    dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "", agent_token=lambda: cfg["agents"]["token"], token_can_be_guessed=token_can_be_guessed, read_json=json_object))
 app.include_router(api_watch.routes(
     settings, history, site_certificates, outbox, watch_changed=apply_settings,
     issue_for=lambda device_id: issues.for_device(device_id).get("Certificate"), read_json=json_object))

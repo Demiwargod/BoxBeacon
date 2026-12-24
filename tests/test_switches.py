@@ -6,19 +6,21 @@ made from it all (app/network.py and app/api_network.py).
 """
 
 import asyncio
+import random
 import sqlite3
 import time
 
 import pytest
+from pysnmp.proto.rfc1902 import Counter64, Integer32, ObjectIdentifier, OctetString
 
 from app.collectors.switch import PATIENCE, SwitchCollector
 from app.config import DEFAULTS
 from app.models import Status
 from app.network import cable_tag
 from app.settings import Settings
-from app.snmp import NoAnswer, Snmp, words
+from app.snmp import NoAnswer, Snmp, plain, words
 from app.switch_finder import MODELS, STEPS, SwitchFinder
-from app.switch_ports import model_in, number_ports, tidy_version, version_in
+from app.switch_ports import model_in, number_ports, percent, read_about, read_now, tidy_version, version_in
 from app.switches import SwitchBook
 
 from .pretend_switch import PretendSwitch, office_switch
@@ -253,6 +255,59 @@ def test_finding_switches(tmp_path):
     there["192.168.1.12"] = there.pop("192.168.1.2")
     asyncio.run(finder.look(set(), ["192.168.1.12"]))
     assert len(settings.values["switches"]["watch"]) == 3 and "192.168.1.12" in {s["host"] for s in settings.values["switches"]["watch"]}
+
+
+class Nonsense(Playback):
+    """Something that answers every question with the wrong kind of thing."""
+
+    async def get(self, host, name, *headings):
+        """Text for every one of them."""
+        return [b"nonsense" for _ in headings] if host == "192.168.1.50" else await super().get(host, name, *headings)
+
+    async def walk(self, host, name, heading):
+        """Text where a number should be, and lines no switch has."""
+        return {"1": b"nonsense", "1.2.3": b"\xff", "": b""} if host == "192.168.1.50" else await super().walk(host, name, heading)
+
+
+def test_one_thing_that_answers_nonsense_does_not_stop_the_search(tmp_path):
+    settings = Settings(tmp_path)
+    finder = SwitchFinder(settings, FakeScan({}, {}), make_snmp=lambda: Nonsense({"192.168.1.2": ("public", office_switch())}))
+    assert asyncio.run(finder.look(set(), ["192.168.1.50", "192.168.1.2"])) == 1 and finder.others == 1 and not finder.progress
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_faulty_switch_can_say_anything(seed):
+    """Every question answered with random lines and random kinds of value: what can't be used is left out, and nothing falls over."""
+    dice = random.Random(seed)
+    values = [None, 0, 1, 3, 6, 6, 6, -5, 2**40, b"", b"\x00\x11\x22\x33\x44\x55", b"Port 1", b"\xff" * 40, "1.3.6.1.4.1.9.x", "words"]
+    lines = ["", "1", "2", "10", "1.1", "999999999999", "1.0.17.34.51.68.85", "0.17.34.51.68.85", "1.300.1.1.1.1.1"]
+
+    class Faulty:
+        """Something that says whatever comes up."""
+
+        async def get(self, host, name, *headings):
+            """One random answer for each."""
+            return [dice.choice(values) for _ in headings]
+
+        async def walk(self, host, name, heading):
+            """A few random lines."""
+            return {dice.choice(lines): dice.choice(values) for _ in range(dice.randrange(8))}
+
+    async def go():
+        """Ask it a few hundred times."""
+        for _ in range(300):
+            about = await read_about(Faulty(), "192.168.1.50", "public")
+            now = await read_now(Faulty(), "192.168.1.50", "public", about.ports, dice.choice([0, 9, 890]))
+            assert all(isinstance(v, int) for kept in (now.speed, now.came_in, now.went_out, now.errors) for v in kept.values())
+            assert now.cpu is None or 0 <= now.cpu <= 100
+    asyncio.run(go())
+
+
+def test_text_from_a_switch_stays_text_even_when_it_is_all_numbers():
+    assert plain(OctetString("0012345678")) == b"0012345678" and words(plain(OctetString("0012345678"))) == "0012345678"
+    assert plain(OctetString("123456")) == b"123456"  # six digits are also six letters of a hardware address
+    assert plain(Integer32(7)) == 7 and plain(Counter64(2**50)) == 2**50 and plain(ObjectIdentifier("1.3.6")) == "1.3.6"
+    assert [percent(v) for v in (0, 100, 101, -1, b"12", b"12%", b"1200", None)] == [0, 100, None, None, 12, None, None, None]
 
 
 def test_steps_and_models_make_sense():

@@ -19,10 +19,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from app.entra import (COOKIE, EntraSignIn, Sessions, SignInRefused, check_allowed, is_allowed)
+from app.entra import (COOKIE, STARTED_COOKIE, EntraSignIn, Sessions, SignInRefused, check_allowed, is_allowed)
 
 TENANT = "11111111-2222-3333-4444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+BROWSER = "the cookie of the browser that started it"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
@@ -61,7 +62,7 @@ def make_signin(fake: FakeMicrosoft, allowed=None) -> EntraSignIn:
 
 def begin(signin: EntraSignIn, fake: FakeMicrosoft, then="/") -> str:
     """Start a sign-in and note what Box Beacon sent to Microsoft; returns the state."""
-    query = parse_qs(urlparse(signin.start("https://192.168.1.50:8444/auth/entra/callback", then)).query)
+    query = parse_qs(urlparse(signin.start("https://192.168.1.50:8444/auth/entra/callback", then, BROWSER)).query)
     assert query["code_challenge_method"] == ["S256"] and query["client_id"] == [CLIENT]
     fake.challenge, fake.expected_nonce = query["code_challenge"][0], query["nonce"][0]
     return query["state"][0]
@@ -84,10 +85,10 @@ async def test_a_good_sign_in_gives_the_email_and_the_page_to_return_to():
     fake = FakeMicrosoft()
     signin = make_signin(fake)
     state = begin(signin, fake, then="/#hardware")
-    assert await signin.finish("good-code", state) == ("sam@example.com", "/#hardware")
+    assert await signin.finish("good-code", state, BROWSER) == ("sam@example.com", "/#hardware")
     assert fake.seen["client_secret"] == "s3cret" and fake.seen["grant_type"] == "authorization_code"
     with pytest.raises(SignInRefused, match="expired or wasn't started here"):
-        await signin.finish("good-code", state)  # each sign-in works once
+        await signin.finish("good-code", state, BROWSER)  # each sign-in works once
 
 
 @pytest.mark.anyio
@@ -101,7 +102,7 @@ async def test_a_good_sign_in_gives_the_email_and_the_page_to_return_to():
 async def test_bad_passes_are_refused(fake, reason):
     signin = make_signin(fake)
     with pytest.raises(SignInRefused, match=reason):
-        await signin.finish("good-code", begin(signin, fake))
+        await signin.finish("good-code", begin(signin, fake), BROWSER)
 
 
 @pytest.mark.anyio
@@ -110,9 +111,9 @@ async def test_a_stolen_code_or_unknown_sign_in_is_refused():
     signin = make_signin(fake)
     begin(signin, fake)
     with pytest.raises(SignInRefused, match="expired or wasn't started here"):
-        await signin.finish("good-code", "a-state-we-never-made")
+        await signin.finish("good-code", "a-state-we-never-made", BROWSER)
     with pytest.raises(SignInRefused, match="refused the sign-in"):
-        await signin.finish("stolen-code", begin(signin, fake))
+        await signin.finish("stolen-code", begin(signin, fake), BROWSER)
 
 
 @pytest.mark.anyio
@@ -120,13 +121,13 @@ async def test_people_not_on_the_list_are_refused():
     fake = FakeMicrosoft(email="jo@elsewhere.com")
     signin = make_signin(fake, allowed=["@example.com"])
     with pytest.raises(SignInRefused, match="isn't on this Box Beacon's list"):
-        await signin.finish("good-code", begin(signin, fake))
+        await signin.finish("good-code", begin(signin, fake), BROWSER)
 
 
 def test_never_sent_to_another_site_after_signing_in():
     signin = make_signin(FakeMicrosoft())
     for then in ("//evil.example/", "https://evil.example/"):
-        signin.start("https://x/auth/entra/callback", then)
+        signin.start("https://x/auth/entra/callback", then, BROWSER)
         assert list(signin.pending.values())[-1].then == "/"
 
 
@@ -235,6 +236,31 @@ def test_signing_in_with_microsoft_end_to_end(secure_browser):
     # Signing out ends the session.
     assert "Signed out" in browser.get("/auth/signout").text
     assert browser.get("/api/state").status_code == 401
+
+
+def test_a_sign_in_only_counts_in_the_browser_that_started_it(secure_browser):
+    """Someone who may sign in could start one, stop halfway, and send the rest to somebody else as a link."""
+    import app.main as main
+
+    browser, fake = secure_browser
+
+    def start() -> str:
+        """Begin in this browser. Returns the address Microsoft sends it back to."""
+        sent = parse_qs(urlparse(browser.get("/auth/entra/start?then=/%23map", follow_redirects=False).headers["location"]).query)
+        fake.challenge, fake.expected_nonce = sent["code_challenge"][0], sent["nonce"][0]
+        return f"/auth/entra/callback?code=good-code&state={sent['state'][0]}"
+
+    somebody_else = TestClient(main.app, base_url="https://127.0.0.1:8444")
+    refused = somebody_else.get(start())
+    assert refused.status_code == 401 and "had expired or" in refused.text and somebody_else.get("/api/state").status_code == 401
+    somebody_else.cookies.set(STARTED_COOKIE, "a guess", path="/auth/")
+    assert somebody_else.get(start()).status_code == 401
+    # Two tabs signing in at once: the first still works after the second has started.
+    first = start()
+    challenge = fake.challenge, fake.expected_nonce
+    start()
+    fake.challenge, fake.expected_nonce = challenge
+    assert browser.get(first, follow_redirects=False).headers["location"] == "/#map"
 
 
 def test_microsoft_errors_show_what_to_do(secure_browser):

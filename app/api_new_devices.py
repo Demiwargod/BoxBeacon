@@ -22,12 +22,12 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 
 from .collectors.watched import device_id_of
-from .pi_installer import PiCodes, install_line
+from .pi_installer import PiCodes, check_name, fingerprint_of, install_line, program
 from .scan import NetworkScan
 from .settings import MAX_CHECKS, Settings
 
 
-def routes(settings: Settings, scan: NetworkScan, codes: PiCodes, scan_view, scanned, watch_changed, choose_type, forget_device, dashboard_url, agent_token, read_json) -> APIRouter:
+def routes(settings: Settings, scan: NetworkScan, codes: PiCodes, scan_view, scanned, watch_changed, choose_type, forget_device, dashboard_url, agent_token, token_can_be_guessed, read_json) -> APIRouter:
     """The routes. Everything after `codes` is a function from app/main.py, named after what it does."""
     api = APIRouter()
 
@@ -125,10 +125,13 @@ def routes(settings: Settings, scan: NetworkScan, codes: PiCodes, scan_view, sca
         url = dashboard_url()
         if not agent_token():
             raise HTTPException(400, "Set AGENT_TOKEN in the .env file first: it's how agents prove who they are.")
+        if token_can_be_guessed():
+            raise HTTPException(400, "First change AGENT_TOKEN: the one you have can be guessed. Settings → Agents says how.")
         if not url:
             raise HTTPException(400, "First save the address machines use to reach Box Beacon, in Settings → Agents.")
         try:
-            return {"line": install_line(url, codes.add((await read_json(request)).get("name", "")))}
+            name = check_name((await read_json(request)).get("name"))
+            return {"line": install_line(url, codes.add(name), fingerprint_of(program(url, agent_token(), name)))}
         except ValueError as why:
             raise HTTPException(400, str(why))
 

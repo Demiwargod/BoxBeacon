@@ -4,6 +4,7 @@ Tests for the routes behind the new screens, driven the way the page drives them
 What it needs: the test browser and login from conftest.py.
 """
 
+import hashlib
 import itertools
 import time
 
@@ -188,8 +189,9 @@ def test_a_pi_is_added_with_a_line_that_works_once(client, auth):
     before, secure.state["address"] = secure.state["address"], "192.168.1.50:8090"
     line = client.post("/api/checks/linux", headers=auth, json={"name": "Door sign Pi"}).json()["line"]
     code = line.split("X-Enrol-Code: ")[1].split("'")[0]
-    assert line.endswith("http://192.168.1.50:8090/api/enrol/linux | sudo python3 -")
+    assert "http://192.168.1.50:8090/api/enrol/linux | sudo python3 -c " in line
     first = client.get("/api/enrol/linux", headers={"X-Enrol-Code": code})
+    assert hashlib.sha256(first.content).hexdigest() in line  # what arrives is what the line expects
     assert first.status_code == 200 and "'Door sign Pi'" in first.text and "test-agent-token" in first.text
     compile(first.text, "installer", "exec")
     assert client.get("/api/enrol/linux", headers={"X-Enrol-Code": code}).status_code == 403

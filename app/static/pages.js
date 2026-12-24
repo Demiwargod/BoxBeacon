@@ -222,7 +222,7 @@ PAGES.certificates = {
     const now = Date.now() / 1000;
     const rows = certs.rows.map((r) => {
       const left = r.expires ? Math.floor((r.expires - now) / 86400) : null;
-      const bar = left === null ? `<span class="muted">${esc(r.words)}</span>` : `<span class="left ${r.level === "ok" ? "" : r.level}"><i style="--v:${Math.max(2, Math.min(100, left / 90 * 100))}%"></i><b>${left < 0 ? "Ran out" : plural(left, "day")}</b></span>`;
+      const bar = left === null ? `<span class="muted">${esc(r.words)}</span>` : `<span class="left ${r.level === "ok" ? "" : esc(r.level)}"><i style="--v:${Math.max(2, Math.min(100, left / 90 * 100))}%"></i><b>${left < 0 ? "Ran out" : plural(left, "day")}</b></span>`;
       const words = r.level !== "ok" && left !== null && !r.words.includes("runs out") ? `<span class="s">${esc(r.words)}</span>` : "";
       return `<tr><td>${pill(r.level)}</td><th scope="row">${esc(r.name)}<span class="s">${esc(r.where.replace(/:443$/, ""))}</span></th><td>${bar}${words}</td>
         <td class="nowrap">${r.expires ? new Date(r.expires * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : ""}</td><td>${esc(r.issuer)}</td><td>${esc(r.renewal)}</td>

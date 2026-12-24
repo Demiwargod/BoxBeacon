@@ -108,6 +108,15 @@ MAX_QNAPS = 20
 ADDRESS = re.compile(r"^(?:(https?)://)?([A-Za-z0-9][A-Za-z0-9.-]{0,252})(?::(\d{1,5}))?/?$")
 
 
+# Nothing in Settings ever shows a saved key again. Without this, anyone who got to an admin's screen could still read one: by putting in the address of a computer of theirs.
+TYPE_IT_AGAIN = "The address has changed, so type the {what} again. A saved one is only ever sent to the address it was saved for."
+
+
+def same_machine(one: str, other: str) -> bool:
+    """True when two web addresses are on the same machine, whatever the port."""
+    return bool(one) and urlsplit(one).hostname == urlsplit(other).hostname
+
+
 def check_web_address(text: str, example: str) -> str:
     """Check a web address such as https://192.168.1.5:11443 and return it tidied up.
 
@@ -185,7 +194,7 @@ def version_tuple(text: str) -> tuple[int, ...]:
     Anything that is not a number counts as 0.
     """
     parts = str(text).strip().lstrip("vV").split(".")
-    return tuple(int(p) if p.isdigit() else 0 for p in parts)
+    return tuple(int(p) if p.isdecimal() else 0 for p in parts)
 
 
 class Settings:
@@ -269,13 +278,15 @@ class Settings:
 
     # ------------------------------------------------------------ UniFi and Home Assistant
     def set_unifi(self, url: str, api_key: str = "", username: str = "", password: str = "", site: str = "") -> None:
-        """Check and save the UniFi connection. Empty key or password boxes keep what was saved.
+        """Check and save the UniFi connection. Empty key or password boxes keep what was saved for this address.
 
         Sign-in is either an API key, or a username and password: whichever is
         filled in now wins, and the other kind is cleared so it cannot linger.
         """
         url = check_web_address(url, "https://192.168.1.5:11443")
         old = self.values["unifi"]
+        if not (api_key or password) and (old["api_key"] or old["password"]) and not same_machine(old["url"], url):
+            raise ValueError(TYPE_IT_AGAIN.format(what="key or password"))
         username = str(username or "").strip()
         if api_key:
             sign_in = {"api_key": str(api_key).strip(), "username": "", "password": ""}
@@ -298,12 +309,15 @@ class Settings:
                           warn_on_updates=None, ignore=None) -> None:
         """Check and save the Home Assistant connection and what counts as a problem.
 
-        An empty token box keeps the saved one. Limits, the updates choice and
+        An empty token box keeps the one saved for this address. Limits, the updates choice and
         the ignore list keep their current values when not given.
         """
         old = self.values["homeassistant"]
         url = check_web_address(url, "http://192.168.1.101:8123")
-        token = str(token or "").strip() or old["token"]
+        token = str(token or "").strip()
+        if not token and old["token"] and not same_machine(old["url"], url):
+            raise ValueError(TYPE_IT_AGAIN.format(what="token"))
+        token = token or old["token"]
         if not token:
             raise ValueError("Enter a Home Assistant long-lived access token.")
         if not re.fullmatch(r"[A-Za-z0-9._-]{20,1000}", token):
@@ -776,7 +790,7 @@ class Settings:
 
     def set_snmp_names(self, name: str, also) -> None:
         """Use your own read-only name, and any others your switches already have."""
-        also = also.split() if isinstance(also, str) else [str(n).strip() for n in also or []]
+        also = also.split() if isinstance(also, str) else [str(n).strip() for n in also if n] if isinstance(also, list) else []
         for given in [name := str(name or "").strip(), *also]:
             if not SNMP_NAME.match(given):
                 raise ValueError("A read-only name is 1 to 32 letters, numbers and signs, without spaces.")
@@ -1156,8 +1170,9 @@ class Settings:
     def set_qnaps(self, username: str, password: str, devices: list) -> None:
         """Check and save the QNAP login and addresses from the Settings window.
 
-        A blank password keeps the one already saved. Raises ValueError with a
-        message saying what to fix; nothing is saved if anything is wrong.
+        A blank password keeps the one already saved, for the addresses it was
+        saved for. Raises ValueError with a message saying what to fix; nothing
+        is saved if anything is wrong.
         """
         username = str(username or "").strip()
         password = str(password or "")
@@ -1177,11 +1192,14 @@ class Settings:
             cleaned.append({"name": name, "address": address, **parsed})
         if cleaned and not username:
             raise ValueError("Enter the QNAP username.")
-        if cleaned and not (password or self.values["qnap"]["password"]):
+        old = self.values["qnap"]
+        if cleaned and not (password or old["password"]):
             raise ValueError("Enter the QNAP password.")
+        if not password and {d["host"].lower() for d in cleaned} - {d["host"].lower() for d in old["devices"]}:
+            raise ValueError("There's a new address in the list, so type the QNAP password again. A saved one is only ever sent to the addresses it was saved for.")
         self.values["qnap"] = {
             "username": username,
-            "password": password or self.values["qnap"]["password"],
+            "password": password or old["password"],
             "devices": cleaned,
         }
         self.save()

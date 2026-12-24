@@ -9,9 +9,13 @@ What it does:
       2. once an hour (or straight away after "Check now") asks GitHub for the
          newest published release;
       3. if that release is newer and updates are allowed, switches this
-         folder to the release and rebuilds Box Beacon with Docker Compose;
-      4. checks the new version is answering. If it is not, it goes back to
-         the version that was running before and rebuilds that.
+         folder to the release and rebuilds Box Beacon with Docker Compose,
+         on the newest Python and packages there are, so their security fixes
+         arrive with it;
+      4. checks the new version is answering. If it is not, it puts back the
+         version that was running before, which was kept until now. If the
+         Cloudflare tunnel that comes with Box Beacon is in use, that's
+         brought up to date as well.
       5. tells the dashboard what it found and did, for the Settings window.
 
     It never touches .env, config/config.yaml or your data. If files that come
@@ -49,6 +53,8 @@ TIMER_EVERY_MINUTES = 5
 HEALTH_WAIT_SECONDS = 5 * 60  # how long a new version gets to start answering
 BUILD_TIMEOUT_SECONDS = 45 * 60  # building on a Pi can be slow
 SERVICE_NAME = "boxbeacon-updater"
+IMAGE = "boxbeacon:latest"  # what docker-compose.yml calls the version that's running
+KEPT_IMAGE = "boxbeacon:before"  # a second name for it during an update, so that it's still there to go back to
 IMAGE_LABEL = "com.demiwargods.boxbeacon"
 # The stages of an update, shown in Settings as "Step 2 of 4: Building".
 UPDATE_STEPS = ("Downloading", "Building", "Restarting", "Checking")
@@ -59,7 +65,7 @@ FIRST_BUILD_GUESS_SECONDS = 8 * 60  # until we have timed a build on this machin
 def version_tuple(text: str) -> tuple[int, ...]:
     """Turn "v0.2.10" into (0, 2, 10) so versions compare as numbers, not text."""
     parts = str(text).strip().lstrip("vV").split(".")
-    return tuple(int(p) if p.isdigit() else 0 for p in parts)
+    return tuple(int(p) if p.isdecimal() else 0 for p in parts)
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -165,31 +171,99 @@ def wait_until_running(port: str, version: str) -> bool:
     return False
 
 
+def check_out(commit: str) -> None:
+    """Move this folder to a release, or to one exact commit."""
+    run_command("git", "-c", "advice.detachedHead=false", "checkout", "--quiet", commit)
+
+
+def build() -> None:
+    """Build the version in this folder, on the newest Python there is.
+
+    Without --pull, Docker carries on with the one from the day Box Beacon was
+    first installed, and never gets its security fixes. If a newer one can't be
+    fetched, the one that's here will do for now.
+    """
+    try:
+        run_command("docker", "compose", "build", "--pull", timeout=BUILD_TIMEOUT_SECONDS)
+    except RuntimeError as err:
+        print(f"[updater] couldn't build it on the newest Python ({err}). Trying with the one that's here.")
+        run_command("docker", "compose", "build", timeout=BUILD_TIMEOUT_SECONDS)
+
+
+def start_it() -> None:
+    """Restart Box Beacon with whatever was built last."""
+    run_command("docker", "compose", "up", "-d", "--remove-orphans", timeout=600)
+
+
 def switch_to(tag: str, progress=lambda step, note: None) -> float:
-    """Move this folder to a release (or commit) and rebuild Box Beacon from it.
+    """Move this folder to a release and rebuild Box Beacon from it.
 
     Building and restarting are done as two commands, so Settings can show
     which one is happening. Returns how many seconds the build took.
     """
-    run_command("git", "-c", "advice.detachedHead=false", "checkout", "--quiet", tag)
+    check_out(tag)
     progress(2, "Building the new version. This is the longest step on a Raspberry Pi.")
     started = time.time()
-    run_command("docker", "compose", "build", timeout=BUILD_TIMEOUT_SECONDS)
+    build()
     build_seconds = time.time() - started
     progress(3, "Restarting Box Beacon with the new version. The dashboard drops out for a few seconds.")
-    run_command("docker", "compose", "up", "-d", "--remove-orphans", timeout=600)
+    start_it()
     return build_seconds
 
 
-def clear_old_images() -> None:
-    """Delete the versions of Box Beacon this one replaced: each is up to 200 MB, and an SD card fills up.
-
-    Only images with Box Beacon's own label (see the Dockerfile) that nothing uses any more.
-    """
+def keep_this_version() -> None:
+    """Give the version that's running a second name, so building a new one doesn't leave nothing to go back to."""
     try:
-        run_command("docker", "image", "prune", "--force", "--filter", f"label={IMAGE_LABEL}")
+        run_command("docker", "image", "tag", IMAGE, KEPT_IMAGE)
+    except RuntimeError as err:
+        print(f"[updater] couldn't keep this version ({err}). If the new one doesn't work, this one is built again.")
+
+
+def go_back(commit: str) -> None:
+    """Put back the version that was running before. It was kept, so that takes seconds and needs no internet."""
+    check_out(commit)
+    try:
+        run_command("docker", "image", "tag", KEPT_IMAGE, IMAGE)
+    except RuntimeError:
+        run_command("docker", "compose", "build", timeout=BUILD_TIMEOUT_SECONDS)
+    start_it()
+
+
+def clear_old_images() -> None:
+    """Delete the versions of Box Beacon that aren't used any more: each is up to 200 MB, and an SD card fills up.
+
+    Only images with Box Beacon's own label (see the Dockerfile) that nothing uses.
+    """
+    for command in (("docker", "image", "rm", KEPT_IMAGE), ("docker", "image", "prune", "--force", "--filter", f"label={IMAGE_LABEL}")):
+        try:
+            run_command(*command)
+        except Exception as err:
+            print(f"[updater] couldn't clear an old version away ({err})")  # untidy, but nothing's wrong
+
+
+def update_tunnel() -> None:
+    """Bring the Cloudflare tunnel that comes with Box Beacon up to date, if it's running.
+
+    It faces the internet, and nothing else would ever update it. By now Box
+    Beacon itself is updated and answering, so a problem here is only noted.
+    """
+    tunnel = ("docker", "compose", "--profile", "tunnel")
+
+    def version_in_use() -> str:
+        """Which image the tunnel is running, or "" when it isn't running."""
+        container = run_command(*tunnel, "ps", "--quiet", "cloudflared")
+        return run_command("docker", "inspect", "--format", "{{.Image}}", container) if container else ""
+
+    try:
+        old = version_in_use()
+        if not old:
+            return
+        run_command(*tunnel, "pull", "--quiet", "cloudflared", timeout=600)
+        run_command(*tunnel, "up", "-d", "--no-deps", "cloudflared", timeout=600)
+        if version_in_use() != old:
+            run_command("docker", "image", "rm", old)  # or each one stays on the SD card
     except Exception as err:
-        print(f"[updater] couldn't clear the old version away ({err})")  # untidy, but nothing's wrong
+        print(f"[updater] couldn't update the Cloudflare tunnel ({err}). It carries on as it was.")
 
 
 def update_to(tag: str, port: str, progress=lambda step, note: None, current: str = "") -> tuple[str, str, float]:
@@ -212,11 +286,13 @@ def update_to(tag: str, port: str, progress=lambda step, note: None, current: st
                           f"from the wrong point. Nothing was changed. Publish a corrected release."), 0
     print(f"[updater] installing {tag}")
     build_seconds = 0.0
+    keep_this_version()
     try:
         build_seconds = switch_to(tag, progress)
         progress(4, "Checking the new version has started and is answering.")
         if wait_until_running(port, tag):
             clear_old_images()
+            update_tunnel()
             return "updated", f"Updated to {tag}.", build_seconds
         problem = "it did not start answering in time"
     except Exception as err:
@@ -224,8 +300,9 @@ def update_to(tag: str, port: str, progress=lambda step, note: None, current: st
     print(f"[updater] {tag} failed ({problem}); going back")
     progress(4, f"That did not work ({problem}). Going back to the version you had.")
     try:
-        switch_to(before)
-        wait_until_running(port, current)  # so Settings can be told what happened
+        go_back(before)
+        if wait_until_running(port, current):  # so Settings can be told what happened
+            clear_old_images()
         return "failed", f"Update to {tag} failed ({problem}). Went back to the version that was running.", build_seconds
     except Exception as err:
         return "failed", f"Update to {tag} failed ({problem}), and going back also failed ({err}). Run: docker compose up -d --build", build_seconds

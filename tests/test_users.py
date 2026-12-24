@@ -70,7 +70,7 @@ def every_route():
                 yield from ((method, route.path) for method in route.methods)
             elif inner is not None:
                 yield from walk(getattr(inner, "routes", inner))
-    return sorted({(m, p) for m, p in walk(app.routes) if not p.startswith(OPEN_PATHS) and p not in SIGNIN_PATHS})
+    return sorted({(m, p) for m, p in walk(app.routes) if p not in OPEN_PATHS and p not in SIGNIN_PATHS})
 
 
 def test_every_route_was_found():
@@ -201,7 +201,7 @@ def test_the_main_admin_signs_in_the_same_way(browser):
     assert browser.get("/api/settings").status_code == 200
 
 
-@pytest.mark.parametrize("elsewhere", ["https://evil.example/", "//evil.example", "/\\evil.example", "/auth/signout", "javascript:alert(1)"])
+@pytest.mark.parametrize("elsewhere", ["https://evil.example/", "//evil.example", "/\\evil.example", "/\t/evil.example", "/auth/signout", "javascript:alert(1)"])
 def test_signing_in_never_sends_you_to_another_site(browser, people, elsewhere):
     assert sign_in(browser, "Pat", GOOD, then=elsewhere).headers["location"] == "/"
 

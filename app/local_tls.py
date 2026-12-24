@@ -49,7 +49,7 @@ def check_addresses(given) -> list[str]:
     Returns them tidied (lower case, no spaces, no repeats). Raises ValueError
     with a message that says what to type instead.
     """
-    text = given if isinstance(given, str) else "\n".join(str(g) for g in (given or []))
+    text = given if isinstance(given, str) else "\n".join(map(str, given)) if isinstance(given, list) else ""
     found: list[str] = []
     for part in re.split(r"[\s,]+", text.strip()):
         part = part.strip().lower().removeprefix("https://").removeprefix("http://").rstrip("/")

@@ -101,11 +101,12 @@ class SwitchFinder:
         return list(dict.fromkeys([self.settings.snmp_name(), *self.settings.values["switches"]["also"], EVERYONES]))
 
     def addresses(self) -> list[str]:
-        """Every address worth asking: what's known to be there, and everything on the networks chosen for the scan."""
-        known = {*self.scan.macs, *(row[0] for row in self.scan.db.execute("SELECT address FROM found WHERE ignored = 0"))}
-        for network in self.settings.values["scan"]["networks"]:
-            known.update(str(ip) for ip in ipaddress.ip_network(network).hosts())
-        return sorted((a for a in known if self._usable(a)), key=ipaddress.ip_address)[:MOST]
+        """Every address worth asking: what's known to be there first, then the rest of the networks chosen for the scan, while there's room."""
+        known = {a for a in (*self.scan.macs, *(row[0] for row in self.scan.db.execute("SELECT address FROM found WHERE ignored = 0"))) if self._usable(a)}
+        networks = map(ipaddress.ip_network, self.settings.values["scan"]["networks"])
+        rest = {str(ip) for network in networks for ip in network.hosts()} - known
+        in_order = lambda addresses: sorted(addresses, key=ipaddress.ip_address)  # noqa: E731
+        return [*in_order(known), *in_order(rest)][:MOST]
 
     @staticmethod
     def _usable(address: str) -> bool:
@@ -120,7 +121,7 @@ class SwitchFinder:
         """What kind of thing answers at this address to this name, or None for silence."""
         try:
             says, kind, _ = await snmp.get(host, name, SAYS, KIND, NAME)
-        except (NoAnswer, OSError, ValueError):
+        except Exception:  # silence, an address that can't be reached, or an answer that makes no sense
             return None
         return kind or says
 
@@ -133,8 +134,11 @@ class SwitchFinder:
             return "silent"
         try:
             about = await read_about(snmp, host, name)
-        except (NoAnswer, OSError, ValueError):
+        except (NoAnswer, OSError):
             return "silent"
+        except Exception as err:  # something faulty can answer anything, and it mustn't stop the search for the others
+            print(f"[switches] {host} answered in a way that can't be read: {err!r}")
+            return "other"
         if not is_switch(kind, about):
             return "other"
         ident = min(about.own_macs, default="").replace(":", "") or re.sub(r"[^0-9]+", "-", host)

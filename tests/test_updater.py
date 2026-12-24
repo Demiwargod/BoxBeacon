@@ -93,9 +93,36 @@ def test_the_version_it_replaced_is_cleared_away(monkeypatch):
     monkeypatch.setattr(updater, "version_inside", lambda tag: tag.lstrip("v"))
     monkeypatch.setattr(updater, "wait_until_running", lambda port, version: True)
     updater.update_to("v9.9.9", "8080")
-    # Only Box Beacon's own, by the label its Dockerfile gives it.
-    assert commands[-1] == ("docker", "image", "prune", "--force", "--filter", f"label={updater.IMAGE_LABEL}")
+    # The second name it had during the update goes first, then anything of Box Beacon's without a name, by the label its Dockerfile gives it.
+    about_images = [c for c in commands if c[:2] == ("docker", "image")]
+    assert about_images[-2] == ("docker", "image", "rm", updater.KEPT_IMAGE)
+    assert about_images[-1] == ("docker", "image", "prune", "--force", "--filter", f"label={updater.IMAGE_LABEL}")
     assert f"\nLABEL {updater.IMAGE_LABEL}=" in (SCRIPT.parent.parent / "Dockerfile").read_text()
+
+
+@pytest.mark.parametrize("running, newer, fetches", [(True, True, True), (True, False, True), (False, False, True), (True, True, False)])
+def test_a_tunnel_in_use_is_brought_up_to_date_too(monkeypatch, capsys, running, newer, fetches):
+    """It faces the internet, and nothing else updates it. One that isn't in use must not be started."""
+    did, image = [], ["sha256:old"]
+
+    def docker(*command, timeout=300):
+        """Answer as Docker would."""
+        if "ps" in command:
+            return "abc123" if running else ""
+        if "inspect" in command:
+            return image[-1]
+        if "pull" in command and not fetches:
+            raise RuntimeError("docker compose pull failed: no internet")
+        if command[:2] != ("docker", "image") or "rm" in command:
+            did.append(command[-1] if "rm" in command else "pull" if "pull" in command else "up")
+        if "up" in command and newer:
+            image.append("sha256:new")
+        return ""
+
+    monkeypatch.setattr(updater, "run_command", docker)
+    updater.update_tunnel()
+    assert did == ([] if not running or not fetches else ["pull", "up", "sha256:old"] if newer else ["pull", "up"])
+    assert ("carries on as it was" in capsys.readouterr().out) is not fetches
 
 
 def test_no_internet_halfway_through_is_told_and_tried_again(monkeypatch, tmp_path):
@@ -166,3 +193,57 @@ def test_final_report_gives_up_eventually(monkeypatch):
     monkeypatch.setattr(updater, "call_dashboard", down)
     monkeypatch.setattr(updater.time, "sleep", lambda seconds: None)
     assert updater.tell_dashboard("8080", "token", {}, attempts=3) is False
+
+
+def on_a_pretend_pi(monkeypatch, works, fails=()):
+    """Pretend git and Docker work, apart from commands holding all the words of one of `fails`. Returns the list of what was run.
+
+    `works(version)` says whether a version starts answering.
+    """
+    ran = []
+
+    def run(*command, timeout=300):
+        """Note a command, and fail it if it's one that should."""
+        ran.append(" ".join(command))
+        if any(all(word in command for word in words) for words in fails):
+            raise RuntimeError(f"{' '.join(command[:3])} failed")
+        return "abc123" if "rev-parse" in command else ""
+
+    monkeypatch.setattr(updater, "run_command", run)
+    monkeypatch.setattr(updater, "edited_files", lambda: [])
+    monkeypatch.setattr(updater, "version_inside", lambda tag: tag.lstrip("v"))
+    monkeypatch.setattr(updater, "wait_until_running", lambda port, version: works(version))
+    return ran
+
+
+def test_an_update_is_built_on_the_newest_python_there_is(monkeypatch):
+    """Without --pull, Docker carries on with the one from the day Box Beacon was first installed, holes and all."""
+    ran = on_a_pretend_pi(monkeypatch, works=lambda version: True)
+    assert updater.update_to("v9.9.9", "8080")[0] == "updated"
+    assert "docker compose build --pull" in ran and "docker compose build" not in ran
+
+
+def test_an_update_still_works_when_docker_hub_cannot_be_reached(monkeypatch):
+    ran = on_a_pretend_pi(monkeypatch, works=lambda version: True, fails=[("--pull",)])
+    assert updater.update_to("v9.9.9", "8080")[0] == "updated"
+    assert ran.index("docker compose build --pull") < ran.index("docker compose build") < ran.index("docker compose up -d --remove-orphans")
+
+
+def test_going_back_needs_nothing_built_or_downloaded(monkeypatch):
+    ran = on_a_pretend_pi(monkeypatch, works=lambda version: version == "1.0.0")
+    assert updater.update_to("v9.9.9", "8080", current="1.0.0")[0] == "failed"
+    kept, put_back = ran.index("docker image tag boxbeacon:latest boxbeacon:before"), ran.index("docker image tag boxbeacon:before boxbeacon:latest")
+    assert kept < ran.index("docker compose build --pull") < put_back and not any("build" in command for command in ran[put_back:])
+    assert ran[put_back - 1].endswith("checkout --quiet abc123") and ran[put_back + 1] == "docker compose up -d --remove-orphans"
+
+
+def test_going_back_builds_it_again_if_it_could_not_be_kept(monkeypatch):
+    ran = on_a_pretend_pi(monkeypatch, works=lambda version: version == "1.0.0", fails=[("image", "tag")])
+    assert updater.update_to("v9.9.9", "8080", current="1.0.0")[0] == "failed"
+    assert ran[-4:-2] == ["docker compose build", "docker compose up -d --remove-orphans"]
+
+
+def test_a_new_version_fetches_its_packages_again():
+    """Docker only does a step again when something copied before it has changed, so the version has to be copied first."""
+    steps = (SCRIPT.parent.parent / "Dockerfile").read_text()
+    assert steps.index("COPY app/__init__.py") < steps.index("RUN pip install")

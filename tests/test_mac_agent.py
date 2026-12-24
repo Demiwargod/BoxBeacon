@@ -6,8 +6,10 @@ macOS's own commands print, and joining is done for real against Box Beacon's
 encrypted port, so the key, certificate and fingerprint steps are all tried.
 """
 
+import hashlib
 import importlib.util
 import json
+import shlex
 import shutil
 from pathlib import Path
 
@@ -135,15 +137,18 @@ def quiet_launchctl(real):
 def add(client, auth, name):
     """Add a Mac in Settings, and take its line apart the way the Mac's Terminal would."""
     line = client.post("/api/agents/pcs", headers=auth, json={"name": name, "system": "mac"}).json()["added"]["install_line"]
-    assert line.startswith("curl -fsS -H 'X-Enrol-Code: ") and "| sudo python3 - install --server http://127.0.0.1:8080 --code " in line
-    return line.split("--code ")[1].split()[0], line.split("--fingerprint ")[1].strip("'")
+    assert line.startswith("curl -fsS -H 'X-Enrol-Code: ") and "| sudo python3 -c " in line
+    words = shlex.split(line.split('" install ')[1])
+    given = dict(zip(words[::2], words[1::2]))
+    program = client.get("/api/enrol/mac", headers={"X-Enrol-Code": given["--code"]}).content
+    assert given["--server"] == "http://127.0.0.1:8080" and given["--program"] == hashlib.sha256(program).hexdigest() and line.count(given["--program"]) == 2
+    return given["--code"], given["--fingerprint"], given["--program"]
 
 
 @pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")
 def test_a_mac_joins_reports_and_renews(ready):
     client, auth, folder = ready
-    code, fingerprint = add(client, auth, "Design iMac")
-    mac.install("http://127.0.0.1:8080/", code, fingerprint, folder)
+    mac.install("http://127.0.0.1:8080/", *add(client, auth, "Design iMac"), folder)
     assert {p.name for p in folder.iterdir()} == {"agent.py", "key.pem", "certificate.pem", "box-beacon.pem", "config.json", "known.json"}
     assert (folder / "key.pem").stat().st_mode & 0o777 == (folder / "known.json").stat().st_mode & 0o777 == 0o600
     assert (folder / "agent.py").read_text() == Path(mac.__file__).read_text()
@@ -174,8 +179,7 @@ def minutes_later(folder):
 @pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")
 def test_a_mac_sends_only_the_news_and_starts_again_if_asked(ready, monkeypatch):
     client, auth, folder = ready
-    code, fingerprint = add(client, auth, "Studio Mac")
-    mac.install("http://127.0.0.1:8080", code, fingerprint, folder)
+    mac.install("http://127.0.0.1:8080", *add(client, auth, "Studio Mac"), folder)
     sent, straight = [], mac.post
     monkeypatch.setattr(mac, "post", lambda url, body, context=None: sent.append(body) or straight(url, body, context))
     minutes_later(folder)
@@ -191,10 +195,13 @@ def test_a_mac_sends_only_the_news_and_starts_again_if_asked(ready, monkeypatch)
 @pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")
 def test_a_wrong_fingerprint_installs_nothing(ready):
     client, auth, folder = ready
-    code, _ = add(client, auth, "Other Mac")
+    code, own, program = add(client, auth, "Other Mac")
+    with pytest.raises(mac.AgentProblem, match="isn't the one your Box Beacon made"):  # someone changed the agent on its way here
+        mac.install("http://127.0.0.1:8080", code, own, "0" * 64, folder)
+    assert not folder.exists()
     wrong = pki.key_fingerprint(pki.agent_key_from_code(pki.new_recovery_code()).public_key())
     with pytest.raises(mac.AgentProblem, match="don't match"):
-        mac.install("http://127.0.0.1:8080", code, wrong, folder)
+        mac.install("http://127.0.0.1:8080", code, wrong, program, folder)
     assert not folder.exists() and not folder.with_name("BoxBeacon.new").exists()
     with pytest.raises(mac.AgentProblem):
-        mac.install("http://127.0.0.1:8080", code, wrong, folder)  # and the code can't be used again
+        mac.install("http://127.0.0.1:8080", code, wrong, program, folder)  # and the code can't be used again

@@ -56,7 +56,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "2.2.0"
+VERSION = "2.3.1"
 FOLDER = Path("/Library/Application Support/BoxBeacon")
 JOB = Path("/Library/LaunchDaemons/com.demiwargods.boxbeacon.plist")
 JOB_NAME = "com.demiwargods.boxbeacon"
@@ -497,8 +497,11 @@ def job(folder: Path) -> dict:
             "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG)}
 
 
-def install(server: str, code: str, fingerprint: str, folder: Path = FOLDER) -> None:
-    """Set this Mac up. Nothing is kept unless every step works."""
+def install(server: str, code: str, fingerprint: str, program: str = "", folder: Path = FOLDER) -> None:
+    """Set this Mac up. Nothing is kept unless every step works.
+
+    `fingerprint` is Box Beacon's own and `program` is this program's, as SHA-256. Both come from the pasted line.
+    """
     server = server.rstrip("/")
     if len(tidy(fingerprint)) != 32:
         raise AgentProblem("Paste the whole line from Box Beacon: it holds the address, the code and the fingerprint.")
@@ -509,7 +512,11 @@ def install(server: str, code: str, fingerprint: str, folder: Path = FOLDER) -> 
         print("1 of 4  Making this Mac's own key")
         # The line runs this program straight from the network, so fetch a copy to keep before the code is used up.
         # It's kept as agent.py: what the job below runs, and what a newer version takes the place of.
-        (working / "agent.py").write_bytes(ask(f"{server}/api/enrol/mac", headers={"X-Enrol-Code": code}))
+        copy = ask(f"{server}/api/enrol/mac", headers={"X-Enrol-Code": code})
+        if program and hashlib.sha256(copy).hexdigest() != program.lower():
+            raise AgentProblem("The program that arrived isn't the one your Box Beacon made, so nothing was installed. "
+                               "Make a new line in Box Beacon and try again.")
+        (working / "agent.py").write_bytes(copy)
         request = make_key_and_request(working, "key.pem")
         print("2 of 4  Joining Box Beacon with the one-time code")
         joined = post(f"{server}/api/enrol", {"code": code, "csr": request, "hostname": run("scutil", "--get", "ComputerName")})
@@ -555,6 +562,7 @@ def main() -> int:
     parser.add_argument("--server", default="")
     parser.add_argument("--code", default="")
     parser.add_argument("--fingerprint", default="")
+    parser.add_argument("--program", default="")
     given = parser.parse_args()
     if given.what == "show":
         print(json.dumps(build_report(given.server or "http://192.168.1.1"), indent=2))
@@ -564,7 +572,7 @@ def main() -> int:
         return 1
     try:
         if given.what == "install":
-            install(given.server, given.code, given.fingerprint)
+            install(given.server, given.code, given.fingerprint, given.program)
         elif given.what == "uninstall":
             uninstall()
         else:

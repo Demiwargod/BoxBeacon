@@ -101,6 +101,18 @@ def test_an_answer_cut_short_or_scrambled_does_no_harm():
         assert all(0 <= level <= 100 for _, level, _ in found.supplies)
 
 
+class Arriving(httpx.AsyncByteStream):
+    """An answer that hasn't been read yet, as from a real printer."""
+
+    def __init__(self, data: bytes):
+        """`data` is all of it."""
+        self.data = data
+
+    async def __aiter__(self):
+        """In one piece."""
+        yield self.data
+
+
 # ------------------------------------------------------------------ asking one
 def client_for(respond) -> httpx.AsyncClient:
     """A web client that never leaves this machine: `respond(request)` is the printer."""
@@ -125,7 +137,7 @@ def test_it_tries_the_places_and_versions_printers_use():
         assert request.headers["content-type"] == "application/ipp"
         if request.url.path != "/ipp/printer":
             return httpx.Response(404)
-        return httpx.Response(200, content=answer() if request.content[:2] == b"\x01\x01" else answer(status=0x0503))
+        return httpx.Response(200, stream=Arriving(answer() if request.content[:2] == b"\x01\x01" else answer(status=0x0503)))
     assert ask(respond).model == "Brother HL-L2350DW"
     assert seen == [("/ipp/print", (2, 0)), ("/ipp/printer", (2, 0)), ("/ipp/printer", (1, 1))]
 
@@ -135,13 +147,13 @@ def test_one_that_only_answers_over_an_encrypted_connection():
         """It hangs up on anything that isn't encrypted."""
         if request.url.scheme == "http":
             raise httpx.RemoteProtocolError("closed")
-        return httpx.Response(200, content=answer())
+        return httpx.Response(200, stream=Arriving(answer()))
     assert ask(respond).state == "Ready"
 
 
 def test_something_that_isnt_a_printer_says_so():
     with pytest.raises(ipp.NotAPrinter):
-        ask(lambda request: httpx.Response(200, content=b"<html>A router</html>"))
+        ask(lambda request: httpx.Response(200, stream=Arriving(b"<html>A router</html>")))
 
     def nobody(request):
         """Nothing there."""

@@ -29,6 +29,7 @@ import httpx
 PORT = 631
 PLACES = ("/ipp/print", "/ipp/printer", "/ipp/port1", "/ipp")  # where printers keep it: the first is the usual one
 LONGEST_ANSWER = 200_000
+LONGEST_REASON = 60  # letters
 GET_PRINTER_ATTRIBUTES = 0x000B
 # The letters for each kind of line, from the IPP standard (RFC 8010).
 CHARSET, LANGUAGE, URI, KEYWORD, END = 0x47, 0x48, 0x45, 0x44, 0x03
@@ -130,7 +131,7 @@ def in_words(reason: str) -> tuple[str, bool] | None:
         plain = plain.removesuffix(ending)
     if plain in ORDINARY or reason in ORDINARY or reason.endswith("-report"):
         return None
-    words = REASONS.get(plain) or plain.replace("-", " ").capitalize()
+    words = REASONS.get(plain) or plain[:LONGEST_REASON].replace("-", " ").capitalize()
     return words, plain not in STILL_PRINTS and not reason.endswith("-warning")
 
 
@@ -185,12 +186,16 @@ async def ask(client: httpx.AsyncClient, host: str, port: int = PORT) -> Printer
 
 
 async def _post(client: httpx.AsyncClient, address: str, content: bytes) -> bytes:
-    """Send a question and return the answer, or as much of it as anyone could need. Empty for a page that isn't there."""
+    """Send a question and return the answer, or as much of it as anyone could need. Empty for a page that isn't there.
+
+    It's asked for, and read, just as it was sent. A small answer that's been squeezed could open out into one
+    big enough to fill a Pi's memory, and printers have no reason to squeeze a page of text.
+    """
     data = b""
-    async with client.stream("POST", address, content=content, headers={"Content-Type": "application/ipp"}) as answer:
+    async with client.stream("POST", address, content=content, headers={"Content-Type": "application/ipp", "Accept-Encoding": "identity"}) as answer:
         if answer.status_code != 200:
             return data
-        async for piece in answer.aiter_bytes():
+        async for piece in answer.aiter_raw():
             data += piece
             if len(data) > LONGEST_ANSWER:
                 break

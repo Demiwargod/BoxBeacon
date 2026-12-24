@@ -573,9 +573,17 @@ async function agentAction(method, url, body, done) {
 function drawAgents(message) {
   const section = document.getElementById("settings-agents");
   if (!section || !agents) return;
-  section.innerHTML = recoveryCode ? recoveryPanel() : (agents.set_up ? agentsOn(agents) : agentsOff()) + agentUpdates(agents);
+  section.innerHTML = recoveryCode ? recoveryPanel() : (agents.token_can_be_guessed ? guessableToken() : "") + (agents.set_up ? agentsOn(agents) : agentsOff()) + agentUpdates(agents);
   const result = section.querySelector('[data-result="agents"]');
   if (result && message) result.innerHTML = message;
+}
+
+/** What to do about a token that anyone could look up or guess. It's kept in a file that only someone at the machine can change. */
+function guessableToken() {
+  const steps = ["On the machine Box Beacon runs on, make a new one: <code>openssl rand -hex 32</code>", "In the Box Beacon folder there, open the file called <code>.env</code> and put it straight after <code>AGENT_TOKEN=</code>",
+    "Then run <code>docker compose up -d</code>", 'Every other Pi and Linux machine needs the new one too, so add each of them again from <a href="#new">New devices</a>.'];
+  return `<div class="hint red"><p style="margin-top:0"><b>The token your Pis and Linux machines use can be guessed.</b> It's the one from the example file, or a very short one, so anyone who can reach Box Beacon could send it made-up reports. To change it:</p>
+    <ol class="steps">${steps.map((s) => `<li><div><span>${s}</span></div></li>`).join("")}</ol></div>`;
 }
 
 /** Before set-up: what it is, Set up, and Restore for a rebuilt Box Beacon. */

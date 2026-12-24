@@ -88,7 +88,7 @@ cp config/config.example.yaml config/config.yaml
 
 1. **Set your passwords** in `.env`:
    - `UI_USERNAME` and `UI_PASSWORD` – your dashboard login. The password must be at least 12 characters; the dashboard will not open without it. Use letters and numbers, without quotes: Docker changes a `$` in this file, so avoid it.
-   - `AGENT_TOKEN` – a long random string that agents use to prove who they are. Make one with `openssl rand -hex 32`.
+   - `AGENT_TOKEN` – a long random string that agents use to prove who they are. Make one with `openssl rand -hex 32`. Until it's filled in, nothing with an agent can report, and that includes this Pi.
    - `BOXBEACON_PORT` – only if another app already uses port 8080 on this machine: set another number, such as `8090`.
 2. **Choose what to watch** in `config/config.yaml`. Fill in the sections for the devices you have and delete the rest.
 3. **Start it:**
@@ -175,7 +175,7 @@ homeassistant:
 
 Create a separate **administrator** user on each NAS for Box Beacon, with 2-step verification turned off for that user. Use the same username and password on every NAS.
 
-**The easy way – in Settings:** open **Settings → Connections**. Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.1.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
+**The easy way – in Settings:** open **Settings → Connections**. Under **QNAP storage**, enter the username and password, then the IP address of each NAS; press **+ Add another NAS** for more. If you add one later, type the password again: a saved one is only ever sent to the addresses it was saved for. Press **Save QNAP settings**. They appear under **Hardware → Storage** within a minute, with no restart needed. If a NAS's web page uses a port other than 443, add it after a colon, for example `192.168.1.20:8080`. The password is kept on your Box Beacon machine only and is never shown again; leave the box empty to keep it.
 
 **Or in `config.yaml`**, which also lets each NAS have its own login: put the password in `.env` as `QNAP_PASSWORD`, then:
 
@@ -791,7 +791,7 @@ Run this once in the Box Beacon folder:
 sudo python3 updater/boxbeacon_update.py install
 ```
 
-From then on, the updater checks every hour for a newly published version of Box Beacon. When it finds one, it installs it and rebuilds Box Beacon, then checks the new version is answering. If it isn't, the updater goes back to the version you had and tries no more until you ask. Your `.env`, `config/config.yaml`, devices and history are never touched.
+From then on, the updater checks every hour for a newly published version of Box Beacon. When it finds one, it rebuilds Box Beacon from it, on the newest Python and libraries so their security fixes arrive too, then checks the new version is answering. The version you had is kept until then: if the new one doesn't answer, it's put straight back, and the updater tries no more until you ask. If you use the Cloudflare tunnel that comes with Box Beacon, that's brought up to date as well. Your `.env`, `config/config.yaml`, devices and history are never touched.
 
 Open **Settings → Updates and backup** to see what it found and did:
 
@@ -810,8 +810,16 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.3.0        # the version you want
-docker compose up -d --build
+git checkout v2.3.1          # the version you want
+docker compose build --pull  # --pull gets the newest Python too, with its security fixes
+docker compose up -d
+```
+
+If you use the Cloudflare tunnel that comes with Box Beacon, bring that up to date as well:
+
+```bash
+docker compose --profile tunnel pull cloudflared
+docker compose --profile tunnel up -d
 ```
 
 Your settings, devices and history are kept. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
@@ -823,13 +831,17 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 ## Security
 
 - **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
+- **Guessing passwords gets nowhere.** Every wrong one takes longer to be answered, up to 5 seconds, wherever it comes from, and only 20 can be tried at the same moment. Nobody is ever locked out by it.
+- **Nothing on your network can run code in the dashboard.** Names come from whatever is plugged in, so each one is made safe before it's shown. As a second lock, the page tells your browser to run nothing but Box Beacon's own scripts.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
+- **The lines you paste check what they fetch.** Each one has the program's fingerprint in it. If the program was changed on its way to that computer, it isn't run.
 - **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also list your Docker containers and check their health, but never sends their settings; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
 - **Switches are only looked at.** The questions go out over SNMP version 2c with a name made up for you, which only admins can see. That version isn't encrypted, so someone already listening on your network could learn the name, but all it's good for is looking. Give it to switches as *read-only*, and remove the `public` name they come with.
 - **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.
-- **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to.
+- **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to, at the address it was saved for: change the address, and Box Beacon asks you for it again.
+- **Every update brings security fixes for everything inside.** Box Beacon is built again each time, on the newest Python and libraries there are.
 
 Found a security problem? Please report it privately – see [SECURITY.md](SECURITY.md).
 
