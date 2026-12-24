@@ -22,7 +22,7 @@ services:
       # The local HTTPS address, for signing in with Microsoft on site (only open once switched on in Settings).
       - "${BOXBEACON_HTTPS_PORT:-8444}:8444"
       # The wall screen over HTTPS, for pages such as Home Assistant at an https:// address
-      # (only open while both the wall screen and the local HTTPS address are switched on).
+      # (only open while the wall screen is on, and there's a certificate for it: yours, or Box Beacon's).
       # Never point a Cloudflare tunnel or a router port-forward at it.
       - "${BOXBEACON_WALL_HTTPS_PORT:-8445}:8445"
     env_file: .env

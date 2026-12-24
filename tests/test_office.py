@@ -199,6 +199,13 @@ def test_no_secret_is_in_the_handover_pack(client, auth, office):
     main.settings.set_wall(False)
 
 
+def test_a_name_cant_get_out_of_its_code():
+    """A code goes into the page as it is, and its title has the device's name in it."""
+    from app.qr import qr_code
+    drawn = qr_code("http://192.168.1.50/#report/x", "Report </title><script>alert(1)</script>")
+    assert "<script" not in drawn and "&lt;script&gt;" in drawn
+
+
 def test_scanning_a_sticker_and_saying_whats_wrong(client, auth, office):
     from app import main
     device = "switch:bccf4f000001"

@@ -9,6 +9,20 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-24
+
+A page for every switch, messages on your phone, and the pages an office has to keep: what to
+do if it breaks, a handover pack, Cyber Essentials, and a record of your internet connection.
+
+**After updating:**
+
+- **Who's that?** spends its first day learning what belongs on your network, so it says
+  nothing until tomorrow.
+- Dropouts are written down from now on. The speed is only tested once you choose how often,
+  under **Internet → Connection**, because each test uses some of your data.
+- **Email alerts**, in Settings, is now **Alerts**. What you'd set up is still there.
+- Choose **Settings → Alerts → Add a phone** to get messages on yours.
+
 ### Added
 
 - **A page for each switch.** Every switch opens on its own, with its front, what's plugged
@@ -52,6 +66,10 @@ features, and PATCH fixes bugs.
 - **Change log**, in Settings: who changed what, who signed in, and wrong passwords.
 - **Other programs**, in Settings: give a dashboard, a help desk or a script a key of its own.
   It can only look, at addresses that start with `/api/v1/`.
+- **Your own certificate.** Put one that browsers trust already, from Let's Encrypt for example,
+  in `config/certs`, and both https addresses use it: the dashboard's and the wall screen's.
+  Nothing has to be installed on anybody's device. If its files can't be read, Box Beacon says
+  which one and why, and never puts its own in their place.
 - **IoT is always in the menu**, sorted by type and then by maker: Smart plugs, then Meross.
   Smart devices, phones and cameras that have been found but aren't watched yet have a place
   there too, with **Watch all** to start watching them.
@@ -72,11 +90,15 @@ features, and PATCH fixes bugs.
   ports of them all.
 - A switch that only says which ports are in use now shows what's on it in those ports, with
   dashed cables, instead of in a sentence.
+- **Show it inside another page**, for the wall screen: start an address with `https://` to allow
+  only that exact one, or paste a finished `frame-ancestors` line.
 - The address messages point to is chosen once for all of them, under **When to tell people**.
   The one you had for emails is kept.
 
 ### Fixed
 
+- In New devices, **Add** and **Something else** did nothing until you'd opened Device types
+  in Settings.
 - "Uplinks" was printed above the case on small switches.
 - A page opened from a link could be out of sight in the menu, below the bottom of the screen.
 - Dates in the middle of a sentence had a small letter: "25 dec".

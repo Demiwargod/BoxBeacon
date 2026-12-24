@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from app.two_step import EVERY, MANY_RECOVERY, MOST_WRONG, StartAgain, TwoStep, code_at
+from app.two_step import EVERY, MANY_RECOVERY, MOST_WRONG, MOST_WRONG_AN_HOUR, StartAgain, TooManyCodes, TwoStep, code_at
 from app.users import Users
 
 NOW = 1_800_000_000.0
@@ -75,6 +75,17 @@ def test_five_wrong_codes_and_its_back_to_the_password(sam):
     assert steps.answer(token, code_at(secret, int(NOW // EVERY) + 1), NOW) == (who, True)
     with pytest.raises(StartAgain):
         steps.answer(token, "000000", NOW)
+
+
+def test_codes_cant_be_guessed_all_day(sam):
+    """Someone who has the password gets twenty tries an hour. Whoever it belongs to can still get in with a recovery code."""
+    steps, who, secret, codes = sam
+    for second in range(MOST_WRONG_AN_HOUR):
+        assert not steps.check(who, "000000", NOW + second)
+    with pytest.raises(TooManyCodes):
+        steps.check(who, code_at(secret, int(NOW // EVERY) + 2), NOW + 2 * EVERY)
+    assert steps.check(who, codes[0], NOW + 60) and not steps.check(who, "000000", NOW + 3700)
+    assert steps.check(who, code_at(secret, int((NOW + 3700) // EVERY)), NOW + 3700)
 
 
 def test_its_only_on_once_the_app_has_given_a_right_code(tmp_path):
@@ -168,6 +179,20 @@ def test_the_way_back_in_from_the_env_file(browser):
     finally:
         main.two_step.off = False
     assert not main.two_step.on("main")
+
+
+def test_the_secrets_stay_put(client, auth, browser):
+    """Not in Settings, the backup or the list of people, and the change log says someone had the password but not the code."""
+    from app import main
+    secret, codes = switch_on(browser)
+    token = re.search(r'name="token" value="([^"]+)"', sign_in(browser).text).group(1)
+    browser.post("/auth/code", data={"token": token, "code": "000000", "then": "/"})
+    token = re.search(r'name="token" value="([^"]+)"', sign_in(browser).text).group(1)
+    browser.post("/auth/code", data={"token": token, "code": next_code(secret, 1), "then": "/"})
+    for path in ("/api/settings", "/api/settings/backup", "/api/users", "/api/me/two-step", "/api/settings/changes", "/api/state"):
+        text = browser.get(path).text
+        assert secret.replace(" ", "") not in text and codes[0] not in text and "recovery\": [" not in text, path
+    assert "Had the right password, but not the code" in browser.get("/api/settings/changes").text and main.two_step.on("main")
 
 
 def test_a_made_up_token_gets_nowhere(browser):

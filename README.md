@@ -411,6 +411,8 @@ The [wall screen](#wall-screen) has the same layout.
 
 **The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page, or under **IoT**, everything from one maker. A number such as **5 +4** there means 5 are watched and 4 more have been found. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
 
+![IoT in the menu: smart plugs, then Meross in gold, with five watched and four more found](docs/iot.png)
+
 **A device's page** has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. **Write it down** is for what Box Beacon can't know: where the device is, and what someone should know about it. Its address can be bookmarked or sent to someone. The page also has:
 
 - **What's connected to it**, for an access point, a firewall or anything else with something behind it: each device with its address, hardware address and who made it. Press one with more behind it to go on from there.
@@ -908,7 +910,9 @@ Other pages can't show the wall screen inside themselves (in an *iframe*) unless
 
 3. Reload the Home Assistant page.
 
-**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. Switch on the local HTTPS address in **Settings → Sign-in** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`; it is only open while the wall screen and the local HTTPS address are both switched on. **Never point a Cloudflare tunnel or a router port-forward at it.**
+An address on its own is let in whether it's opened with `http://` or `https://`. Start one with `https://`, such as `https://home.example.com`, and only that exact address is. You can also paste a finished line that starts with `frame-ancestors`.
+
+**If you open Home Assistant at an `https://` address**, browsers won't show a plain `http://` page inside it. The best way is [your own certificate](#your-own-certificate): nothing has to be installed on the screens, and the `https://…:8445/wall/…` address opens by itself. Without one, switch on the local HTTPS address in **Settings → Sign-in** (see [Signing in with Microsoft on site](#signing-in-with-microsoft-on-site); only its first step, the local HTTPS address, is needed) with Box Beacon's address in its list. Settings → Wall screen then also shows an `https://…:8445/wall/…` address: use that in the card. The screen or browser showing Home Assistant must trust Box Beacon's certificate, the same as for the local HTTPS address. Port 8445 can be changed with `BOXBEACON_WALL_HTTPS_PORT` in `.env`. **Never point a Cloudflare tunnel or a router port-forward at it.**
 
 Either way the wall screen still only answers screens on your local network, so a Home Assistant dashboard opened from outside (for example through Home Assistant Cloud) shows the "only works on site" message in its place.
 
@@ -963,6 +967,8 @@ Staff can sign in to Box Beacon on your network with their Microsoft work accoun
 2. Press **Save and switch on**. Box Beacon makes its own certificate for those addresses and opens `https://<address>:8444/` (change `BOXBEACON_HTTPS_PORT` in `.env` if 8444 is in use, then run `docker compose up -d`).
 3. Browsers warn about the certificate until a device trusts it. Press **Download certificate** and install it once on each PC and phone: Settings shows the steps for Windows, Mac, iPhone and Android, and the fingerprint to check. MSPs can push it to many PCs as a trusted root certificate with Intune or group policy. The certificate renews itself before it runs out.
 
+Have a certificate that browsers trust already? Use [your own](#your-own-certificate) and skip step 3.
+
 **2. Sign in with Microsoft**
 
 1. In the Microsoft Entra admin centre, open **App registrations → New registration**. Name it **Box Beacon** and choose **Accounts in this organizational directory only**.
@@ -976,6 +982,23 @@ On the HTTPS address, people then see a **Sign in with Microsoft** page. A sign-
 **Sign-in didn't work?** The page says why and what to do. The usual causes: the redirect URI in Entra doesn't exactly match the address you opened (add it in Entra's **Authentication**), the client secret has expired (make a new one and save it in Settings), or you're not assigned to the app in Entra.
 
 Signing in with Microsoft on site is part of the free edition.
+
+### Your own certificate
+
+If you own a domain name, you can get a certificate that every browser trusts already, from Let's Encrypt for example. Box Beacon then uses it for both https addresses, the dashboard's (8444) and the wall screen's (8445), and nothing has to be installed on anybody's device.
+
+1. Make a folder called `certs` inside Box Beacon's `config` folder, and put two files in it: `fullchain.pem`, the certificate with whoever signed it, and `privkey.pem`, its private key. Box Beacon runs as user 1000, which has to be able to read them.
+2. Give Box Beacon a name on your own network that the certificate covers, such as `beacon.example.com` for a certificate for `*.example.com`. AdGuard Home, Pi-hole and most routers can do this. It doesn't need to be a name the internet knows.
+3. Restart Box Beacon with `docker restart boxbeacon`.
+4. In **Settings → Sign-in**, type that name in place of the addresses there and press **Save**. **Settings → Wall screen** then shows the wall screen's address with that name.
+
+Box Beacon only reads the two files. It never asks for a certificate or renews one, so whatever gets yours has to copy the new files in and run `docker restart boxbeacon` each time. If it can't restart Box Beacon, the new files are noticed within the hour. **Certificates**, in the menu, warns you two weeks before it runs out.
+
+**If a file is missing or can't be read**, the https addresses stay closed, and `docker logs boxbeacon` and Settings say which file and why. Box Beacon never puts its own certificate in place of yours without telling you. To go back to Box Beacon's on purpose, take the `certs` folder away, restart, and press **Use Box Beacon's own certificate** in **Settings → Sign-in**.
+
+Keep `privkey.pem` private. The `certs` folder is left out of the code Box Beacon updates and of what it's built from. To keep the files elsewhere in the `config` folder, name them with `BOXBEACON_CERT_FILE` and `BOXBEACON_KEY_FILE` in `.env`.
+
+Using your own certificate is part of the free edition.
 
 ## Settings
 
@@ -1031,7 +1054,7 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.3.1          # the version you want
+git checkout v2.4.0          # the version you want
 docker compose build --pull  # --pull gets the newest Python too, with its security fixes
 docker compose up -d
 ```
@@ -1053,7 +1076,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 
 - **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
 - **Guessing passwords gets nowhere.** Every wrong one takes longer to be answered, up to 5 seconds, wherever it comes from, and only 20 can be tried at the same moment. Nobody is ever locked out by it.
-- **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once, and five wrong ones send whoever it is back to the password.
+- **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once. Five wrong ones send whoever it is back to the password, and after twenty in an hour only a recovery code gets into that account.
 - **Keys for other programs can only look.** Box Beacon keeps a fingerprint of each one, never the key, and none of them opens anything but the addresses made for programs.
 - **Nothing on your network can run code in the dashboard.** Names come from whatever is plugged in, so each one is made safe before it's shown. As a second lock, the page tells your browser to run nothing but Box Beacon's own scripts.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.

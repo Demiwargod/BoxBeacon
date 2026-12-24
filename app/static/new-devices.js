@@ -191,7 +191,7 @@ function lineSteps(kind) {
 }
 
 /** Every type to choose from, under the menu's headings. */
-function typeOptions(chosen) {
+function typesToChoose(chosen) {
   return Object.entries(found.headings).map(([area, label]) => {
     const types = state.types.filter((t) => t.area === area);
     return types.length ? `<optgroup label="${esc(label)}">${types.map((t) => `<option value="${esc(t.key)}" ${t.key === chosen ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</optgroup>` : "";
@@ -210,7 +210,7 @@ function aboutWatching(type) {
 function watchForm(item) {
   const type = item?.suggested || "other", how = [["ping", "Is it answering?"], ["web", "Its web page"], ["port", "A port"]];
   return `<form class="form" data-form="watch"><label>Name<input type="text" name="name" maxlength="60" required value="${esc(item?.name || "")}" placeholder="Upstairs printer"></label>
-    <div class="pair"><label>Type<select name="type">${typeOptions(type)}</select></label><label>Address<input type="text" name="host" required value="${esc(item?.address || "")}" placeholder="192.168.1.33" spellcheck="false"></label></div>
+    <div class="pair"><label>Type<select name="type">${typesToChoose(type)}</select></label><label>Address<input type="text" name="host" required value="${esc(item?.address || "")}" placeholder="192.168.1.33" spellcheck="false"></label></div>
     <fieldset><legend>How to check it</legend><div class="chips">${how.map(([k, label], i) => `<label class="toggle"><input type="radio" name="how" value="${k}" ${i ? "" : "checked"}> ${label}</label>`).join("")}</div></fieldset>
     <label data-port hidden>Port<input type="number" name="port" min="1" max="65535" value="${type === "printer" ? 9100 : ""}"></label><p class="note" data-about-type>${esc(aboutWatching(type))}</p>
     <div class="buttons"><button class="btn primary">Start watching</button></div><p class="note">Nothing to install. It shows up within a minute.</p></form>`;

@@ -26,7 +26,7 @@ REPORTS.stickers = ["Stickers", (which) => ask("GET", `/api/reports/stickers?${n
   const sheets = [];
   for (let i = 0; i < r.stickers.length; i += STICKERS_ON_A_SHEET) sheets.push(r.stickers.slice(i, i + STICKERS_ON_A_SHEET));
   return `${top}<p class="note no-print">Sized for sheets of 21 labels, 63.5 × 38.1 mm. Print at 100%, not “fit to page”. Whoever scans one signs in once on that phone, and can then say what's wrong. ${r.more ? `Only the first ${r.stickers.length} are here.` : ""}</p>
-    ${sheets.map((sheet) => `<div class="sheet">${sheet.map((s) => `<div class="sticker">${s.code}<div><b>${esc(s.name)}</b>${s.place ? `<span>${esc(s.place)}</span>` : ""}<span class="ask">Something wrong? Scan this.</span></div></div>`).join("")}</div>`).join("") || '<section class="box empty">There are none of these.</section>'}`;
+    ${sheets.map((sheet) => `<div class="sticker-sheet">${sheet.map((s) => `<div class="sticker">${s.code}<div><b>${esc(s.name)}</b>${s.place ? `<span>${esc(s.place)}</span>` : ""}<span class="ask">Something wrong? Scan this.</span></div></div>`).join("")}</div>`).join("") || '<section class="box empty">There are none of these.</section>'}`;
 }];
 
 // ------------------------------------------------------------------ port labels

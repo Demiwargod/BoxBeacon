@@ -224,7 +224,7 @@ def test_real_wall_port_answers_on_site_and_refuses_loopback(client, auth):
     ("192.168.1.101:8123", "192.168.1.101:8123"),
     ("http://192.168.1.101:8123/lovelace/home", "192.168.1.101:8123"),   # a pasted address is tidied
     ("HomeAssistant.local", "homeassistant.local"),
-    ("https://ha.office.lan", "ha.office.lan"),
+    ("https://ha.office.lan/lovelace", "https://ha.office.lan"),           # https:// is kept: only that one is let in
 ])
 def test_allowed_pages_are_tidied(typed, kept):
     assert check_frame_host(typed) == kept

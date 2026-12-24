@@ -82,6 +82,7 @@ WORDS = {
     ("PUT", "/api/wall/frames"): "Changed which pages can show the wall screen",
     ("POST", "/api/wall/new-address"): "Gave the wall screen a new address",
     ("PUT", "/api/signin/https"): "Changed the local HTTPS address",
+    ("DELETE", "/api/signin/own-certificate"): "Went back to Box Beacon's own certificate",
     ("PUT", "/api/signin/entra"): "Changed signing in with Microsoft",
     ("DELETE", "/api/signin/entra"): "Cleared signing in with Microsoft",
     ("POST", "/api/users"): "Added a person",
@@ -133,14 +134,14 @@ class ChangeLog:
         if what := WORDS.get((method, path)):
             self.note(person["name"], what, about, person.get("via", ""))
 
-    def wrong_password(self, name: str, address: str, now: float | None = None) -> None:
-        """Someone got a password or a code wrong."""
-        now, key = now or time.time(), f"{name.casefold()}|{address}"
+    def wrong_password(self, name: str, address: str, now: float | None = None, what: str = "Got a password wrong") -> None:
+        """Someone got a password wrong, or a code, which means they already had the password."""
+        now, key = now or time.time(), f"{what}|{name.casefold()}|{address}"
         if now - self.wrong.get(key, 0) >= WRONG_AGAIN:
             self.wrong = {k: at for k, at in self.wrong.items() if now - at < WRONG_AGAIN}
             if len(self.wrong) < 500:  # a program trying thousands of names doesn't get to fill the disk
                 self.wrong[key] = now
-                self.note(f"Someone at {address or 'an unknown address'}", "Got a password or code wrong", name[:60], "", now)
+                self.note(f"Someone at {address or 'an unknown address'}", what, name[:60], "", now)
 
     def listing(self, search: str = "", before: int = 0, limit: int = 200) -> list[dict]:
         """Newest first. `search` looks in every column, and `before` is the number of the last line already shown."""

@@ -11,6 +11,8 @@ isn't there.
 import re
 from pathlib import Path
 
+import pytest
+
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
@@ -138,6 +140,15 @@ def test_every_script_is_on_the_page_and_in_these_tests():
     assert page == ["circle.js", *SCRIPTS]
 
 
+def test_no_two_scripts_give_something_the_same_name():
+    """The scripts share one page. If two of them use a name, the browser refuses the whole of the second, and its pages never open."""
+    where = {}
+    for script in SCRIPTS:
+        for name in re.findall(r"^(?:async )?(?:const|let|class|function\*?) (\w+)", read(script), re.M):
+            where.setdefault(name, []).append(script)
+    assert not {name: scripts for name, scripts in where.items() if len(scripts) > 1}
+
+
 def test_the_overview_and_the_wall_screen_are_drawn_by_the_same_code():
     """They have to look the same, so neither may draw the boxes, the circle's place or the lists for itself."""
     assert "frontPage(" in read("app.js") and "frontPage(" in read("wall.js")
@@ -153,6 +164,30 @@ def test_the_coloured_square_in_every_box_can_be_seen():
     """A square without its class has no size."""
     for name in SCRIPTS:
         assert not re.search(r'<span class="k"><i (?!class="sq)', read(name)), name
+
+
+def dressed(name: str) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """What one style sheet sets for each class name: when it stands on its own, and when it's a part of something else."""
+    rules = re.sub(r"/\*.*?\*/", "", read(name), flags=re.S).split("@media print")[0]
+    alone, inside = {}, {}
+    for names, body in re.findall(r"([^{}]+)\{([^{}]*)\}", rules):
+        settings = {line.split(":")[0].strip() for line in body.split(";") if ":" in line}
+        for one in (part.strip() for part in names.split(",")):
+            if match := re.fullmatch(r"\.([a-z][\w-]*)", one):
+                alone.setdefault(match[1], set()).update(settings)
+            elif match := re.search(r"\s>?\s*\.([a-z][\w-]*)$", one):
+                inside.setdefault(match[1], set()).update(settings)
+    return alone, inside
+
+
+@pytest.mark.parametrize("newer", ["network.css", "reports.css"])
+def test_a_new_page_never_changes_how_an_older_one_looks(newer):
+    """A name dressed everywhere by one style sheet may also be a small part of a box in another, and that box changes too."""
+    alone, _ = dressed(newer)
+    for older in ("front.css", "style.css", "network.css"):
+        its_own, inside = dressed(older)
+        changed = {name: sorted(alone[name] - inside[name]) for name in alone.keys() & inside.keys() - its_own.keys() if alone[name] - inside[name]}
+        assert older == newer or not changed, f"{newer} changes how {older} looks: {changed}"
 
 
 def test_the_shared_front_page_never_writes_a_style():
