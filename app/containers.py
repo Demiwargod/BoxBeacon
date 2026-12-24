@@ -133,7 +133,9 @@ def hosts_view(rows: list[tuple], reports: dict[str, dict]) -> list[dict]:
 
 
 def counts(hosts: list[dict]) -> dict:
-    """For the menu: how many machines and containers there are, how many need a look, and how bad the worst is."""
-    stages = [c["stage"] for host in hosts for c in host["containers"]]
-    bad = [stage for stage in stages if stage in ("warn", "crit")]
-    return {"hosts": len(hosts), "all": len(stages), "bad": len(bad), "worst": "crit" if "crit" in bad else "warn" if bad else ""}
+    """For the menu: how many machines and containers there are, how many need a look, and how bad the worst is, in all and on each machine."""
+    def bad_in(some: list[dict]) -> dict:
+        """How many containers need a look on these machines."""
+        bad = [c["stage"] for host in some for c in host["containers"] if c["stage"] in ("warn", "crit")]
+        return {"bad": len(bad), "worst": "crit" if "crit" in bad else "warn" if bad else ""}
+    return {"hosts": len(hosts), "all": sum(len(host["containers"]) for host in hosts), **bad_in(hosts), "machines": [{"id": host["id"], "name": host["name"], **bad_in([host])} for host in hosts]}

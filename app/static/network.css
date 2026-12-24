@@ -25,17 +25,21 @@
 .switch-head .name { flex: 1 1 260px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .switch-head h2 { font-size: 17px; margin: 0; } .switch-head h2 a { color: var(--text); }
 .switch-figs { display: flex; flex-wrap: wrap; gap: 6px 26px; } .switch-figs b { font-weight: 600; white-space: nowrap; }
-.front { display: flex; margin: 0 16px; container-type: inline-size; }
+.front { --most: 38px; display: flex; margin: 0 16px; container-type: inline-size; } .front.short { --most: 50px; }
 /* --one is the width of one column of ports: whatever is left of the row, shared out, up to a size that looks right. */
-.half { --pad: 12px; --one: min(38px, calc((100cqw - var(--spare)) / var(--all))); position: relative; flex: none; display: flex; gap: 10px; padding: var(--pad) 5px 0; }
+.half { --pad: 12px; --one: min(var(--most), calc((100cqw - var(--spare)) / var(--all))); position: relative; flex: none; display: flex; gap: 10px; padding: var(--pad) 5px 0; }
 /* The dark case is as tall as the ports and no taller; the cables hang down below it. */
 .half::before { content: ""; position: absolute; inset: 0 0 auto; height: calc(var(--pad) + 98 / 172 * (100% - var(--pad))); background: var(--navy); }
 .short .half::before { height: calc(var(--pad) + 53 / 127 * (100% - var(--pad))); }
 .half.first { padding-left: 14px; } .half.first::before { border-radius: 12px 0 0 12px; }
 .half.last { padding-right: 14px; } .half.last::before { left: -1px; border-radius: 0 12px 12px 0; } .half.first.last::before { left: 0; border-radius: 12px; }
-.plate { position: relative; flex: 0 0 108px; min-width: 0; color: #fff; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; line-height: 1.4; }
-.plate b { font-size: 14px; overflow-wrap: anywhere; line-height: 1.2; } .plate > span { color: #aab8cc; } .plate .lamps { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; color: #dce6f2; }
+.plate { position: relative; flex: 0 0 var(--plate, 108px); min-width: 0; color: #fff; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; line-height: 1.4; }
+.plate b { font-size: 14px; overflow-wrap: anywhere; line-height: 1.2; } .short .plate b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .plate > span { color: #aab8cc; } .plate .lamps { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; color: #dce6f2; }
 .plate i { width: 8px; height: 6px; border-radius: 1px; display: inline-block; margin-right: 7px; }
+.plate .by-hand { color: var(--menu-gold); font-weight: 600; }
+/* A switch added by hand has fewer ports, so what can't be shown is said beside it. */
+.front-row { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; } .front-row > .front { flex: 999 1 560px; min-width: 0; } .cant-ask { flex: 1 1 250px; padding: 0 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.legend i.bar.dashes { background: repeating-linear-gradient(90deg, #9dbdf6 0 7px, transparent 7px 11px); }
 .blk { position: relative; flex: none; width: calc(var(--cols) * var(--one)); }
 .blk svg { display: block; width: 100%; overflow: visible; }
 .num { fill: #c4cedc; font-size: 10.5px; font-weight: 600; text-anchor: middle; }
@@ -48,13 +52,16 @@
 .hit button { position: relative; border: 0; background: none; padding: 0; border-radius: 4px; min-width: 0; } .hit button::before { content: ""; position: absolute; inset: -14px 0 -3px; }
 .hit button:hover { background: rgba(74, 134, 238, .22); }
 .hit button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--navy), 0 0 0 2px #fff; }
-.switch-card { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; text-align: left; font-size: 13.5px; }
+.switch-card { color: var(--text); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; text-align: left; font-size: 13.5px; }
 .switch-card:hover { border-color: var(--field); } .switch-card b { font-size: 15px; font-weight: 600; } .small-front { display: block; width: 100%; }
 
 /* ---- what's plugged in */
 .ports td, .ports th { vertical-align: middle; } .ports tbody tr.on > * { background: var(--pick); } .ports .open-here { display: none; }
 .no { min-width: 34px; min-height: 28px; border-radius: 5px; border: 1px solid var(--field); background: #fff; font-weight: 600; padding: 0 6px; }
 .no[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #fff; }
+.no.filled { border-style: dashed; border-color: var(--muted); }
+.port-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; } .port-column > :last-child { flex: 1; } .form .two.uneven { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.form-line { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 13.5px; } .form-line select { min-height: 42px; border: 1px solid var(--field); border-radius: 8px; padding: 0 10px; background: #fff; font-weight: 400; }
 .also { margin: 0; padding: 12px 16px; border-top: 1px solid var(--hair); font-size: 13.5px; }
 .port-box, .map-side, .find-side { display: flex; flex-direction: column; gap: 14px; }
 .port-box h2, .map-side h2, .find-side h2, .found-here h2 { font-size: 20px; line-height: 1.3; margin: 0; } .map-side h3, .traffic h3 { margin: 0; font-size: 14px; font-weight: 600; }
@@ -105,7 +112,7 @@ button.text.danger { color: #a82722; margin-left: auto; }
 .lost-list { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 0 16px 16px; font-size: 13.5px; }
 
 /* Too narrow for one row of 48: each half gets a line of its own. */
-@media (max-width: 1240px) { .front { flex-direction: column; gap: 14px; } .half { --one: min(38px, calc((100cqw - 200px) / (var(--own) + 2.3))); padding: var(--pad) 14px 0; align-self: flex-start; } .half::before, .half.first::before, .half.last::before { left: 0; border-radius: 12px; } }
+@media (max-width: 1240px) { .front { flex-direction: column; gap: 14px; } .half { --one: min(var(--most), calc((100cqw - 92px - var(--plate, 108px)) / (var(--own) + 2.3))); padding: var(--pad) 14px 0; align-self: flex-start; } .half::before, .half.first::before, .half.last::before { left: 0; border-radius: 12px; } }
 @media (max-width: 760px) {
   .front { margin: 0 10px; } .half, .half.first, .half.last { --pad: 10px; --one: min(44px, calc((100cqw - 26px) / var(--own))); gap: 8px; padding: var(--pad) 8px 0; } .plate, .ends, .legend .end { display: none; }
   .num { font-size: 12.5px; } .tag-on text { font-size: 11.5px; } .switch-figs { gap: 6px 14px; }

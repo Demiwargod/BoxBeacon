@@ -117,11 +117,11 @@ def test_hosts_and_the_checks_that_look_at_a_container():
     (one,) = hosts_view(rows("ok"), {"agent:docker1": {"containers": SENT}, "agent:gone": {"containers": SENT}})
     assert (one["name"], one["address"], one["os"]) == ("Docker01", "192.168.66.40", "Debian 13")
     assert {c["name"]: [x["name"] for x in c["checks"]] for c in one["containers"]} == {"adguard": ["AdGuard web page"], "backup": [], "cameras": ["Camera hub"], "photos": []}
-    assert counts([one]) == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit"}
+    assert counts([one]) == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit", "machines": [{"id": "agent:docker1", "name": "Docker01", "bad": 2, "worst": "crit"}]}
     # When the machine stops answering, nobody knows how its containers are.
     (gone,) = hosts_view(rows("down"), {"agent:docker1": {"containers": SENT}})
     assert {c["words"] for c in gone["containers"]} == {"Not known"} and counts([gone])["bad"] == 0
-    assert hosts_view(rows("ok"), {}) == [] and counts([]) == {"hosts": 0, "all": 0, "bad": 0, "worst": ""}
+    assert hosts_view(rows("ok"), {}) == [] and counts([]) == {"hosts": 0, "all": 0, "bad": 0, "worst": "", "machines": []}
 
 
 def test_a_containers_id():
@@ -156,7 +156,7 @@ def test_the_containers_page_and_the_menu(client, auth, docker_host):
     (host,) = client.get("/api/containers", headers=auth).json()["hosts"]
     assert host["id"] == "agent:docker1" and [c["stage"] for c in host["containers"]] == ["ok", "offline", "crit", "warn"]
     state = client.get("/api/state", headers=auth).json()
-    assert state["menu"]["containers"] == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit"}
+    assert state["menu"]["containers"] == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit", "machines": [{"id": "agent:docker1", "name": "Docker01", "bad": 2, "worst": "crit"}]}
     shown = {d["id"]: d for d in state["devices"]}
     assert shown["agent:docker1"]["containers"] == 4 and shown["watched:added:guard"]["containers"] is None
     assert not [d for d in shown if is_container(d)], "a container isn't a device, so it never counts towards how many there are"

@@ -15,6 +15,9 @@ What it does:
     POST   /api/switches                add a switch that can't be asked
     PUT    /api/switches/{id}           change what was said about it, or what you call any switch
     DELETE /api/switches/{id}           stop watching a switch
+    POST   /api/switches/{id}/ports     {"name", "port"}: say what's plugged into it. "port" can be empty
+    PUT    /api/switches/{id}/ports     {"thing", "port"}: which port something on it is in
+    DELETE /api/switches/{id}/ports/{name id}   take away a name someone put on a port
     PUT    /api/joins/{id}              {"to", "port"}: what something is plugged into. An empty "to" works it out again
     POST   /api/joins/fine              {"switch", "port"}: there's no hidden switch on this port
 
@@ -194,6 +197,59 @@ def routes(settings: Settings, network: Network, finder: SwitchFinder, watch_cha
             raise HTTPException(404, "That switch isn't on the list any more.")
         await watch_changed()
         forget_device(switch_id)
+        network.changed()
+        return {"ok": True}
+
+    # ------------------------------------------------------------ what's in each port
+    def a_switch(switch_id: str) -> dict:
+        """A switch as the Switches page has it now."""
+        row = next((r for r in network.switches_view()["switches"] if r["id"] == switch_id), None)
+        if row is None:
+            raise HTTPException(404, "That switch isn't on the list any more.")
+        return row
+
+    @api.post("/api/switches/{switch_id}/ports")
+    async def put_on_switch(switch_id: str, request: Request):
+        """Say what's plugged into a switch. A name Box Beacon knows moves that device there. Any other is kept as a name."""
+        body = await body_of(request)
+        a_switch(switch_id)
+        name, port = " ".join(str(body.get("name") or "").split()), str(body.get("port") or "")
+        try:
+            known = network.called(name) if name else ""
+            if known and known != switch_id:
+                join(known, switch_id, port)
+            else:
+                settings.name_on_port(name, switch_id, port)
+        except ValueError as why:
+            raise HTTPException(400, str(why))
+        network.changed()
+        return {"known": bool(known)}
+
+    @api.put("/api/switches/{switch_id}/ports")
+    async def move_on_switch(switch_id: str, request: Request):
+        """Say which port something on a switch is in, or that nobody knows."""
+        body, row = await body_of(request), a_switch(switch_id)
+        thing, port = str(body.get("thing") or ""), str(body.get("port") or "")
+        try:
+            if thing.startswith("n-"):
+                if not settings.move_named(thing, port):
+                    raise HTTPException(404, "That name isn't there any more.")
+            elif thing and thing == row["where"]["to"]:
+                settings.set_way_out(switch_id, port)
+            elif thing not in things_now():
+                raise HTTPException(404, "That isn't on the network any more.")
+            else:
+                join(thing, switch_id, port)
+        except ValueError as why:
+            raise HTTPException(400, str(why))
+        network.changed()
+        return {"ok": True}
+
+    @api.delete("/api/switches/{switch_id}/ports/{name_id}")
+    async def take_name_away(switch_id: str, name_id: str):
+        """Take away a name someone put on a port."""
+        if not settings.move_named(name_id, None):
+            raise HTTPException(404, "That name isn't there any more.")
         network.changed()
         return {"ok": True}
 

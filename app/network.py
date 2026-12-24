@@ -33,6 +33,7 @@ from .containers import container_id, is_container
 from .device_types import address_of, area_of, on_your_network, short_name
 from .joins import INTERNET, Joined, Thing, hidden_id, work_out
 from .models import Check, Device, Status, natural_key
+from .placing import fill_in, free_ports, ports_of_told, put_names_on
 from .scan import about, made_up, maker_of, real_name, same_box, tidy_mac, without_tail
 from .switch_ports import by_number
 from .web_layout import lay_out
@@ -287,17 +288,41 @@ class Network:
             found.setdefault(own.own_port, []).insert(0, own.to)
         out = {}
         for port, ones in found.items():
-            first, behind = ones[0], 0 if own and ones[0] == own.to else len(self.devices_behind(ones[0], joined))
-            fact = facts.get(first, {})
             if len(ones) > 1:
                 out[port] = {"id": "", "name": f"{len(ones)} devices", "tag": str(len(ones)), "address": "", "behind": 0, "names": [facts[i]["name"] for i in ones][:12], "stage": "ok"}
-                continue
-            under = [i for i in joined.inside().get(first, []) if not is_container(i)]
-            out[port] = {"id": first, "name": fact.get("name", ""), "tag": fact.get("tag") or cable_tag(fact.get("name", "")), "address": fact.get("address", ""),
-                         "mac": fact.get("mac") or next(iter(sorted(self._macs(first))), ""), "behind": behind, "names": [facts[i]["name"] for i in under if i in facts][:12],
-                         "device": fact.get("device", ""), "model": fact.get("model", ""), "stage": fact.get("stage", "ok"), "type": fact.get("type", ""),
-                         "how": joined.joins[first].how if first in joined.joins else "", "way_out": bool(own and first == own.to), "link": joined.joins[first].link if first in joined.joins else ""}
+            else:
+                out[port] = self._on_port(ones[0], joined, facts, bool(own) and ones[0] == own.to)
         return out
+
+    def _on_port(self, one: str, joined: Joined, facts: dict, way_out: bool = False) -> dict:
+        """What to say about one thing that's plugged into a switch. `way_out` is what the switch itself is plugged into."""
+        fact, join = facts.get(one, {}), joined.joins.get(one)
+        under = [i for i in joined.inside().get(one, []) if not is_container(i)]
+        return {"id": one, "name": fact.get("name", ""), "tag": fact.get("tag") or cable_tag(fact.get("name", "")), "address": fact.get("address", ""),
+                "mac": fact.get("mac") or next(iter(sorted(self._macs(one))), ""), "behind": 0 if way_out else len(self.devices_behind(one, joined)), "names": [facts[i]["name"] for i in under if i in facts][:12],
+                "device": fact.get("device", ""), "model": fact.get("model", ""), "stage": fact.get("stage", "ok"), "type": fact.get("type", ""),
+                "how": join.how if join else "", "way_out": way_out, "link": join.link if join else ""}
+
+    def _place(self, one: str, row: dict, joined: Joined, facts: dict) -> None:
+        """Put everything on a switch into a port: where it's known to be, or else in the next free one. See app/placing.py."""
+        told, own, switches = row["kind"] == "told", joined.joins.get(one), self.settings.values["switches"]
+        numbers, on = {p["number"] for p in row["ports"]}, row["on"]
+        for port in set(on) - numbers:  # someone gave a port it hasn't got, or it used to have more
+            del on[port]
+        loose = [self._on_port(i, joined, facts) for i in joined.inside().get(one, []) if joined.joins[i].port not in numbers and joined.joins[i].link != "inside" and i in facts]
+        last = None
+        if told and own and not own.own_port:
+            place = switches["way_out"].get(one, "")
+            up = self._on_port(own.to, joined, facts, True)
+            if place in numbers and place not in on:
+                on[place] = {**up, "how": "told"}
+            else:
+                last = up
+        loose += put_names_on(on, [n for n in switches["named"] if n["on"] == one], numbers, cable_tag)
+        row["spare"] = fill_in(on, loose, free_ports(row["ports"], on, told), last)
+        for port in row["ports"]:
+            if told:
+                port["up"] = port["number"] in on
 
     @staticmethod
     def devices_behind(one: str, joined: Joined) -> list[str]:
@@ -328,16 +353,31 @@ class Network:
             elif one in fronts:  # UniFi looks after this one, and says which ports are in use
                 blank = {"unit": 1, "vlan": 0, "tagged": [], "called": "", "errors": 0, "bad": False, "since": None, "down": None, "back": None}
                 ports = {p["number"] for p in fronts[one]}
-                loose = [facts[i]["name"] for i in joined.inside().get(one, []) if joined.joins[i].port not in ports and i in facts]
-                row.update(version=self.store.devices[one].info.get("Firmware", "") if one in self.store.devices else "", has_list=not loose, loose=sorted(loose)[:60], ports=[{**blank, **p} for p in fronts[one]],
+                loose = any(joined.joins[i].port not in ports and i in facts for i in joined.inside().get(one, []))
+                row.update(version=self.store.devices[one].info.get("Firmware", "") if one in self.store.devices else "", has_list=not loose, ports=[{**blank, **p} for p in fronts[one]],
                            on=self.on_ports(one, joined, facts), up_for=None, at=None, gauges={g.label: g.value for g in self.store.devices[one].gauges} if one in self.store.devices else {})
             if one in told:
                 row["told"] = told[one]
+                row.update(version="", has_list=True, ports=ports_of_told(told[one]["ports"], told[one]["uplinks"]), on=self.on_ports(one, joined, facts), up_for=None, at=None, gauges={})
+            if row.get("ports"):
+                self._place(one, row, joined, facts)
             rows.append(row)
         rows.sort(key=lambda r: (r["id"] != joined.centre, r["kind"] != "asked", -len(r.get("ports", [])), r["name"].casefold()))
         hidden = [{"id": one, "where": self.where(one, joined, facts), "behind": len(self.devices_behind(one, joined)),
                    "names": [facts[i]["name"] for i in self.devices_behind(one, joined) if i in facts][:12]} for one in joined.hidden]
-        return {"switches": rows, "hidden": hidden, "names_from": self._names_from()}
+        return {"switches": rows, "hidden": hidden, "names_from": self._names_from(), "known": self._names(things, facts)}
+
+    @staticmethod
+    def _names(things: dict[str, Thing], facts: dict[str, dict]) -> list[str]:
+        """The names a person could choose from when they say what's in a port: everything watched, and whatever has a name of its own."""
+        named = {facts[t.id]["name"] for t in things.values() if t.kind in ("device", "switch", "wifi", "gateway") and (t.watched or facts[t.id].get("real_name"))}
+        return sorted(named, key=natural_key)[:500]
+
+    def called(self, name: str) -> str:
+        """The id of the one thing with this name, or "" when there isn't one or there are several."""
+        _, things, facts = self.picture()
+        same = [i for i in things if facts[i]["name"].casefold() == name.casefold() and things[i].kind not in ("outside", "container")]
+        return same[0] if len(same) == 1 else ""
 
     def _names_from(self) -> str:
         """Where the names on the page come from, in words."""

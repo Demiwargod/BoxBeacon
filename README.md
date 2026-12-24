@@ -392,11 +392,14 @@ The [wall screen](#wall-screen) has the same layout.
 
 **An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem. Under **IoT**, things of the same sort that are all fine share one line, which you press to open. An admin can stop watching a whole group from there.
 
-**A device's page** opens when you press it anywhere. It has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone. Some devices have tabs under their name:
+**The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
 
-- **Connected devices**, on a switch, access point or anything else with something behind it: what's connected, with its port, address, hardware address and speed. Press one with more behind it to go on from there.
-- **Containers**, on a machine with Docker.
-- **Running on it**, for virtual machines and programs you watch by themselves, such as a web page.
+**A device's page** has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. Its address can be bookmarked or sent to someone. The page also has:
+
+- **What's connected to it**, for an access point, a firewall or anything else with something behind it: each device with its address, hardware address and who made it. Press one with more behind it to go on from there.
+- **Containers**, on a machine with Docker. They're also under **Software → Containers**, for each machine.
+- **What's running on it**, for virtual machines and programs you watch by themselves, such as a web page.
+- **Its ports**, for a switch. See [The Map and your switches](#the-map-and-your-switches).
 
 ### What an event means
 
@@ -470,7 +473,7 @@ Device types and short names are part of the free edition.
 
 Alerts use the map too: when a switch fails you get one email that lists what went with it, not one for each.
 
-**Network → Switches** shows the front of each switch, with a cable in every port that's in use and a label saying what's on the end.
+**Network → Switches** has every switch, and each has a page of its own: a picture of its front, with a cable in every port that's in use and a label saying what's on the end.
 
 ![A switch's front with a labelled cable in each port, what's plugged in, and one port in detail](docs/switches.png)
 
@@ -478,6 +481,13 @@ Alerts use the map too: when a switch fails you get one email that lists what we
 - **An amber cable** means the port is getting errors: more than 100 in a day, and still happening. It's nearly always the cable.
 - **Down** is what comes down to the device, and **up** is what it sends.
 - **Find what's plugged in** searches the ports of every switch.
+- **Add something to this switch** is for anything Box Beacon can't see, or has in the wrong place. Start typing to choose a device it knows, which moves there, or type any name you like. Give the port and it's drawn in that port.
+
+**A switch that can't be asked** has the same page. Add it once in **Find switches → Add one by hand**, and what the switch above it sees goes on it by itself. It says **Manually added**, and has no speed, traffic or power, because there's nobody to ask.
+
+**A dashed cable** means nobody knows the port, so it's drawn in the next free one. Press it and choose the right port under **Which port is it in?** Anything else that was only filled in moves along to make room.
+
+![A switch added by hand, with dashed cables for the things whose port isn't known](docs/switch-by-hand.png)
 
 The Map and Switches are part of the free edition.
 

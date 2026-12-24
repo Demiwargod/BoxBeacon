@@ -23,17 +23,7 @@ from app.switch_finder import MODELS, STEPS, SwitchFinder
 from app.switch_ports import model_in, number_ports, percent, read_about, read_now, tidy_version, version_in
 from app.switches import SwitchBook
 
-from .pretend_switch import PretendSwitch, office_switch
-
-PRINTER, PHONE, SHED = "00:80:77:aa:bb:01", "80:5e:c0:aa:bb:02", "00:80:77:aa:bb:03"
-
-
-@pytest.fixture
-def switch():
-    """A pretend switch with a printer, a phone, and something in the shed."""
-    one = PretendSwitch(office_switch(plugged={PRINTER: 1, PHONE: 2, SHED: 8}))
-    yield one
-    one.close()
+from .pretend_switch import PHONE, PRINTER, SHED, office_switch
 
 
 def book_and_graphs():
@@ -337,34 +327,6 @@ def test_what_people_type_is_checked(tmp_path):
 
 
 # ------------------------------------------------------------------ the pages, through the web server
-@pytest.fixture
-def office(client, auth, switch):
-    """Box Beacon watching the pretend switch, with a printer behind it that has an agent."""
-    from app import main
-    main.settings.values["switches"]["watch"] = [{"id": "bccf4f000001", "host": "127.0.0.1", "name": "", "snmp": "looking-only"}]
-    one = SwitchCollector(main.settings.values["switches"]["watch"][0], main.book, main.cfg, Snmp(timeout=.5, tries=1, port=switch.port))
-
-    async def look():
-        """One look at the switch."""
-        try:
-            return await one.collect()
-        finally:
-            await one.close()
-    main.store.replace_source(one.source, asyncio.run(look()))
-    main.scan.macs["192.168.77.60"] = PRINTER
-    client.post("/api/agent/report", headers={"Authorization": f"Bearer {main.cfg['agents']['token']}"}, json={"id": "printserver", "name": "Print server", "type": "linux", "ip": "192.168.77.60", "metrics": {}, "disks": []})
-    main.network.changed()
-    yield main
-    client.delete("/api/devices/agent:printserver", headers=auth)
-    for told in list(main.settings.values["switches"]["told"]):
-        client.delete(f"/api/switches/told:{told['id']}", headers=auth)
-    client.delete("/api/switches/switch:bccf4f000001", headers=auth)
-    main.scan.macs.pop("192.168.77.60")
-    main.settings.values["switches"].update(watch=[], told=[], not_switches=[])
-    main.settings.values["behind"] = {"set": {}, "ports": {}}
-    main.network.changed()
-
-
 def test_the_switches_page_says_what_is_on_each_port(client, auth, office):
     view = client.get("/api/network/switches", headers=auth).json()
     row = next(s for s in view["switches"] if s["id"] == "switch:bccf4f000001")
