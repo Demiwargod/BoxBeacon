@@ -343,7 +343,9 @@ def from_scratch() -> None:
     check("a program changed on the way is refused", "isnottheprogramyourBoxBeaconmade" in "".join(said.split()), said)  # PowerShell starts a new line wherever it likes
     check("and nothing was put on", not left_behind(), left_behind())
     (SITE.folder / AGENT).write_bytes(SITE.this_one)
-    say(paste(add_this_machine(SITE)).strip().splitlines()[-1])
+    if SYSTEM == "linux":  # its code works for one download. A PC's or a Mac's works until the agent has joined, so the same line will do
+        line = add_this_machine(SITE)
+    say(paste(line).strip().splitlines()[-1])
     until(f"with the right one, {ours()} goes on and reports", lambda: SITE.is_on(ours()), 120)
     take_it_off()
 
