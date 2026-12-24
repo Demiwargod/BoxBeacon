@@ -72,6 +72,11 @@ def check_addresses(given) -> list[str]:
     return found
 
 
+def https_link(address: str, port: int | str) -> str:
+    """An https address the way people type it: numbers with colons in them get brackets, and 443 is the port nobody types."""
+    return f"https://{f'[{address}]' if ':' in address else address}{'' if int(port) == 443 else f':{port}'}"
+
+
 def _write_private(path: Path, data: bytes) -> None:
     """Write a file only Box Beacon can read: it holds a private key."""
     path.parent.mkdir(parents=True, exist_ok=True)

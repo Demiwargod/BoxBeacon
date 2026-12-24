@@ -248,12 +248,13 @@ def describe_browser(user_agent: str) -> str:
     return "Unknown screen"
 
 
-def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambda: []) -> FastAPI:
+def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambda: [], saw_name=lambda name: None) -> FastAPI:
     """The small web app behind the wall ports (plain and HTTPS serve the same app).
 
     `get_secret()` gives the current secret ("" when the wall screen is off);
     `get_view()` gives what to show, already trimmed by wall_view();
-    `get_frame_hosts()` gives the pages allowed to show it inside themselves.
+    `get_frame_hosts()` gives the pages allowed to show it inside themselves;
+    `saw_name(name)` is told what a screen called this machine, over https.
     """
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     api.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # a wall screen asks every 15 seconds, all day
@@ -273,6 +274,12 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
         """True when the wall screen is on and the address's secret part is right."""
         return secret_matches(secret, get_secret())
 
+    def saw(request: Request) -> None:
+        """Remember a screen that was let in, and the name it used."""
+        screens.saw(request.client.host, request.headers.get("user-agent", ""))
+        if request.url.scheme == "https":
+            saw_name((request.url.hostname or "").lower())
+
     @api.get("/wall/{secret}")
     async def without_slash(secret: str):
         """Add the last /, so the page's own files are found next to it."""
@@ -285,7 +292,7 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
         """The wall screen itself."""
         if not allowed(secret):
             return Response(status_code=404)
-        screens.saw(request.client.host, request.headers.get("user-agent", ""))
+        saw(request)
         return FileResponse(STATIC / "wall.html", media_type="text/html")
 
     @api.get("/wall/{secret}/state")
@@ -293,7 +300,7 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
         """Names, types and colours for the page, refreshed every few seconds."""
         if not allowed(secret):
             return Response(status_code=404)
-        screens.saw(request.client.host, request.headers.get("user-agent", ""))
+        saw(request)
         return JSONResponse(get_view())
 
     @api.get("/wall/{secret}/{name}")

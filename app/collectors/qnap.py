@@ -12,11 +12,17 @@ import asyncio
 import re
 import time
 
+import urllib3
 from qnapstats import QNAPStats
 
 from ..models import Check, Device, Status
 from ..thresholds import human_bytes, metric, number, started_at
 from .base import Collector
+
+
+# A NAS signs its own certificate, so it isn't checked unless "verify_ssl" says so. The library that asks the questions
+# would write a line about that for every one of them, all day, and hide the lines in the log that matter.
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 class QNAPCollector(Collector):

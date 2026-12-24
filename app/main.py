@@ -43,6 +43,7 @@ Endpoints:
   Wall screen (Settings → Wall screen; the screen itself uses its own port, see app/wall.py):
     GET    /api/wall                  what Settings → Wall screen shows
     PUT    /api/wall                  switch it on or off: {"enabled": true}
+    PUT    /api/wall/name             what screens call it: {"name": "wall.example.com"}, or "" to go by what they use
     PUT    /api/wall/frames           pages allowed to show it inside themselves: {"allowed": ["192.168.1.101:8123"]}
     POST   /api/wall/new-address      replace its secret address, cutting off every screen
 
@@ -141,8 +142,8 @@ from .internet import FINE, GONE, NOT_KNOWN, InternetRecord
 from .issues import STRANGER, Alert, Issues, Problem
 from .keys import OPEN_TO_KEYS, Keys
 from .lists import Lists
-from .local_tls import LocalCertificates
-from .own_certificate import OwnCertificate
+from .local_tls import LocalCertificates, https_link
+from .own_certificate import NameInUse, OwnCertificate
 from .mailer import GETS, Story, emails_for, letter, send as send_email
 from .messages import Channels
 from .network import Network, host_of
@@ -264,7 +265,7 @@ listener = AgentListener(secure, build_app(secure, take_pc_report),
 # port screens use on your network, which docker-compose.yml maps to it.
 screens = Screens()
 wall_app = build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload(), store.events(CHANGES_SHOWN)), screens,
-                          lambda: settings.values["wall"]["frame_from"])
+                          lambda: settings.values["wall"]["frame_from"], lambda name: notice(wall_name_in_use, name))
 wall_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
 # The same wall screen over HTTPS (8445 inside Docker), for pages opened at an https://
 # address, such as Home Assistant, which browsers won't let show a plain http:// page.
@@ -822,22 +823,46 @@ https_listener = PortListener(app, port=int(os.environ.get("BOXBEACON_HTTPS_LIST
                               name="https", env_hint="BOXBEACON_HTTPS_PORT")
 
 
+wall_name_in_use = NameInUse(lambda: settings.values["wall"]["seen_as"], lambda name: settings.notice_name("wall", name))
+dashboard_name_in_use = NameInUse(lambda: settings.values["https"]["seen_as"], lambda name: settings.notice_name("https", name))
+
+
+def notice(names: NameInUse, name: str) -> None:
+    """Somebody on this network opened the wall screen or the dashboard by this name, over https. Only a certificate of yours makes that worth keeping."""
+    if using_own_certificate() and own_certificate.covers(name):
+        names.saw(name)
+
+
+def came_from_outside(request: Request) -> bool:
+    """True when a request came through Cloudflare. The name it used isn't one on this network."""
+    return any(name.lower().startswith("cf-") for name in request.headers)
+
+
 def using_own_certificate() -> bool:
     """True when somebody's own certificate is the one to use. Once it has been, it stays that way even if its files go missing."""
     return own_certificate.given() or settings.values["https"]["own"]
 
 
-def https_ports() -> list[str]:
-    """The ports, as people type them, that answer over https now: the dashboard's first, then the wall screen's."""
-    on = settings.values["https"]["enabled"]
-    return ([os.environ.get("BOXBEACON_HTTPS_PORT") or "8444"] if on else []) + (
-        [os.environ.get("BOXBEACON_WALL_HTTPS_PORT") or "8445"] if settings.values["wall"]["enabled"] and (on or using_own_certificate()) else [])
+def my_certificate() -> list[dict]:
+    """The certificate Box Beacon shows, as one line for the Certificates page. Nothing while no https address is wanted."""
+    dashboard, wall = settings.values["https"]["enabled"], settings.values["wall"]["enabled"]
+    if not dashboard and not (wall and using_own_certificate()):
+        return []
+    listening = https_listener if dashboard else wall_https_listener
+    port = int(os.environ.get("BOXBEACON_HTTPS_PORT") or 8444) if dashboard else int(os.environ.get("BOXBEACON_WALL_HTTPS_PORT") or 8445)
+    name = (settings.https_address() if dashboard else "") or settings.wall_name() or settings.https_address()
+    mine = {"name": "Box Beacon", "port": port, "at": ("127.0.0.1", listening.port)}
+    if using_own_certificate():
+        # The file it came from says more than one of the names it's for, and is the same on the day it can't be read.
+        any_name = next((n.replace("*", "beacon", 1) for n in own_certificate.names), "")
+        broken = {} if listening.running else {"problem": own_certificate.problem or listening.problem}
+        return [{**mine, "host": name or any_name, "where": str(own_certificate.cert_file), **{k: v for k, v in broken.items() if v}}]
+    return [{**mine, "host": name}] if name else []
 
 
 def watched_over_https() -> list[dict]:
     """The https addresses Box Beacon already uses, so their certificates are checked without being added."""
-    addresses = [("Box Beacon", f"https://{settings.https_address()}:{port}") for port in https_ports()[:1] if settings.https_address()]
-    addresses += [(entry["name"], entry["url"]) for _, entry in settings.connection_entries()]
+    addresses = [(entry["name"], entry["url"]) for _, entry in settings.connection_entries()]
     addresses += [(q["name"], f"https://{q['host']}:{q['port']}") for q in settings.values["qnap"]["devices"] if q["ssl"]]
     from_file = [*(cfg.get("unifi") or []), *(cfg.get("homeassistant") or []), *((cfg.get("ping") or {}).get("targets") or [])]
     addresses += [(str(e.get("name") or e["url"]), str(e["url"])) for e in from_file if e.get("url")]
@@ -846,7 +871,7 @@ def watched_over_https() -> list[dict]:
         parts = urlsplit(address)
         if parts.scheme == "https" and parts.hostname:
             found.append({"name": name, "host": parts.hostname, "port": parts.port or 443})
-    return found
+    return my_certificate() + found
 
 
 site_certificates = Certificates(lambda: settings.values["certificates"], watched_over_https)
@@ -861,6 +886,12 @@ def apply_entra() -> None:
     entra = (EntraSignIn(saved["tenant"], saved["client_id"], saved["secret"], saved["allowed"])
              if settings.entra_ready() else None)
     sessions.close_all()
+
+
+def local_names() -> list[str]:
+    """What the certificate Box Beacon makes has to be for: the addresses typed in Settings, and the wall screen's name if it has one."""
+    addresses, wall = settings.values["https"]["addresses"], settings.values["wall"]["name"]
+    return addresses + ([wall] if wall and wall not in addresses else [])
 
 
 async def start_https() -> None:
@@ -878,10 +909,12 @@ async def start_https() -> None:
         settings.certificate_covers, problem = own_certificate.covers, own_certificate.problem
         if tls:
             settings.set_own_certificate(True)
+            print(f"[https] certificate: {own_certificate.describe()}")
     elif https["enabled"] and https["addresses"]:
         settings.certificate_covers = lambda address: True
         try:
-            tls = await asyncio.to_thread(certificates.context, https["addresses"])
+            tls = await asyncio.to_thread(certificates.context, local_names())
+            print(f"[https] certificate: made by Box Beacon, for {', '.join(local_names())}")
         except (OSError, ValueError) as why:
             problem = f"The certificate couldn't be made ({why}). Check the data folder can be written."
     if https["enabled"] and tls:
@@ -890,6 +923,8 @@ async def start_https() -> None:
         await https_listener.stop()
         https_listener.problem = ""
     https_listener.problem = https_listener.problem or problem
+    for site in my_certificate():
+        site_certificates.forget(site.get("where") or f"{site['host']}:{site['port']}")
     apply_entra()
     await start_wall(tls)
 
@@ -922,7 +957,7 @@ async def https_watch() -> None:
         await asyncio.sleep(3600)
         try:
             https = settings.values["https"]
-            if await asyncio.to_thread(new_certificate_is_ready) if using_own_certificate() else https["enabled"] and certificates.needs_new(https["addresses"]):
+            if await asyncio.to_thread(new_certificate_is_ready) if using_own_certificate() else https["enabled"] and certificates.needs_new(local_names()):
                 await start_https()
             if listener.running and secure.certificate_due():
                 await listener.start()
@@ -1434,6 +1469,8 @@ def areas_view(rows: list[tuple], now: float) -> list[dict]:
 @app.get("/api/state")
 async def state(request: Request):
     """Everything the dashboard shows, and who is signed in."""
+    if request.url.scheme == "https" and not came_from_outside(request):
+        notice(dashboard_name_in_use, (request.url.hostname or "").lower())
     return {**state_payload(), "user": getattr(request.state, "user", None)}
 
 
@@ -1569,10 +1606,11 @@ class OfficeFacts:
         """The wall screen's address, or "" when it's off or nobody has said which address this machine has."""
         if not settings.values["wall"]["enabled"]:
             return ""
-        if settings.https_address() and (settings.values["https"]["enabled"] or using_own_certificate()):
-            return f"https://{settings.https_address()}:{os.environ.get('BOXBEACON_WALL_HTTPS_PORT') or 8445}/wall/{settings.wall_secret()}/"
+        name = settings.wall_name()
+        if wall_https_listener.running and (name or settings.https_address()):
+            return f"{https_link(name or settings.https_address(), os.environ.get('BOXBEACON_WALL_HTTPS_PORT') or 8445)}/wall/{settings.wall_secret()}/"
         here = urlsplit(settings.link()).hostname or ""
-        host = secure.address_parts()[0] or (here if on_your_network(here) else "")
+        host = name or secure.address_parts()[0] or (here if on_your_network(here) else "")
         return f"http://{host}:{os.environ.get('BOXBEACON_WALL_PORT') or 8082}/wall/{settings.wall_secret()}/" if host else ""
 
     @staticmethod
@@ -2211,14 +2249,20 @@ def own_certificate_view() -> dict | None:
 
 
 def good_addresses(request: Request) -> list[str]:
-    """The names and addresses the certificate is good for, starting with the one this browser is using now.
+    """The names and addresses for the dashboard that the certificate is good for, starting with the one this browser is using now.
 
     One that came through Cloudflare is left out: it isn't a name on this network.
     """
     here = (request.url.hostname or "").lower()
-    came_from_outside = any(name.lower().startswith("cf-") for name in request.headers)
-    first = [here] if using_own_certificate() and not came_from_outside and own_certificate.covers(here) else []
-    return first + [a for a in settings.values["https"]["addresses"] if settings.certificate_covers(a) and a not in first]
+    first = [here] if using_own_certificate() and not came_from_outside(request) and own_certificate.covers(here) else []
+    known = [*settings.values["https"]["addresses"], settings.values["https"]["seen_as"]]
+    return first + [a for a in dict.fromkeys(known) if a and settings.certificate_covers(a) and a not in first]
+
+
+def dashboard_links(request: Request | None) -> list[str]:
+    """Where the dashboard opens over https. The wall screen's name is left out, unless it's the only one there is."""
+    good = good_addresses(request) if request else settings.values["https"]["addresses"]
+    return [https_link(a, os.environ.get("BOXBEACON_HTTPS_PORT") or 8444) for a in ([a for a in good if a != settings.wall_name()] or good)]
 
 
 def wall_settings_view(request: Request) -> dict:
@@ -2231,6 +2275,7 @@ def wall_settings_view(request: Request) -> dict:
             "https_problem": wall_https_listener.problem if on and https_on else "",
             "https_addresses": good_addresses(request), "own": own_certificate_view(),
             "path": f"/wall/{settings.wall_secret()}/" if on else "",
+            "name": settings.values["wall"]["name"], "seen_as": settings.values["wall"]["seen_as"], "use": settings.wall_name(),
             "frame_from": settings.values["wall"]["frame_from"],
             "home_assistant": home_assistant_host(),
             "screens": screens.recent() if on else []}
@@ -2251,6 +2296,21 @@ async def switch_wall(request: Request):
     await start_https()  # opens or closes both wall screen ports
     if not body["enabled"]:
         screens.clear()
+    return wall_settings_view(request)
+
+
+@app.put("/api/wall/name")
+async def name_wall(request: Request):
+    """Say what screens call the wall screen, or leave it to Box Beacon to notice."""
+    body = await json_object(request)
+    if using_own_certificate() and not own_certificate.names:
+        raise HTTPException(400, own_certificate.problem)
+    try:
+        settings.set_wall_name(body.get("name"))
+    except ValueError as problem:
+        raise HTTPException(400, str(problem)) from None
+    if not using_own_certificate():
+        await start_https()  # the certificate Box Beacon makes has to be for this name too
     return wall_settings_view(request)
 
 
@@ -2278,18 +2338,17 @@ def signin_view(request: Request | None = None) -> dict:
     """What Settings → Sign-in on site shows. The client secret is never sent back, only whether it's saved."""
     https, saved = settings.values["https"], settings.values["entra"]
     port = int(os.environ.get("BOXBEACON_HTTPS_PORT") or 8444)
-    suffix = "" if port == 443 else f":{port}"
     return {
         "https": {"enabled": https["enabled"], "addresses": https["addresses"], "port": port,
                   "running": https_listener.running, "problem": https_listener.problem if https["enabled"] else "",
-                  "links": [f"https://{a if ':' not in a else '[' + a + ']'}{suffix}/" for a in (good_addresses(request) if request else https["addresses"])],
-                  "own": own_certificate_view(), "not_covered": [a for a in https["addresses"] if not settings.certificate_covers(a)],
+                  "links": [f"{link}/" for link in dashboard_links(request)],
+                  "own": own_certificate_view(), "wall_name": settings.wall_name(), "not_covered": [a for a in https["addresses"] if not settings.certificate_covers(a)],
                   "fingerprint": certificates.ca_fingerprint() if https["enabled"] else "",
                   "expires": own_certificate.expires if using_own_certificate() else certificates.expires() if https["enabled"] else None},
         "entra": {"enabled": saved["enabled"], "ready": settings.entra_ready(), "tenant": saved["tenant"],
                   "client_id": saved["client_id"], "secret_set": bool(saved["secret"]), "allowed": saved["allowed"],
-                  "redirects": [f"https://{a if ':' not in a else '[' + a + ']'}{suffix}/auth/entra/callback"
-                                for a in https["addresses"]]},
+                  "redirects": [f"{link}/auth/entra/callback" for link in
+                                (dashboard_links(request) if using_own_certificate() else [https_link(a, port) for a in https["addresses"]])]},
         "you": getattr(request.state, "user", None) if request else None,
     }
 

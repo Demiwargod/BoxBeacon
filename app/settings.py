@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 
 from .files import read_json, write_private
 from .mailer import EMAIL, GETS, HOST, MAX_RECIPIENTS
+from .local_tls import check_addresses, https_link
 from .wall import check_frame_hosts
 
 # If the updater has not been in touch for this long, the Settings window
@@ -65,11 +66,12 @@ DEFAULTS = {
     # Settings → Device types: a type chosen for a device (device id -> type), your own rules, short names, and which
     # model a 3D printer is, where a person has chosen it from the list. "looked_again" is rename_old_types()'s note to itself.
     "device_types": {"assign": {}, "rules": [], "short": {}, "model": {}, "looked_again": False},
-    # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py).
-    "wall": {"enabled": False, "secret": "", "frame_from": []},
+    # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py). "name" is what screens
+    # call it, if a person typed one, and "seen_as" the name that was noticed. "https" has a "seen_as" for the dashboard.
+    "wall": {"enabled": False, "secret": "", "frame_from": [], "name": "", "seen_as": ""},
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
     # "own" is true once somebody's own certificate has been used (app/own_certificate.py): from then on it's the only one.
-    "https": {"enabled": False, "addresses": [], "own": False},
+    "https": {"enabled": False, "addresses": [], "own": False, "seen_as": ""},
     "entra": {"enabled": False, "tenant": "", "client_id": "", "secret": "", "allowed": []},
     # Settings → History (app/history.py): days of every reading, the most space, then one average a day.
     "history": {"days": 30, "max_gb": 30, "daily": True, "daily_days": 365, "event_days": 365},
@@ -456,6 +458,26 @@ class Settings:
         self.save()
         return tidy
 
+    def set_wall_name(self, name) -> None:
+        """Save the name screens use for the wall screen, or "" to go by the one they're seen using."""
+        name = str(name or "").strip()
+        if name:
+            name = check_addresses(name)[0]
+            if not self.certificate_covers(name):
+                raise ValueError(f"Your certificate isn't for {name}, so screens would show a warning. Use a name it covers.")
+        self.values["wall"]["name"] = name
+        self.save()
+
+    def notice_name(self, of: str, name: str) -> None:
+        """Keep the name that screens ("wall") or people ("https") were seen using."""
+        self.values[of]["seen_as"] = name
+        self.save()
+
+    def wall_name(self) -> str:
+        """The wall screen's own name: the one a person typed, or the one screens use. "" when there's neither."""
+        wall = self.values["wall"]
+        return next((name for name in (wall["name"], wall["seen_as"]) if name and self.certificate_covers(name)), "")
+
     def wall_secret(self) -> str:
         """The secret part of the wall screen's address, or "" while the wall screen is off."""
         wall = self.values["wall"]
@@ -464,8 +486,6 @@ class Settings:
     # ------------------------------------------------------------ sign-in on site
     def set_https(self, on: bool, addresses) -> None:
         """Switch the local HTTPS address on or off, for the addresses people type to reach Box Beacon."""
-        from .local_tls import check_addresses
-
         https = self.values["https"]
         if on or addresses:
             https["addresses"] = check_addresses(addresses if addresses is not None else https["addresses"])
@@ -473,13 +493,20 @@ class Settings:
         self.save()
 
     def https_address(self) -> str:
-        """The first address people use that the certificate is good for, or "" when there isn't one."""
-        return next((a for a in self.values["https"]["addresses"] if self.certificate_covers(a)), "")
+        """The first name or address for the dashboard that the certificate is good for, or "" when there isn't one.
+
+        The wall screen's name leads to the same machine, but nobody should be sent to the dashboard by it.
+        """
+        https = self.values["https"]
+        good = [a for a in [*https["addresses"], https["seen_as"]] if a and self.certificate_covers(a)]
+        return next((a for a in good if a != self.wall_name()), good[0] if good else "")
 
     def set_own_certificate(self, used: bool) -> None:
         """Remember that somebody's own certificate is the one to use, or that they've gone back to Box Beacon's."""
         if self.values["https"]["own"] != used:
             self.values["https"]["own"] = used
+            if not used:  # the names that were noticed belonged to that certificate
+                self.values["https"]["seen_as"] = self.values["wall"]["seen_as"] = ""
             self.save()
 
     def set_entra(self, on: bool, tenant: str, client_id: str, secret: str = "", allowed=None) -> None:
@@ -619,7 +646,7 @@ class Settings:
     def link(self) -> str:
         """The address of this Box Beacon, for messages to point to. Without one saved, its local https address if that's on."""
         on = self.values["https"]["enabled"] and self.https_address()
-        return self.values["alerts"]["link"] or (f"https://{on}:{os.environ.get('BOXBEACON_HTTPS_PORT') or 8444}" if on else "")
+        return self.values["alerts"]["link"] or (https_link(on, os.environ.get("BOXBEACON_HTTPS_PORT") or 8444) if on else "")
 
     def set_alerts(self, given: dict) -> None:
         """Save when to tell people, and the address messages point to. Anything left out stays as it is."""
@@ -1230,6 +1257,7 @@ class Settings:
             lines.append("Everything is sorted automatically.")
         lines += ["", "## Wall screen", "",
                   f"- Wall screen: **{'on' if self.values['wall']['enabled'] else 'off'}**",
+                  f"- Its name: {cell(self.values['wall']['name'] or 'the one screens use')}",
                   f"- Pages allowed to show the wall screen: {cell(', '.join(self.values['wall']['frame_from']) or 'none')}",
                   "- Its secret address is not in this file: after a rebuild, switch it on and use the new address."]
         https, entra = self.values["https"], self.values["entra"]
