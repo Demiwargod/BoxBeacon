@@ -882,18 +882,18 @@ let wall = null; // the latest answer from /api/wall
  */
 function wallAddress() {
   const host = location.hostname;
-  const local = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /\.(local|lan|internal)$/.test(host)
+  const local = !!wall.use || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || /\.(local|lan|internal)$/.test(host)
     || (!host.includes(".") && host !== "localhost");
-  const shownHost = local ? host : "BOX-BEACON-ADDRESS";
+  const shownHost = wall.use || (local ? host : "BOX-BEACON-ADDRESS");
   // The HTTPS address must use a name or IP address in Box Beacon's certificate.
-  const secureHost = wall.https_addresses.includes(host) ? host : (wall.https_addresses[0] || (wall.own ? "" : shownHost));
+  const secureHost = wall.use || (wall.https_addresses.includes(host) ? host : (wall.https_addresses[0] || (wall.own ? "" : shownHost)));
   const bracket = (h) => (h.includes(":") ? `[${h}]` : h);
   return { local, link: `http://${shownHost}:${wall.port}${wall.path}`,
            secure: secureHost && `https://${bracket(secureHost)}:${wall.https_port}${wall.path}` };
 }
 
 /** What a certificate of your own covers, as a name to try: "beacon.example.com" for *.example.com. */
-const nameToTry = (own) => { const star = own.names.find((n) => n.startsWith("*.")); return star ? `beacon${star.slice(1)}` : own.names[0] || ""; };
+const nameToTry = (own, what = "beacon") => { const star = own.names.find((n) => n.startsWith("*.")); return star ? `${what}${star.slice(1)}` : own.names[0] || ""; };
 /** The day a certificate runs out, such as 24 Mar 2027. */
 const runsOutOn = (seconds) => new Date(seconds * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 
@@ -915,6 +915,32 @@ function wallFramesPart() {
     ${https}
     <p class="note result" role="status" data-result="wall-frames"></p>
     <div class="buttons">${suggest}<button type="button" class="btn primary" data-wall-frames>Save pages</button></div>`;
+}
+
+/** The wall screen's own name. Box Beacon goes by the one screens use, until a person types one. */
+function wallNamePart() {
+  const own = wall.own, example = own?.names.length ? nameToTry(own, "wall") : "wall.local";
+  const about = wall.name ? "Screens use this name. Empty the box to go by the one they're seen using."
+    : wall.seen_as ? `Noticed from your screens: <b>${esc(wall.seen_as)}</b>. Type another to use that instead.`
+      : own ? `The name your network gives this machine for its wall screen, such as <code>${esc(example)}</code>. Or open the wall screen by that name once, and Box Beacon notices.`
+        : `Only if your network gives this machine a name for its wall screen, such as <code>${esc(example)}</code>.`;
+  return `<form class="form" id="wall-name-form" autocomplete="off">
+      <label>The wall screen's name<input type="text" name="name" value="${esc(wall.name)}" placeholder="${esc(wall.seen_as || example)}" spellcheck="false" autocapitalize="off">
+        <span class="note">${about}</span></label>
+      <p class="note result" role="status" data-result="wall-name"></p>
+      <div class="buttons"><button type="submit" class="btn">Save name</button></div></form>`;
+}
+
+/** Save the name typed for the wall screen, or leave it to Box Beacon again. */
+async function saveWallName(name) {
+  const result = () => document.querySelector('[data-result="wall-name"]');
+  try {
+    wall = await ask("PUT", "/api/wall/name", { name });
+    drawWall();
+    result().innerHTML = `${pill("ok", "Saved")} ${wall.use ? "The address above has it in." : "Box Beacon goes by the name your screens use."}`;
+  } catch (err) {
+    result().innerHTML = `${pill("crit", "Not saved")} ${esc(err.message)}`;
+  }
 }
 
 /** Fetch the wall screen's state and draw that part of Settings. */
@@ -953,7 +979,7 @@ function drawWall(message) {
       : `<p class="note">No screen has opened it in the last day.</p>`;
     const { secure } = wallAddress(), own = wall.own;
     const secureBox = !wall.https_running ? ""
-      : !secure ? `<p class="note">${pill("warn", "Name needed")} Your certificate covers ${esc(own.names.join(", "))}. In <a href="#settings/signin">Sign-in</a>, type the name your network gives this Box Beacon, such as <code>${esc(nameToTry(own))}</code>, and its https address shows here.</p>`
+      : !secure ? `<p class="note">${pill("warn", "Name needed")} Your certificate covers ${esc(own.names.join(", "))}. Say which name your screens use in the box below, and the https address shows here.</p>`
         : `<div class="form"><label>${own ? "Open this address on the TV or screen, or in another page" : "Or over HTTPS, for pages at an https:// address (the screen must trust Box Beacon's certificate)"}
           <input type="text" id="wall-link-https" readonly value="${esc(secure)}" spellcheck="false"></label></div>`;
     const yours = own && wall.https_running && secure;  // it works on every screen, so it's the one to give people
@@ -964,6 +990,7 @@ function drawWall(message) {
       ${yours ? secureBox + plainBox : plainBox + secureBox}
       <p class="note">${local || yours ? "Tap the box to select it." : `You opened this dashboard from outside your network, so use your Box Beacon's address on your local network in place of <code>BOX-BEACON-ADDRESS</code> (for example 192.168.1.10).`}
         Keep the address to yourself: anyone on your network who has it can look.</p>
+      ${wallNamePart()}
       <b class="wall-sub">Screens seen in the last day</b>${screens}
       ${wallFramesPart()}
       ${safety}
@@ -1070,6 +1097,8 @@ function drawSignin(message, where) {
         <label>Addresses people use to reach Box Beacon on site
           <textarea name="addresses" rows="2" placeholder="${own?.names.length ? esc(nameToTry(own)) : "192.168.1.50&#10;boxbeacon.local"}">${esc(addresses)}</textarea>
           <span class="note">One per line: ${own?.names.length ? `the name your network gives it, that your certificate covers, such as ${esc(nameToTry(own))}` : "its IP address, and any name your network gives it"}. No port.</span></label>
+          ${own && https.wall_name && https.addresses.includes(https.wall_name) && !https.links.some((l) => new URL(l).hostname === https.wall_name)
+    ? `<p class="note">${esc(https.wall_name)} is the wall screen's name, so you can take it off this list.</p>` : ""}
           ${own?.names.length && https.not_covered.length ? `<p class="note">${pill("warn", "Not covered")} Browsers will warn about ${esc(https.not_covered.join(" and "))}, because your certificate isn't for ${https.not_covered.length === 1 ? "it" : "them"}.</p>` : ""}
         <div class="buttons">
           <button type="submit" class="btn primary">${https.enabled ? "Save" : "Save and switch on"}</button>
@@ -1142,10 +1171,14 @@ async function changeSettings(method, url, body) {
 document.getElementById("main").addEventListener("submit", (ev) => {
   if (ev.target.id === "qnap-form") { ev.preventDefault(); saveQnaps(ev.target); }
   if (ev.target.dataset.agentsForm) { ev.preventDefault(); agentForm(ev.target); }
+  if (ev.target.id === "wall-name-form") {
+    ev.preventDefault();
+    saveWallName(ev.target.name.value);
+  }
   if (ev.target.id === "https-form") {
     ev.preventDefault();
     signinAction("PUT", "/api/signin/https", { enabled: true, addresses: ev.target.addresses.value }, "https",
-      `${pill("ok", "Saved")} The HTTPS address is on. Download the certificate below to stop browser warnings.`);
+      `${pill("ok", "Saved")} The HTTPS address is on.${signin.https.own ? "" : " Download the certificate below to stop browser warnings."}`);
   }
   if (ev.target.id === "entra-form") {
     ev.preventDefault();
@@ -1260,7 +1293,7 @@ document.getElementById("main").addEventListener("click", (ev) => {
   if (framesSave) saveWallFrames();
   const frameAdd = ev.target.closest("[data-wall-frame-add]");
   if (frameAdd) saveWallFrames(frameAdd.dataset.wallFrameAdd);
-  if (ev.target.id === "wall-link") ev.target.select();
+  if (/^wall-link/.test(ev.target.id)) ev.target.select();
   const pcButtonPressed = ev.target.closest("[data-pc-rename], [data-pc-remove], [data-pc-code]");
   if (pcButtonPressed) pcButton(pcButtonPressed);
 });

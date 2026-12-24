@@ -884,6 +884,7 @@ Show Box Beacon on a TV or a spare screen in your office, workshop or shop. It h
 1. Open **Settings → Wall screen** and press **Switch on the wall screen**.
 2. Settings shows its address, for example `http://192.168.1.50:8082/wall/Xy7…/`. Open that address in the TV's web browser (or a Fire TV Stick, Chromecast with Google TV, a spare tablet or an old laptop) and leave it open.
 3. If you opened Settings from outside your network, the address shows `BOX-BEACON-ADDRESS`: put your Box Beacon's address on your local network there instead.
+4. Does your network have a name for it, such as `wall.example.com`? Type it under **The wall screen's name** and the address shows it from then on. With [your own certificate](#your-own-certificate) you don't need to: open the wall screen by that name once, and Box Beacon notices.
 
 No login is needed to look at it, because a TV can't sign in. To keep it safe, it is kept apart from the dashboard:
 
@@ -990,15 +991,28 @@ If you own a domain name, you can get a certificate that every browser trusts al
 1. Make a folder called `certs` inside Box Beacon's `config` folder, and put two files in it: `fullchain.pem`, the certificate with whoever signed it, and `privkey.pem`, its private key. Box Beacon runs as user 1000, which has to be able to read them.
 2. Give Box Beacon a name on your own network that the certificate covers, such as `beacon.example.com` for a certificate for `*.example.com`. AdGuard Home, Pi-hole and most routers can do this. It doesn't need to be a name the internet knows.
 3. Restart Box Beacon with `docker restart boxbeacon`.
-4. In **Settings → Sign-in**, type that name in place of the addresses there and press **Save**. **Settings → Wall screen** then shows the wall screen's address with that name.
+4. In **Settings → Sign-in**, type that name in place of the addresses there and press **Save**.
 
-Box Beacon only reads the two files. It never asks for a certificate or renews one, so whatever gets yours has to copy the new files in and run `docker restart boxbeacon` each time. If it can't restart Box Beacon, the new files are noticed within the hour. **Certificates**, in the menu, warns you two weeks before it runs out.
+The dashboard and the wall screen can have a name each, such as `console.example.com` and `wall.example.com`. Give both names the same address on your network, and open each one by its own. Box Beacon notices which name is used for which, and shows the right one in Settings, in messages and on what you print. You can also type the wall screen's in **Settings → Wall screen**.
+
+Box Beacon only reads the two files. It never asks for a certificate or renews one, so whatever gets yours has to copy the new files in and run `docker restart boxbeacon` each time. If it can't restart Box Beacon, the new files are noticed within the hour. **Certificates**, in the menu, turns amber two weeks before it runs out and opens an issue, so you hear about it like anything else that needs attention. `docker logs boxbeacon` says which certificate is in use each time Box Beacon starts.
 
 **If a file is missing or can't be read**, the https addresses stay closed, and `docker logs boxbeacon` and Settings say which file and why. Box Beacon never puts its own certificate in place of yours without telling you. To go back to Box Beacon's on purpose, take the `certs` folder away, restart, and press **Use Box Beacon's own certificate** in **Settings → Sign-in**.
 
 Keep `privkey.pem` private. The `certs` folder is left out of the code Box Beacon updates and of what it's built from. To keep the files elsewhere in the `config` folder, name them with `BOXBEACON_CERT_FILE` and `BOXBEACON_KEY_FILE` in `.env`.
 
 Using your own certificate is part of the free edition.
+
+### One address, at work and away
+
+If you use [Cloudflare](#remote-access) when you're away, you can open Box Beacon by the same address on site, without going out to the internet and back. You need [your own certificate](#your-own-certificate) for that name first.
+
+1. **Use the usual port.** Check nothing else on the machine uses port 443: `sudo ss -ltnp | grep ':443 '` should say nothing. Then put `BOXBEACON_HTTPS_PORT=443` in `.env` and run `docker compose up -d`.
+2. **Switch on the https address** in **Settings → Sign-in**, if it isn't on yet, with the name you use, such as `status.example.com`.
+3. **Signing in with Microsoft on site?** Add `https://status.example.com/auth/entra/callback` to your app in Entra as well. Settings shows it, ready to copy.
+4. **Do this last.** In whatever looks up names on your network (AdGuard Home, Pi-hole or your router), point `status.example.com` at the address of the machine Box Beacon runs on. If you have two of those, do it in both.
+
+On site, the address now goes straight to Box Beacon, which asks for its own sign-in. Away, it goes through Cloudflare as before. Leave the tunnel's settings as they are: it should point at the machine's address and port, never at this name. The wall screen still only opens on site.
 
 ## Settings
 
@@ -1054,7 +1068,7 @@ If you have changed any file that came with Box Beacon (for example `docker-comp
 ```bash
 cd BoxBeacon
 git fetch --tags
-git checkout v2.4.0          # the version you want
+git checkout v2.4.1          # the version you want
 docker compose build --pull  # --pull gets the newest Python too, with its security fixes
 docker compose up -d
 ```

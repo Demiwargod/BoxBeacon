@@ -9,6 +9,35 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-24
+
+Hearing about it in time when a certificate isn't renewed, and a name each for the dashboard
+and the wall screen.
+
+### Added
+
+- **The wall screen has a name of its own.** Open it by one that your certificate covers, such
+  as `wall.example.com`, and Box Beacon notices. You can also type one in **Settings → Wall
+  screen**. The address there, and the code on **If it breaks**, always have it in.
+- The guide says how to open Box Beacon by the same address on site and away: see
+  [One address, at work and away](README.md#one-address-at-work-and-away).
+
+### Changed
+
+- The log says which certificate is in use each time Box Beacon starts, what it's for and
+  until when.
+- Messages, and the redirect addresses for Microsoft, use the name people open the dashboard
+  by, and never the wall screen's.
+- Port 443 is left out of addresses, as nobody types it.
+
+### Fixed
+
+- **Certificates** couldn't see when the one Box Beacon itself uses runs out, if the machine it
+  runs on doesn't know its name. It's now read from the inside. If it isn't renewed, or its
+  files can't be read, an issue opens and you're told.
+- NAS units with certificates of their own no longer fill the log with warnings.
+- Tapping the wall screen's https address selects it, as the page says.
+
 ## [2.4.0] - 2026-12-24
 
 A page for every switch, messages on your phone, and the pages an office has to keep: what to

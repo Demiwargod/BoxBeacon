@@ -13,6 +13,10 @@ What it does:
     those only the date counts. A website you add should be trusted, so there
     it's a problem.
 
+    The certificate Box Beacon shows is read from the inside, straight from its
+    own port. The machine it runs on may not know the name everybody else uses
+    for it, and a warning that can't be given is no warning.
+
     Every certificate is checked four times a day, and at once when you add
     one or press Check now.
 
@@ -59,14 +63,17 @@ def check_site(text: str) -> tuple[str, int]:
     return host, port
 
 
-def _handshake(host: str, port: int, trusting: bool) -> bytes:
-    """Make an encrypted connection and return the certificate shown. `trusting` accepts any certificate."""
+def _handshake(host: str, port: int, trusting: bool, at: tuple[str, int] | None = None) -> bytes:
+    """Make an encrypted connection and return the certificate shown.
+
+    `trusting` accepts any certificate. `at` is where to connect, when that isn't the name being asked for.
+    """
     context = ssl.create_default_context()
     if trusting:
         # Only to read the certificate's date. Nothing is sent, so nothing can be stolen.
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
-    with socket.create_connection((host, port), timeout=8) as plain, context.wrap_socket(plain, server_hostname=host) as safe:
+    with socket.create_connection(at or (host, port), timeout=8) as plain, context.wrap_socket(plain, server_hostname=host) as safe:
         return safe.getpeercert(binary_form=True)
 
 
@@ -79,12 +86,12 @@ def _name(names: x509.Name) -> str:
     return "Unknown"
 
 
-def look(host: str, port: int, now: float | None = None) -> dict:
+def look(host: str, port: int, now: float | None = None, at: tuple[str, int] | None = None) -> dict:
     """Read one certificate. Always returns a result: `problem` says what went wrong, if anything did."""
     now = now or time.time()
     found = {"checked": now, "expires": None, "issuer": "", "self_signed": False, "trusted": False, "renewal": "", "problem": ""}
     try:
-        cert = x509.load_der_x509_certificate(_handshake(host, port, trusting=True))
+        cert = x509.load_der_x509_certificate(_handshake(host, port, trusting=True, at=at))
     except socket.gaierror:
         return {**found, "problem": f"No website called {host} was found. Check the name."}
     except (TimeoutError, ConnectionRefusedError):
@@ -96,7 +103,7 @@ def look(host: str, port: int, now: float | None = None) -> dict:
     issuer = _name(cert.issuer)
     found.update(expires=cert.not_valid_after_utc.timestamp(), issuer=issuer, self_signed=cert.issuer == cert.subject)
     try:
-        _handshake(host, port, trusting=False)
+        _handshake(host, port, trusting=False, at=at)
         found["trusted"] = True
     except ssl.SSLCertVerificationError as problem:
         reason = str(problem.verify_message or "").lower()
@@ -136,20 +143,29 @@ class Certificates:
     """The websites being checked, and what was found last time."""
 
     def __init__(self, get_settings, get_automatic, reader=look):
-        """`get_settings()` gives the saved sites and limits; `get_automatic()` the https addresses already in use."""
+        """`get_settings()` gives the saved sites and limits; `get_automatic()` the https addresses already in use.
+
+        One in use can say "at", where to connect instead of its name; "where", what to show in place of its address;
+        and "problem", when it's known already that something is wrong with it.
+        """
         self.get_settings, self.get_automatic, self.reader = get_settings, get_automatic, reader
         self.found: dict[str, dict] = {}  # "host:port" -> what look() said
 
     def sites(self) -> list[dict]:
         """Everything to check: the websites people added, then what's already watched over https."""
-        out, seen = [], set()
-        for site in [{**s, "added": True} for s in self.get_settings()["sites"]] + \
-                    [{"id": "", **s, "added": False} for s in self.get_automatic()]:
-            where = f"{site['host']}:{site['port']}"
+        in_use, out, seen = self.get_automatic(), [], set()
+        inside = {(s["host"], s["port"]): {"at": s["at"]} for s in in_use if s.get("at")}  # Box Beacon's own, for when somebody adds it as well
+        for site in [{**s, **inside.get((s["host"], s["port"]), {}), "added": True} for s in self.get_settings()["sites"]] + \
+                    [{"id": "", **s, "added": False} for s in in_use]:
+            where = site.get("where") or f"{site['host']}:{site['port']}"
             if where not in seen:
                 seen.add(where)
                 out.append({**site, "where": where})
         return out
+
+    def forget(self, where: str) -> None:
+        """Read this one again soon: it has just been replaced."""
+        self.found.pop(where, None)
 
     async def check(self, only: str = "", now: float | None = None, everything: bool = False) -> None:
         """Check every certificate that's due, or just the one at `only`, or `everything`, straight away.
@@ -163,11 +179,11 @@ class Certificates:
             last = self.found.get(where) or {}
             return now - last.get("checked", 0) >= (TRY_AGAIN if last.get("problem") else CHECK_EVERY)
 
-        due = [s for s in self.sites() if (s["where"] == only if only else everything or is_due(s["where"]))]
+        due = [s for s in self.sites() if not s.get("problem") and (s["where"] == only if only else everything or is_due(s["where"]))]
         # A few at a time: enough to be quick, not so many that a small machine notices.
         for start in range(0, len(due), 8):
             batch = due[start:start + 8]
-            results = await asyncio.gather(*(asyncio.to_thread(self.reader, s["host"], s["port"]) for s in batch))
+            results = await asyncio.gather(*(asyncio.to_thread(self.reader, s["host"], s["port"], **({"at": s["at"]} if s.get("at") else {})) for s in batch))
             self.found.update({s["where"]: result for s, result in zip(batch, results)})
 
     def verdict(self, where: str, now: float | None = None) -> tuple[str, str]:
@@ -180,8 +196,8 @@ class Certificates:
         now, limits = now or time.time(), self.get_settings()
         out = []
         for site in self.sites():
-            found = self.found.get(site["where"])
-            level, words = judge(site, found, limits["amber"], limits["red"], now)
+            found = None if site.get("problem") else self.found.get(site["where"])
+            level, words = ("crit", site["problem"]) if site.get("problem") else judge(site, found, limits["amber"], limits["red"], now)
             out.append({"id": site["id"], "where": site["where"], "name": site["name"], "added": site["added"], "level": level,
                         "words": words, "expires": (found or {}).get("expires"), "issuer": (found or {}).get("issuer", ""),
                         "renewal": (found or {}).get("renewal", ""), "checked": (found or {}).get("checked"),

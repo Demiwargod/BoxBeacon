@@ -79,6 +79,7 @@ WORDS = {
     ("PUT", "/api/away"): "Changed who to call when something breaks",
     ("PUT", "/api/handover"): "Changed the notes in the handover pack",
     ("PUT", "/api/wall"): "Switched the wall screen on or off",
+    ("PUT", "/api/wall/name"): "Changed the wall screen's name",
     ("PUT", "/api/wall/frames"): "Changed which pages can show the wall screen",
     ("POST", "/api/wall/new-address"): "Gave the wall screen a new address",
     ("PUT", "/api/signin/https"): "Changed the local HTTPS address",

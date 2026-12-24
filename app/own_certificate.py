@@ -22,6 +22,9 @@ What it does:
     closed and the log and Settings say which file and why. Box Beacon's own
     certificate is never put in its place without anyone knowing.
 
+    A certificate for *.example.com doesn't say which name people use. Box Beacon
+    notices that by itself, from the screens and browsers that open it (NameInUse).
+
 What uses it: app/main.py, when it opens the https ports.
 What it needs: the cryptography library (installed with PyJWT[crypto]).
 """
@@ -33,6 +36,8 @@ import time
 from pathlib import Path
 
 from cryptography import x509
+
+DAY = 86400
 
 
 class OwnCertificate:
@@ -99,8 +104,35 @@ class OwnCertificate:
         self.problem = f"{why} The https addresses are closed until it's put right."
         print(f"[https] ERROR: {self.problem} Box Beacon's own certificate has not been used in its place.")
 
+    def describe(self) -> str:
+        """One line for the log: which certificate it is, what it's for and until when."""
+        return f"yours, {self.cert_file}, for {', '.join(self.names)}, until {time.strftime('%d %b %Y', time.localtime(self.expires))}"
+
     def covers(self, address: str) -> bool:
         """True when a browser would accept this certificate at an address. A star stands for one part of a name, never two."""
         address = str(address).lower().rstrip(".")
         return any(address == name.lower() or (name.startswith("*.") and address.partition(".")[2] == name[2:].lower())
                    for name in self.names)
+
+
+class NameInUse:
+    """The name people open something by, noticed from what they open.
+
+    The first one noticed is kept for as long as anybody uses it, so two people
+    with two names don't keep changing it. A new one takes over once the old one
+    hasn't been used for a day.
+    """
+
+    def __init__(self, get, save):
+        """`get()` gives the name kept now, or "", and `save(name)` keeps another one."""
+        self.get, self.save, self.last_used = get, save, time.time()
+
+    def saw(self, name: str, now: float | None = None) -> None:
+        """Somebody opened it by this name just now."""
+        now = now or time.time()
+        kept = self.get()
+        if kept and kept != name and now - self.last_used < DAY:
+            return
+        if kept != name:
+            self.save(name)
+        self.last_used = now
