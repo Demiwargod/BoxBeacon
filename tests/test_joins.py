@@ -209,7 +209,7 @@ def busy(plugs=40):
     office = [Thing("gate", "Gateway", "gateway", {mac(1)}), Thing("core", "Core", "switch", {mac(2)}, behind="gate", ports=48)]
     office += [Thing(f"ap{n}", f"Floor {n} access point", "wifi", {f"04:00:00:00:01:{n:02x}"}, behind="core") for n in range(5)]
     office += [Thing(f"srv{n}", f"Server number {n}", "device", {f"04:00:00:00:02:{n:02x}"}, behind="core") for n in range(6)]
-    office += [Thing("host", "Docker01", "device", {"04:00:00:00:03:01"}, behind="core")]
+    office += [Thing("host", "Docker host", "device", {"04:00:00:00:03:01"}, behind="core")]
     office += [Thing(f"box{n}", f"container-{n}", "container", on="host", watched=False) for n in range(8)]
     office += [Thing(f"plug{n}", f"Meross smart plug {n}", "device", {f"04:00:00:00:05:{n:02x}"}, behind=f"ap{n % 5}") for n in range(plugs)]
     office += [Thing(f"phone{n}", "", "device", {f"04:00:00:00:06:{n:02x}"}, behind=f"ap{n % 5}", watched=False) for n in range(40)]

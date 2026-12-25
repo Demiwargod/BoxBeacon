@@ -109,15 +109,15 @@ def test_a_report_can_be_nonsense():
 
 
 def test_hosts_and_the_checks_that_look_at_a_container():
-    host = Device(id="agent:docker1", name="Docker01", category="servers", source="agent", info={"IP": "192.168.66.40", "OS": "Debian 13"}, checks=[])
+    host = Device(id="agent:docker1", name="Docker host", category="servers", source="agent", info={"IP": "192.168.66.40", "OS": "Debian 13"}, checks=[])
     page = Device(id="watched:added:a", name="AdGuard web page", category="service", source="watched", info={"URL": "http://192.168.66.40:3000"}, checks=[])
     cam = Device(id="watched:added:c", name="Camera hub", category="service", source="watched", info={"Address": "192.168.66.50"}, checks=[])
     other = Device(id="watched:added:o", name="Another machine", category="service", source="watched", info={"URL": "http://192.168.66.41:3000"}, checks=[])
     rows = lambda stage: [(host, None, None, stage, None, None), *((d, None, None, "ok", None, None) for d in (page, cam, other))]
     (one,) = hosts_view(rows("ok"), {"agent:docker1": {"containers": SENT}, "agent:gone": {"containers": SENT}})
-    assert (one["name"], one["address"], one["os"]) == ("Docker01", "192.168.66.40", "Debian 13")
+    assert (one["name"], one["address"], one["os"]) == ("Docker host", "192.168.66.40", "Debian 13")
     assert {c["name"]: [x["name"] for x in c["checks"]] for c in one["containers"]} == {"adguard": ["AdGuard web page"], "backup": [], "cameras": ["Camera hub"], "photos": []}
-    assert counts([one]) == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit", "machines": [{"id": "agent:docker1", "name": "Docker01", "bad": 2, "worst": "crit"}]}
+    assert counts([one]) == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit", "machines": [{"id": "agent:docker1", "name": "Docker host", "bad": 2, "worst": "crit"}]}
     # When the machine stops answering, nobody knows how its containers are.
     (gone,) = hosts_view(rows("down"), {"agent:docker1": {"containers": SENT}})
     assert {c["words"] for c in gone["containers"]} == {"Not known"} and counts([gone])["bad"] == 0
@@ -137,7 +137,7 @@ def docker_host(client, auth):
 
     def report(**more):
         """The Pi reports."""
-        body = {"id": "docker1", "name": "Docker01", "type": "pi", "ip": "192.168.66.40", "metrics": {}, "disks": [], "containers": SENT,
+        body = {"id": "docker1", "name": "Docker host", "type": "pi", "ip": "192.168.66.40", "metrics": {}, "disks": [], "containers": SENT,
                 "issues": [{"name": "Docker", "level": "crit", "detail": "Restarting: cameras"}], **more}
         assert client.post("/api/agent/report", headers=TOKEN_HEADER, json=body).status_code == 200
         main.network.changed()
@@ -156,7 +156,7 @@ def test_the_containers_page_and_the_menu(client, auth, docker_host):
     (host,) = client.get("/api/containers", headers=auth).json()["hosts"]
     assert host["id"] == "agent:docker1" and [c["stage"] for c in host["containers"]] == ["ok", "offline", "crit", "warn"]
     state = client.get("/api/state", headers=auth).json()
-    assert state["menu"]["containers"] == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit", "machines": [{"id": "agent:docker1", "name": "Docker01", "bad": 2, "worst": "crit"}]}
+    assert state["menu"]["containers"] == {"hosts": 1, "all": 4, "bad": 2, "worst": "crit", "machines": [{"id": "agent:docker1", "name": "Docker host", "bad": 2, "worst": "crit"}]}
     shown = {d["id"]: d for d in state["devices"]}
     assert shown["agent:docker1"]["containers"] == 4 and shown["watched:added:guard"]["containers"] is None
     assert not [d for d in shown if is_container(d)], "a container isn't a device, so it never counts towards how many there are"
