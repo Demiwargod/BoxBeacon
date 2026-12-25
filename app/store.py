@@ -19,10 +19,13 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from .models import Check, Device, Status
 from .timing import is_down
+
+JUST_WOKEN = "woken"  # the word for a device that has started being watched again, until its first reading
 
 
 class Store:
@@ -66,6 +69,8 @@ class Store:
         # Says whether a device is one people switch off. app/main.py sets this, because
         # it depends on the types chosen in Settings.
         self.may_be_off = lambda device: False
+        # Says whether the licence covers a device (app/allowance.py). app/main.py sets this too.
+        self.covers = lambda device: True
         # Called with every device as its readings arrive. app/main.py points this at the history.
         self.on_reading = lambda device: None
         # Checks that come from somewhere other than the device itself, such as a disk that's filling up (app/forecast.py).
@@ -79,9 +84,15 @@ class Store:
 
     def upsert(self, device: Device) -> None:
         """Store a device's latest reading, and note any change of state."""
+        if not self.covers(device):
+            self._rest(device)
+            return
+        device.resting = False
         old = self.devices.get(device.id)
         # Use the remembered word, not the old device: a collector may have changed that same device in place.
-        old_state = self.states.get(device.id) or (self.state_of(old) if old else None)
+        old_state = self.states.get(device.id) or (self.state_of(old) if old and not old.resting else None)
+        if old_state == JUST_WOKEN:  # like seeing it for the first time
+            old_state = None
         more = self.more_checks(device)
         device.checks = [check for check in device.checks if check.name not in {one.name for one in more}] + more
         new_state = self.state_of(device)
@@ -94,6 +105,25 @@ class Store:
         if new_state != "offline":  # its last known problems wait, unchanged, until it's back
             self._track_problem(device.id, device.status)
         self.on_reading(device)
+
+    def _rest(self, device: Device) -> None:
+        """Keep a device the licence doesn't cover in the lists, by name and place, but nothing about how it is.
+
+        What was known about it before, such as when a problem started, is out of date from now on.
+        """
+        self.devices[device.id] = replace(device, resting=True, checks=[], gauges=[], notes=[], extra={}, updates=None, booted=None)
+        self.states.pop(device.id, None)
+        self._track_offline(device, False)
+        self._track_problem(device.id, Status.OK)
+
+    def look_again(self) -> None:
+        """What's covered has changed: rest what isn't any more, and wake what is now. A device that wakes waits for its next reading."""
+        for device in list(self.devices.values()):
+            if not self.covers(device):
+                self._rest(device)
+            elif device.resting:
+                self.devices[device.id] = replace(device, resting=False, checks=[Check("Data", Status.UNKNOWN, "Waiting for its first reading")])
+                self.states[device.id] = JUST_WOKEN
 
     def _track_offline(self, device: Device, is_off: bool, now: float | None = None) -> None:
         """Remember when a device went offline; forget it once it's back.
@@ -164,7 +194,7 @@ class Store:
             self.upsert(dev)
             return
         for dev in list(self.devices.values()):
-            if dev.source == source and dev.id != f"{source}:collector":
+            if dev.source == source and dev.id != f"{source}:collector" and not dev.resting:
                 dev.checks = [Check("Data", Status.UNKNOWN, f"Collector failed: {error}")]
                 self.devices[dev.id] = dev
                 self.states[dev.id] = "unknown"  # so "Recent changes" shows it coming back

@@ -12,12 +12,12 @@
 "use strict";
 
 // How each stage is shown: always an icon and a word as well as a colour.
-const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓", offline: "○" };
-const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down", offline: "Offline" };
-// Offline is last and below OK: a PC or phone that's off isn't a problem. Keep it last, because
-// the 24-hour bars look the others up by their place in this list.
-const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5, offline: -1 };
-const COLOUR = { ok: "#28824c", warn: "#f2b01e", crit: "#cf3a34", unknown: "#6b7686", purple: "#5f3dc4", down: "#cf3a34", offline: "#d3dae3" };
+const ICON = { ok: "✓", warn: "!", crit: "✕", unknown: "?", purple: "◆", down: "↓", offline: "○", resting: "‖" };
+const WORD = { ok: "OK", warn: "Warning", crit: "Critical", unknown: "Unknown", purple: "Over 8 h", down: "Down", offline: "Offline", resting: "Not watched" };
+// Offline and resting (more devices than the licence covers) are last and below OK: neither is a problem. Keep them
+// last, because the 24-hour bars look the others up by their place in this list.
+const RANK = { ok: 0, unknown: 1, warn: 2, crit: 3, purple: 4, down: 5, offline: -1, resting: -2 };
+const COLOUR = { ok: "#28824c", warn: "#f2b01e", crit: "#cf3a34", unknown: "#6b7686", purple: "#5f3dc4", down: "#cf3a34", offline: "#d3dae3", resting: "#e9edf3" };
 
 /** Make text safe to put on the page: everything that came from a device goes through this. */
 const esc = (v) =>
@@ -150,7 +150,7 @@ function drawCircle(devices, { idOf, spotOf = idOf, dimmed = () => false, descri
     // Every bubble big enough to read shows its short name (up to 5 characters, see Settings → Device types).
     // Dark text on amber and on offline's light grey, white on the other colours, so it can always be read.
     const short = d.short || "";
-    const ink = d.stage === "warn" ? "#14202f" : d.stage === "offline" ? "#445064" : "#fff";
+    const ink = d.stage === "warn" ? "#14202f" : d.stage === "offline" ? "#445064" : d.stage === "resting" ? "#5b6779" : "#fff";
     let label = "";
     if (d.stage === "down") {
       label = `<text x="${x}" y="${y - r / 12}" text-anchor="middle" font-size="${(r / 3).toFixed(1)}" font-weight="800" fill="#fff">DOWN</text>

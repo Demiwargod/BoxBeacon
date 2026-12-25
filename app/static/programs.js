@@ -24,7 +24,7 @@ function drawKeys() {
   if (!box) return;
   const rows = keys.map((k) => `<tr><th scope="row">${esc(k.name)}<span class="s">Ends in ${esc(k.end)}. Made by ${esc(k.by)}, ${whenInside(k.made)}</span></th>
       <td class="muted">${k.used ? `Used ${ago(k.used)}` : "Not used since Box Beacon started"}</td><td class="r"><button type="button" class="btn small" data-key-remove="${esc(k.id)}" data-name="${esc(k.name)}">Remove</button></td></tr>`).join("");
-  box.innerHTML = `<div class="line" style="justify-content:space-between"><h3>${keys.length ? plural(keys.length, "key") : "No keys yet"}</h3><button type="button" class="btn primary" data-key-add>Make a key</button></div>
+  box.innerHTML = `<div class="line" style="justify-content:space-between"><h3>${keys.length ? plural(keys.length, "key") : "No keys yet"}</h3>${hasPart("keys") ? '<button type="button" class="btn primary" data-key-add>Make a key</button>' : ""}</div>${lockedNote("keys", `Keys need a licence.${keys.length ? " Until there is one, these don't work." : ""}`)}
     ${rows ? `<div class="scroll wide-list"><table class="cards-on-phone"><thead><tr><th scope="col">For</th><th scope="col">Last used</th><th scope="col"><span class="sr">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
     <p class="note">For a dashboard, a help desk or a script. A key can only look, never change anything, and it isn't anyone's password.</p>
     <h3>What a key can read</h3>

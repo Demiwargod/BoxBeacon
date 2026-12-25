@@ -4,8 +4,8 @@
   What it does: one page for each part of Settings, chosen from a list down the
   side: connections (UniFi, Home Assistant, QNAP), agents, device types,
   alerts (drawn by alerts.js), users and roles, history, the wall screen,
-  sign-in, other programs (programs.js), the change log (changes.js), and
-  updates with the settings backup.
+  sign-in, other programs (programs.js), the change log (changes.js), the
+  licence (licence.js), and updates with the settings backup.
   What uses it: app/static/index.html, after app.js and pages.js.
   What it needs: app.js for the shared helpers. Passwords, keys and tokens are
   never sent here: the server only says whether one is saved.
@@ -24,6 +24,7 @@ const SETTINGS = [
   ["signin", "Sign-in", "Signing in with Microsoft, at an https address on your own network.", ["signin"], () => loadSignin()],
   ["programs", "Other programs", "Let a dashboard, a help desk or a script read what Box Beacon knows.", ["keys"], () => loadKeys()],
   ["changes", "Change log", "Who changed what, and who signed in.", ["changes"], () => { changeLog.search = ""; loadChanges(); }],
+  ["licence", "Licence", "What this Box Beacon has, and which devices it watches.", ["licence"], () => loadLicence()],
   ["updates", "Updates and backup", "Keep Box Beacon up to date, and keep a copy of your settings.", ["updates", "backup"], () => loadUpdates()],
 ];
 
@@ -144,7 +145,7 @@ function drawUsers() {
   const start = folk.switched_on ? "" : `<p class="note" style="background:#fdf3d9;color:#7a5300;border-radius:8px;padding:10px 12px">Until you add the first person, everyone who can sign in is an admin. After that, each person has only their own role.${folk.you.email ? ` You'll be added as an admin too, as ${esc(folk.you.email)}.` : ""}</p>`;
   const strangers = folk.switched_on ? `<div class="with-switch"><button type="button" class="switch" role="switch" aria-checked="${folk.new_people === "reader"}" aria-labelledby="strangers" data-strangers><i></i></button>
       <div><b id="strangers">Let in people who aren't on the list</b><span class="s">Someone let in by Microsoft or Cloudflare who isn't listed here is a Reader until you change it. Off means they're refused.</span></div></div>` : "";
-  box.innerHTML = `<div class="line" style="justify-content:space-between"><h3>${plural(folk.people.length + (main ? 1 : 0), "person", "people")}</h3><button type="button" class="btn primary" data-person="">Add a person</button></div>${start}
+  box.innerHTML = `<div class="line" style="justify-content:space-between"><h3>${plural(folk.people.length + (main ? 1 : 0), "person", "people")}</h3>${hasPart("people") ? '<button type="button" class="btn primary" data-person="">Add a person</button>' : ""}</div>${lockedNote("people", `Adding people needs a licence.${folk.switched_on ? " Until there is one, only admins can sign in." : ""}`)}${hasPart("people") ? start : ""}
     <div class="scroll wide-list"><table style="min-width:600px"><thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Signs in with</th><th scope="col">Last here</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>${main}${rows}</tbody></table></div>${strangers}
     <h3>What each role can do</h3><div class="scroll" style="margin-top:0"><table style="min-width:540px"><thead><tr><th scope="col"><span class="sr">What</span></th><th scope="col">Admin</th><th scope="col">Power user</th><th scope="col">Reader</th></tr></thead>
       <tbody>${ROLE_CAN.map(([what, ...who]) => `<tr><th scope="row" style="font-weight:500">${what}</th>${who.map((w) => `<td>${w ? yes : no}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;

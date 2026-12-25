@@ -41,7 +41,7 @@ function connectedList(d, running) {
     const about = [r.maker, nameOfType[r.type], r.unseen ? "through a switch that can't be seen" : ""].filter((v) => v && v !== "Other").join(" · ");
     // What's behind this one matters most when it's a switch or an access point: say how much, and lead to it.
     const more = r.behind ? `<span class="s">${r.device ? `<a href="${deviceLink(r.device)}">${plural(r.behind, "device")} behind it</a>` : `${plural(r.behind, "device")} behind it`}</span>` : "";
-    return `<tr class="${r.device ? "opens" : ""}${r.stage === "offline" ? " is-offline" : ""}"${r.device ? ` data-device="${esc(r.device)}"` : ""}>${ported ? `<td class="c-port">${r.port ? `<span class="s only-small">Port</span>${esc(r.port)}` : ""}</td>` : ""}
+    return `<tr class="${r.device ? "opens" : ""}${greyed(r) ? ` is-${r.stage}` : ""}"${r.device ? ` data-device="${esc(r.device)}"` : ""}>${ported ? `<td class="c-port">${r.port ? `<span class="s only-small">Port</span>${esc(r.port)}` : ""}</td>` : ""}
       <th scope="row" class="c-name">${r.device ? `<a href="${deviceLink(r.device)}">${esc(r.name)}</a>` : esc(r.name)}<span class="s">${esc(about)}</span>${more}</th>
       <td class="c-address">${esc(r.address)}</td><td class="c-mac muted">${esc(r.mac)}</td>${ported ? `<td class="nowrap c-speed">${speedWords(r.speed)}</td>` : ""}
       <td class="c-status">${r.device ? pill(r.stage) : pill(r.stage === "offline" ? "offline" : "ok", r.stage === "offline" ? "Off" : "On")}</td></tr>`;

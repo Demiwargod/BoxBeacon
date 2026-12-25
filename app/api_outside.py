@@ -27,7 +27,7 @@ import time
 
 from fastapi import APIRouter, HTTPException
 
-STATUS = {"ok": "ok", "warn": "warning", "crit": "critical", "purple": "critical", "down": "down", "offline": "offline", "unknown": "unknown"}
+STATUS = {"ok": "ok", "warn": "warning", "crit": "critical", "purple": "critical", "down": "down", "offline": "offline", "unknown": "unknown", "resting": "not_watched"}
 
 
 def when(ts: float | None) -> str | None:

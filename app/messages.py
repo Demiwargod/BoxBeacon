@@ -152,9 +152,15 @@ def what_went_wrong(kind: str, host: str, code: int) -> NotSent:
 class Channels:
     """The phones, Teams and Slack channels and webhooks set up in Settings, each with its own queue."""
 
-    def __init__(self, db: sqlite3.Connection, get_channels, sender=send):
-        """`get_channels()` gives them from Settings. Tests swap in their own `sender`."""
-        self.db, self.get_channels, self.sender = db, get_channels, sender
+    def __init__(self, db: sqlite3.Connection, get_channels, sender=send, every_kind=lambda: True):
+        """`get_channels()` gives them from Settings, and `every_kind()` is False in the free edition, which has one phone. Tests swap in their own `sender`."""
+        self.db, self.get_channels, self.sender, self.every_kind = db, get_channels, sender, every_kind
+
+    def allowed(self, channels: list[dict], everything: bool | None = None) -> list[dict]:
+        """The channels that are used: all of them, or in the free edition the first phone that's switched on."""
+        if self.every_kind() if everything is None else everything:
+            return channels
+        return [channel for channel in channels if channel["kind"] == "phone" and channel["on"]][:1]
 
     def queue(self, channel: dict) -> Outbox:
         """One channel's queue."""
@@ -162,13 +168,13 @@ class Channels:
 
     def alert(self, alerts: list[Alert], behind, link: str, now: float) -> None:
         """Put some alerts in the queue of every channel that asked for them."""
-        for channel in self.get_channels():
+        for channel in self.allowed(self.get_channels()):
             for batch in batches_for(channel["gets"], alerts):
                 self._add(channel, *tell(batch, behind, link, now), now)
 
-    def news(self, subject: str, stories: list[Story], now: float) -> None:
-        """Tell everyone who gets everything about something that isn't a fault."""
-        for channel in self.get_channels():
+    def news(self, subject: str, stories: list[Story], now: float, everyone: bool = False) -> None:
+        """Tell everyone who gets everything about something that isn't a fault. `everyone` leaves out nobody, whatever the edition."""
+        for channel in self.get_channels() if everyone else self.allowed(self.get_channels()):
             if GETS.get(channel["gets"]) == GETS["all"]:
                 self._add(channel, subject, stories, now)
 
@@ -191,9 +197,9 @@ class Channels:
 
     def view(self) -> list[dict]:
         """The channels for Settings. The addresses for Teams, Slack and webhooks work like passwords, so only the site is shown."""
-        shown = []
+        shown, used = [], self.allowed(self.get_channels())
         for channel in self.get_channels():
-            row = {name: channel[name] for name in ("id", "kind", "name", "gets", "on")}
+            row = {**{name: channel[name] for name in ("id", "kind", "name", "gets", "on")}, "needs_licence": channel["on"] and channel not in used}
             if channel["kind"] == "phone":
                 row.update(server=channel["server"], topic=channel["topic"], token_saved=bool(channel["token"]), link=phone_link(channel))
             else:

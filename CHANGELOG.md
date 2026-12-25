@@ -9,6 +9,32 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+A free trial of everything, a free edition for 10 devices, and a licence for more.
+
+### Added
+
+- **Everyone gets 30 days of everything.** It starts by itself, for as many devices as you like. If
+  you already have Box Beacon, your 30 days start when this version does.
+- **The free edition comes after that, by itself.** It watches 10 devices, tells one phone, and keeps
+  graphs and the internet record for a week, for as long as you like, at a house or at work. The
+  [guide](https://boxbeacon.co.uk/guide/licence) lists what a licence adds.
+- **Settings → Licence** says how many days are left and exactly what would stop on yours. Paste a key
+  there and everything is switched on at once.
+- **You choose which devices are watched** when there are more than are covered. The rest stay in your
+  lists, in grey, marked **Not watched**. Until you choose, the ones added first are watched.
+- **You're told a week before anything stops**, in the same places as your alerts, and on the Overview.
+
+### Changed
+
+- A page that needs a licence says what it's for. What you set up there is kept, and can still be removed.
+- For other programs, a device can now have the status `not_watched`.
+
+### Security
+
+- A licence key is kept with your other secrets: it's never shown again, and never in the settings
+  backup. It's sent to `boxbeacon.co.uk` once a day, with a number that means "this Box Beacon", and
+  nothing else is. If that can't be reached, everything carries on for 25 days.
+
 ## [2.4.1] - 2026-12-24
 
 Hearing about it in time when a certificate isn't renewed, and a name each for the dashboard

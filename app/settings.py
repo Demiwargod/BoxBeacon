@@ -102,6 +102,9 @@ DEFAULTS = {
     # The Internet page (app/internet.py). The speeds are what the provider promised, in Mb/s, or None.
     "internet": {"on": True, "tests_a_day": 0, "provider": "", "promised_down": None, "promised_up": None},
     "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
+    # Settings → Licence (app/licence.py): when the trial began, the key and this Box Beacon's place on it, what it covers, when
+    # it was last said to be good, why it ended if it has, and the last thing people were told about it.
+    "licence": {"id": "", "trial_from": 0.0, "key": "", "seat": "", "plan": "", "devices": None, "good_at": 0.0, "ended": "", "told": ""},
 }
 MAX_CHECKS = 500
 MAX_SWITCHES = 100
@@ -1206,6 +1209,7 @@ class Settings:
             f"- Install new versions automatically: **{'on' if self.values['auto_update'] else 'off'}**",
             f"- Let agents update themselves: **{'on' if self.values['agent_updates'] else 'off'}**",
             "",
+            *(["## Licence", "", f"- The key ends in **{cell(self.values['licence']['key'][-4:])}**. The whole of it is in the email it came in.", ""] if self.values["licence"]["key"] else []),
             "## UniFi network",
             "",
         ]

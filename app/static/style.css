@@ -339,6 +339,16 @@ dialog::backdrop { background: rgba(14, 26, 43, .5); }
 .kept b { font-weight: 600; }
 .choices { display: flex; flex-wrap: wrap; gap: 10px; }
 .choice-card { flex: 1 1 230px; appearance: none; display: flex; flex-direction: column; gap: 4px; text-align: left; border: 1px solid var(--field); border-radius: 8px; background: #fff; padding: 13px 15px; }
+/* ---------- the licence (licence.js) */
+.licence-line, .locked-note { margin: 0; display: flex; gap: 10px; align-items: center; background: #f1ecfa; color: #3b2160; border-radius: 8px; padding: 10px 14px; font-size: 14px; line-height: 1.45; }
+.licence-line .icon, .locked-note .icon { flex: none; } .licence-line a, .locked-note a { color: inherit; font-weight: 600; text-decoration: underline; }
+.locked { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 46px 20px; } .locked .icon { color: #5b3b8c; } .locked p { margin: 0; max-width: 52ch; line-height: 1.5; } .locked h2 { padding: 0; font-size: 18px; } .locked .buttons { justify-content: center; margin-top: 8px; }
+.adds { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 22px; } .adds b { display: block; font-weight: 600; font-size: 14px; }
+.plain-list { margin: 0; padding-left: 20px; line-height: 1.6; font-size: 14px; }
+.tick { width: 18px; height: 18px; accent-color: var(--link); margin: 0; flex: none; }
+.tick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 8px; } .tick-list label { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 52px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 14px; }
+.tick-list label > span { min-width: 0; } .tick-list b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tick-list label:has(.tick:checked) { border-color: var(--link); background: #f5f8fe; } .tick-list label:has(.tick:disabled) { color: var(--muted); cursor: default; }
+.nav.sub .many { margin-left: auto; display: inline-flex; opacity: .75; }
 .choice-card b { font-weight: 600; font-size: 14.5px; }
 .choice-card[aria-pressed="true"] { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); background: #f5f8fe; }
 .mail { flex: 1 1 280px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
