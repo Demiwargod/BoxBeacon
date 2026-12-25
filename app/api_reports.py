@@ -23,15 +23,17 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
+from .editions import refusal
+from .history import RANGES
 from .mailer import MailProblem, send
 from .settings import Settings
 from .spreadsheets import sheet, when
 from .weekly import email
 
 
-def routes(settings: Settings, week, power_cuts, lists, read_json) -> APIRouter:
+def routes(settings: Settings, week, power_cuts, lists, read_json, days_back=lambda days: days) -> APIRouter:
     """The routes. The rest are from app/main.py: `week()` writes the weekly report, `power_cuts()` lists them, and
-    `lists` has a function for each spreadsheet, giving its headings and rows."""
+    `lists` has a function for each spreadsheet, giving its headings and rows, and `days_back(days)` is how far back this edition goes."""
     api = APIRouter()
 
     @api.get("/api/reports/week")
@@ -62,6 +64,8 @@ def routes(settings: Settings, week, power_cuts, lists, read_json) -> APIRouter:
         """One list as a file."""
         if what not in lists:
             raise HTTPException(404, "There's no spreadsheet of that.")
+        if what == "readings" and days_back(RANGES.get(span, 0) // 86400) < RANGES.get(span, 0) // 86400:
+            raise HTTPException(402, refusal("history"))
         headings, rows = lists[what](device, label, span) if what == "readings" else lists[what]()
         name = re.sub(r"[^a-z0-9]+", "-", f"box beacon {what} {label if what == 'readings' else ''}".lower()).strip("-")
         return Response(sheet(headings, rows), media_type="text/csv; charset=utf-8",

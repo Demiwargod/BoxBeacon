@@ -19,7 +19,7 @@ from .device_types import AREAS, TYPES, address_of
 from .history import RANGES
 from .spreadsheets import when
 
-WORDS = {"ok": "OK", "warn": "Warning", "crit": "Critical", "purple": "Critical", "down": "Down", "offline": "Offline", "unknown": "Not known", "new": "New"}
+WORDS = {"ok": "OK", "warn": "Warning", "crit": "Critical", "purple": "Critical", "down": "Down", "offline": "Offline", "unknown": "Not known", "resting": "Not watched", "new": "New"}
 WHY = {"security": "Security update", "restart": "Restart waiting", "update": "Update", "unknown": "Can't say", "ok": "Up to date"}
 
 
@@ -28,6 +28,7 @@ class Lists:
 
     def __init__(self, classified, issues, store, patches, network, internet, history, made_by, mac_of):
         """`classified()` is every device with its type, `patches()` the Updates page, and the last two are from app/main.py."""
+        self.furthest_back = lambda: RANGES["year"]  # seconds. app/main.py makes it less in the free edition
         self.classified, self.issues, self.store, self.patches = classified, issues, store, patches
         self.network, self.internet, self.history, self.made_by, self.mac_of = network, internet, history, made_by, mac_of
 
@@ -74,10 +75,11 @@ class Lists:
         return ["Switch", "Port", "In use", "Speed, Mb/s", "What's on it", "Address", "MAC address", "VLAN", "Errors in 24 hours", "Port known?"], rows
 
     def internet_list(self) -> tuple[list[str], list]:
-        """Every dropout and speed test for a year, newest first."""
+        """Every dropout and speed test for a year, or as far back as this edition goes, newest first."""
         now = time.time()
-        gone = [(d["start"], ["Dropout", when(d["start"]), when(d["end"]), round(d["seconds"] / 60, 1), "", "", {"fine": "Fine", "gone": "Off too"}.get(d["router"], "Not known")]) for d in self.internet.dropouts(now - RANGES["year"], now)]
-        speeds = [(t["ts"], ["Speed test", when(t["ts"]), "", "", t["down"], t["up"], t["problem"]]) for t in self.internet.tests(now - RANGES["year"], now)]
+        start = now - self.furthest_back()
+        gone = [(d["start"], ["Dropout", when(d["start"]), when(d["end"]), round(d["seconds"] / 60, 1), "", "", {"fine": "Fine", "gone": "Off too"}.get(d["router"], "Not known")]) for d in self.internet.dropouts(start, now)]
+        speeds = [(t["ts"], ["Speed test", when(t["ts"]), "", "", t["down"], t["up"], t["problem"]]) for t in self.internet.tests(start, now)]
         return ["What", "Start", "End", "Lasted, minutes", "Down, Mb/s", "Up, Mb/s", "Your router, or what went wrong"], [row for _, row in sorted(gone + speeds, key=lambda pair: -pair[0])]
 
     def readings(self, device: str, label: str, span: str) -> tuple[list[str], list]:

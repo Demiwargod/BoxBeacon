@@ -121,6 +121,7 @@ class Device:
     extra: dict = field(default_factory=dict)  # facts for other parts of Box Beacon, such as a UPS running on its battery
     updates: list | None = None   # newer versions waiting, [{"name", "new", "now"}]. None when it can't say
     macs: list[str] = field(default_factory=list)  # hardware addresses, when it has more than one network socket and says so
+    resting: bool = False         # there are more devices than the licence covers, and this is one that isn't watched
 
     @property
     def status(self) -> Status:

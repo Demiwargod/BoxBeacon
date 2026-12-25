@@ -1100,7 +1100,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also list your Docker containers and check their health, but never sends their settings; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
 - **Switches are only looked at.** The questions go out over SNMP version 2c with a name made up for you, which only admins can see. That version isn't encrypted, so someone already listening on your network could learn the name, but all it's good for is looking. Give it to switches as *read-only*, and remove the `public` name they come with.
 - **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.
-- **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to, at the address it was saved for: change the address, and Box Beacon asks you for it again.
+- **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again. A licence key is sent to `boxbeacon.co.uk` once a day to see that it's good, with nothing about your network; the rest are never uploaded. Each is only used to sign in to the service it belongs to, at the address it was saved for: change the address, and Box Beacon asks you for it again.
 - **Every update brings security fixes for everything inside.** Box Beacon is built again each time, on the newest Python and libraries there are.
 
 Found a security problem? Please report it privately – see [SECURITY.md](SECURITY.md).
@@ -1111,8 +1111,10 @@ Copyright © 2026 Demi War Gods Software.
 
 Box Beacon is licensed under the [PolyForm Strict License 1.0.0](LICENSE). In short:
 
-- ✓ You may **use** Box Beacon for personal and other noncommercial purposes, including charities, schools and public bodies.
+- ✓ Anyone may use the **free edition**, at a house or at work, to watch up to 10 devices.
+- ✓ Anyone may use **everything**, on as many devices as they like, for the first 30 days.
+- ✓ You may use Box Beacon for personal and other noncommercial purposes, including charities, schools and public bodies.
 - ✕ You may not **copy, share or redistribute** it, or **change** it or build other software from it.
-- ✕ Commercial use needs a separate commercial licence from Demi War Gods Software.
+- ✕ Any other use at work needs a [business licence](https://boxbeacon.co.uk/costs) from Demi War Gods Software.
 
-The [full licence text](LICENSE) is what applies; this summary is only a guide.
+The first two are permissions from Demi War Gods Software on top of the [full licence text](LICENSE), which applies to everything else. This summary is only a guide. How the free trial, the free edition and a licence key work is in [Your licence](https://boxbeacon.co.uk/guide/licence).

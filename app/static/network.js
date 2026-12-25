@@ -576,7 +576,7 @@ let mapPick = "";         // what's pressed on it
 let mapNarrow = null;     // whether the phone's version was asked for
 let mapAll = "";          // the thing whose whole list is showing in the panel
 const HOW_KNOWN = { "worked out": ["ok", "Worked it out"], told: ["pen", "You told us"], guess: ["guess", "Best guess"] };
-const RINGS = { ok: "#2f9e5f", warn: "#e0a010", crit: "#cf3a34", down: "#cf3a34", purple: "#5f3dc4", offline: "#a7b2c1", unknown: "#8794a6", guess: "#d99a0c" };
+const RINGS = { ok: "#2f9e5f", warn: "#e0a010", crit: "#cf3a34", down: "#cf3a34", purple: "#5f3dc4", offline: "#a7b2c1", resting: "#c9d1dc", unknown: "#8794a6", guess: "#d99a0c" };
 
 /** The web behind everything: faint spokes, and threads that sag towards the middle like a real one. */
 function threads(rings, spokes) {
@@ -645,7 +645,7 @@ PAGES.map = {
     }).join("");
     const nodes = m.spots.map((s) => {
       const a = m.about[s.id] || {}, press = `data-spot="${esc(s.id)}"`, title = `<title>${esc(a.name)}${a.address ? `, ${esc(a.address)}` : ""}</title>`, on = s.id === mapPick;
-      if (s.kind === "dot") return `<circle class="dot-on" ${press} cx="${s.x}" cy="${s.y}" r="${on ? 8 : 6}" ${a.stage === "offline" ? 'fill="#fff" stroke="#a7b2c1" stroke-width="2.4"' : `fill="${RINGS[a.stage]}"${on ? ' stroke="#0e1a2b" stroke-width="2.4"' : ""}`}>${title}</circle>`;
+      if (s.kind === "dot") return `<circle class="dot-on" ${press} cx="${s.x}" cy="${s.y}" r="${on ? 8 : 6}" ${greyed(a) ? 'fill="#fff" stroke="#a7b2c1" stroke-width="2.4"' : `fill="${RINGS[a.stage]}"${on ? ' stroke="#0e1a2b" stroke-width="2.4"' : ""}`}>${title}</circle>`;
       const full = a.asked && s.kind !== "leaf" && a.kind !== "hidden", size = s.size * 1.18, ring = s.size > 30 ? 4 : s.size > 14 ? 3 : 2.6;
       const icon = a.kind === "hidden" ? '<path d="M8.3 9.2a3.8 3.8 0 1 1 5.6 3.3c-1.3.8-1.9 1.5-1.9 2.7M12 18.7v.1" stroke-width="2.4"/>' : PICTURES[a.kind === "internet" ? "internet" : a.kind === "gateway" ? "router" : icons[a.type] || a.type] || PICTURES[a.type === "website" ? "web" : a.kind] || PICTURES.other;
       const warn = ["warn", "crit", "down", "purple"].includes(a.stage) ? `<g transform="translate(${s.x + s.size * 0.72} ${s.y - s.size * 0.72})"><circle r="8" fill="${RINGS[a.stage]}" stroke="#fff" stroke-width="2"/><path d="M0-4V.8M0 3.9v.1" stroke="${a.stage === "warn" ? "#14202f" : "#fff"}" stroke-width="2" stroke-linecap="round"/></g>` : "";

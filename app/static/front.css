@@ -40,6 +40,7 @@
   --purple: #5f3dc4;
   --unknown: #6b7686;
   --offline: #d3dae3;
+  --resting: #e9edf3;
   color-scheme: light;
   font-family: "Chakra Petch", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -63,13 +64,13 @@ h2 { margin: 0; font-size: .9375rem; font-weight: 600; }
 .pill.crit, .pill.down { background: #fbe9e8; color: #a82722; }
 .pill.purple { background: #eee9fb; color: #5230b0; }
 .pill.off { padding-left: .5rem; }
-.pill.unknown, .pill.offline, .pill.off { background: #e9edf2; color: #445064; }
+.pill.unknown, .pill.offline, .pill.off, .pill.resting { background: #e9edf2; color: #445064; }
 .pill.info { background: #e6eefb; color: #1f4fae; padding-left: .5rem; }
 .pill.lock { background: var(--navy); color: #dce6f2; padding-left: .5rem; }
 .dot { width: 1.5rem; height: 1.5rem; border-radius: .375rem; display: inline-grid; place-items: center; flex: none; }
 .dot.ok { background: var(--ok); color: #fff; } .dot.warn { background: var(--warn); color: var(--text); }
 .dot.crit, .dot.down { background: var(--crit); color: #fff; } .dot.purple { background: var(--purple); color: #fff; }
-.dot.info { background: #2458c6; color: #fff; } .dot.unknown { background: var(--unknown); color: #fff; } .dot.offline { background: var(--offline); color: #445064; }
+.dot.info { background: #2458c6; color: #fff; } .dot.unknown { background: var(--unknown); color: #fff; } .dot.offline, .dot.resting { background: var(--offline); color: #445064; }
 @keyframes flash { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.4; } }
 @keyframes pulse { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.9); opacity: 0; } }
 .flash { animation: flash 1s infinite; }
@@ -89,7 +90,7 @@ td.r, th.r { text-align: right; }
 tr.opens { cursor: pointer; }
 tr.opens:hover > * { background: var(--sub); }
 tr.is-down > * { background: #fef4f4; }
-tr.is-offline > * { background: var(--sub); color: var(--muted); }
+tr.is-offline > *, tr.is-resting > * { background: var(--sub); color: var(--muted); }
 tr.opens a { color: inherit; font-weight: 600; }
 .list-table .c-name { white-space: nowrap; }
 .day { display: block; width: 100%; min-width: 6rem; height: .75rem; border-radius: .1875rem; overflow: hidden; } .day svg { display: block; width: 100%; height: 100%; }
@@ -102,7 +103,7 @@ button.tile:hover { border-color: var(--field); }
 .tile .k { font-size: .8125rem; color: var(--muted); display: flex; align-items: center; gap: .4375rem; }
 .tile strong { font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
 .sq { width: .5625rem; height: .5625rem; border-radius: .1875rem; flex: none; background: var(--unknown); }
-.sq.ok { background: var(--ok); } .sq.warn { background: var(--warn); } .sq.crit, .sq.down { background: var(--crit); } .sq.purple { background: var(--purple); } .sq.offline { background: var(--offline); }
+.sq.ok { background: var(--ok); } .sq.warn { background: var(--warn); } .sq.crit, .sq.down { background: var(--crit); } .sq.purple { background: var(--purple); } .sq.offline, .sq.resting { background: var(--offline); }
 /* The circle on the left and the lists on the right. They're the same height, whichever has more in it: the circle and the recent changes take up the slack. */
 .over { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1rem; }
 .circle-box, .info { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

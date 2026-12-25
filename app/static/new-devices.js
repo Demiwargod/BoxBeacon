@@ -40,7 +40,7 @@ PAGES.new = {
     const lists = can.admin && !networks ? `<section class="box">${scanSetup()}</section>` : count ? foundLists(found.new, false) : `<section class="box"><p class="empty">${esc(nothing)}</p></section>`;
     const warning = count && found.problem ? `<p class="hint amber">${esc(found.problem)}</p>` : "";
     const ignored = found.ignored.length ? `<p class="note">${found.ignored.length} ignored. <button type="button" class="text" data-ignored>${showIgnored ? "Hide them" : "Show them"}</button></p>${showIgnored ? foundLists(found.ignored, true) : ""}` : "";
-    return `${head}${bar}${missedNetworks()}${whosThat()}<div class="cols"><div class="found-lists">${warning}${lists}${ignored}</div>${can.admin ? `<section class="box pad add-panel" aria-live="polite">${addPanel()}</section>` : ""}</div>`;
+    return `${head}${bar}${noRoomLeft()}${missedNetworks()}${whosThat()}<div class="cols"><div class="found-lists">${warning}${lists}${ignored}</div>${can.admin ? `<section class="box pad add-panel" aria-live="polite">${addPanel()}</section>` : ""}</div>`;
   },
 };
 

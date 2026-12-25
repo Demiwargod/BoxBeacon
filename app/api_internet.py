@@ -25,8 +25,8 @@ from .settings import Settings
 SPANS = (7, 30, 90, 365)
 
 
-def routes(settings: Settings, record: InternetRecord, watch_changed, read_json) -> APIRouter:
-    """The routes. The last two are functions from app/main.py."""
+def routes(settings: Settings, record: InternetRecord, watch_changed, read_json, days_back=lambda days: days) -> APIRouter:
+    """The routes. The last three are functions from app/main.py. `days_back(days)` is how far back this edition lets someone look."""
     api = APIRouter()
 
     @api.get("/api/internet")
@@ -34,7 +34,7 @@ def routes(settings: Settings, record: InternetRecord, watch_changed, read_json)
         """The page, for the last week, month, quarter or year."""
         if days not in SPANS:
             raise HTTPException(400, "Choose 7, 30, 90 or 365 days.")
-        return record.view(days=days)
+        return record.view(days=days_back(days))
 
     @api.put("/api/internet")
     async def save_internet(request: Request):
@@ -46,7 +46,7 @@ def routes(settings: Settings, record: InternetRecord, watch_changed, read_json)
             raise HTTPException(400, str(why))
         if settings.values["internet"]["on"] != was_on:
             await watch_changed()
-        return record.view()
+        return record.view(days=days_back(30))
 
     @api.post("/api/internet/test")
     async def test_now():
@@ -56,6 +56,6 @@ def routes(settings: Settings, record: InternetRecord, watch_changed, read_json)
         if not record.testing:
             test_now.task = asyncio.create_task(record.test())  # kept, or Python may tidy the task away while it runs
             await asyncio.sleep(0.05)  # so the answer already says it's running
-        return record.view()
+        return record.view(days=days_back(30))
 
     return api

@@ -61,6 +61,7 @@ Endpoints:
     app/api_keys.py         keys for other programs, and who changed what
     app/api_outside.py      /api/v1/, the API for other programs
     app/api_office.py       what's too old, Cyber Essentials, stickers, and the pages an office prints
+    app/api_licence.py      the trial, the licence key, and which devices it covers
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -111,11 +112,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
+from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_keys, api_licence, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, maintenance, printers_3d, weekly
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
 from .agents import ID_PATTERN, build_device
+from .allowance import Allowance
 from .arrivals import Arrivals
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
@@ -131,6 +133,7 @@ from .change_log import ChangeLog
 from .cloud import Cloud
 from .cyber import readiness
 from .incoming import json_object, read_body
+from .editions import FREE_DAYS, FREE_DEVICES, needed_for, refusal
 from .episodes import episode
 from .entra import COOKIE, PENDING_SECONDS, SESSION_SECONDS, STARTED_COOKIE, EntraSignIn, Sessions, SignInRefused
 from .catalogue import CATALOGUE
@@ -141,6 +144,7 @@ from .history import History
 from .internet import FINE, GONE, NOT_KNOWN, InternetRecord
 from .issues import STRANGER, Alert, Issues, Problem
 from .keys import OPEN_TO_KEYS, Keys
+from .licence import Licence
 from .lists import Lists
 from .local_tls import LocalCertificates, https_link
 from .own_certificate import NameInUse, OwnCertificate
@@ -180,14 +184,16 @@ store = Store(cfg["general"]["data_dir"])
 collectors: list[Collector] = build_collectors(cfg)
 agent_reports: dict[str, tuple[dict, float]] = {}  # id -> (payload, received time)
 settings = Settings(cfg["general"]["data_dir"])
+licence = Licence(settings)
+allowance = Allowance(store.db, lambda: licence.plan().devices)
 history = History(cfg["general"]["data_dir"], lambda: settings.values["history"])
 store.on_reading = history.record
 forecasts = Forecasts(history)
 store.more_checks = lambda device: filling_up(device)
 power_cuts = PowerCuts(store.db)
-issues = Issues(store.db, lambda: settings.values["maintenance"]["windows"])
+issues = Issues(store.db, lambda: settings.values["maintenance"]["windows"] if licence.has("downtime") else [])
 outbox = Outbox(store.db, lambda: settings.values["email"], send_email)
-channels = Channels(store.db, lambda: settings.values["alerts"]["channels"])
+channels = Channels(store.db, lambda: settings.values["alerts"]["channels"], every_kind=lambda: licence.has("alerts"))
 arrivals = Arrivals(store.db)
 scan = NetworkScan(store.db, lambda: settings.values["scan"])
 cloud = Cloud(store.db, lambda: settings.values["cloud"]["connections"], lambda: settings.values["history"])
@@ -209,7 +215,7 @@ book = SwitchBook(store.db, history.note)  # what every switch says about its po
 network = Network(store, settings, book, scan, wired_to, classified=lambda now: classified(now),
                   neighbours=lambda: [item for collector in running for item in collector.neighbours],
                   fronts=lambda: {device_id: ports for collector in running for device_id, ports in collector.fronts.items()},
-                  hosts=lambda rows: containers.hosts_view(rows, every_report()))
+                  hosts=lambda rows: containers.hosts_view([row for row in rows if not row[0].resting], every_report()))
 issues.behind = network.connected_through
 finder = SwitchFinder(settings, scan)
 patches = Patches(store.db, settings, network)
@@ -359,6 +365,27 @@ def look_at_agents() -> None:
             store.upsert(build_pc_device(pc, payload, received, cfg))
 
 
+def look_at_licence(now: float | None = None) -> None:
+    """Start the trial if it hasn't begun, tell people before anything stops, and make sure exactly what's covered is being watched."""
+    licence.begin(now)
+    if said := licence.news(what_stops(), now):
+        title, words = said
+        tell_news(title, [Story(title, words, "news", settings.link() and f"{settings.link()}/#settings/licence")], now or time.time(), everyone=True)
+    allowance.still_here(list(store.devices), now)
+    store.look_again()
+
+
+async def check_licence() -> None:
+    """Ask the licence service about the key, once a day."""
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await licence.look()
+        except Exception as problem:
+            trouble("licence", problem)
+        await asyncio.sleep(60)
+
+
 async def watchdog() -> None:
     """Every half minute: notice quiet agents, note the colours for the 24-hour bars, and look for issues to alert about.
 
@@ -366,7 +393,7 @@ async def watchdog() -> None:
     most: whatever goes wrong with the others, the alerts still go out.
     """
     while True:
-        for part in (look_at_agents, record_areas, look_for_issues, look_for_arrivals, look_for_power_cuts, store.write_reports):
+        for part in (look_at_agents, look_at_licence, record_areas, look_for_issues, look_for_arrivals, look_for_power_cuts, store.write_reports):
             try:
                 part()
             except Exception as problem:
@@ -475,7 +502,8 @@ async def read_clouds() -> None:
     await asyncio.sleep(10)
     while True:
         try:
-            await cloud.check()
+            if licence.has("cloud"):
+                await cloud.check()
         except Exception as problem:
             trouble("cloud", problem)
         await asyncio.sleep(60)
@@ -499,12 +527,57 @@ def classified(now: float | None = None) -> list[tuple]:
     return rows
 
 
+def watched(now: float | None = None) -> list[tuple]:
+    """The same, without the ones that are resting because the licence doesn't cover them. For everything that looks at how devices are."""
+    return [row for row in classified(now) if not row[0].resting]
+
+
 def may_be_off(device) -> bool:
     """True for a device people switch off (a PC, laptop, phone or tablet), going by its type in Settings."""
     return comes_and_goes(sort_device(device, settings.values["device_types"]).type)
 
 
 store.may_be_off = may_be_off
+
+
+def counts_as_one(device: Device) -> bool:
+    """True for a device that counts towards the licence. The internet connection doesn't, nor a UniFi site as a whole, nor a card that
+    only says something couldn't be reached, nor a switch somebody filled in by hand, which nothing can be read from."""
+    return not device.id.endswith((":collector", ":internet", ":site")) and not device.id.startswith("told:")
+
+
+store.covers = lambda device: not counts_as_one(device) or allowance.covers(device.id, sort_device(device, settings.values["device_types"]).type)
+
+
+def counted_devices(limit: int | None) -> list[dict]:
+    """Every device that counts towards the licence, the first to be watched first, and whether it's one of the `limit` that would be."""
+    places = {device_id: place for place, device_id in enumerate(allowance.in_order())}
+    chosen = None if limit is None else allowance.watched(limit)
+    rows = [{"id": device.id, "name": device.name, "type": TYPES[kind.type][0], "address": address_of(device), "watched": chosen is None or device.id in chosen}
+            for device, kind, *_ in classified() if counts_as_one(device)]
+    return sorted(rows, key=lambda row: places.get(row["id"], len(places)))
+
+
+def what_stops() -> list[str]:
+    """What this Box Beacon has now that the free edition would switch off, in words. Nothing, if it would make no difference."""
+    some = lambda count, one, many: [f"{count} {one if count == 1 else many}"] if count else []  # noqa: E731
+    values, extra = settings.values, sum(counts_as_one(device) for device in store.devices.values()) - FREE_DEVICES
+    ways = [channel for channel in values["alerts"]["channels"] if channel["on"]]
+    now = time.time()
+    return [*some(max(0, extra), "device stops being watched", "devices stop being watched"),
+            *(["Alerts by email stop"] if values["email"]["enabled"] else []),
+            *some(len(ways) - len(channels.allowed(ways, everything=False)), "phone, channel or webhook stops getting alerts", "phones, channels or webhooks stop getting alerts"),
+            *some(sum(maintenance.next_start(w, now) is not None or maintenance.on_until(w, now) is not None for w in values["maintenance"]["windows"]), "piece of planned downtime is ignored", "pieces of planned downtime are ignored"),
+            *some(sum(person["role"] != "admin" for person in users.people.values()), "person who isn't an admin can't sign in", "people who aren't admins can't sign in"),
+            *some(len(values["cloud"]["connections"]), "cloud account isn't read", "cloud accounts aren't read"),
+            *some(len(keys.all), "other program can't read Box Beacon", "other programs can't read Box Beacon")]
+
+
+def licence_changed() -> None:
+    """A key was added or taken away, or someone chose which devices are watched: make it count now, not in half a minute."""
+    store.look_again()
+    look_at_agents()
+    network.changed()
 
 
 def offline_card(shown: dict) -> dict:
@@ -521,7 +594,7 @@ def record_areas(now: float | None = None) -> None:
     Offline PCs and phones don't count against their area.
     """
     worst: dict[str, int] = {}
-    rows = classified(now)
+    rows = watched(now)
     for _, _, area, st, _, _ in rows:
         worst[area] = max(worst.get(area, 0), STAGE_RANK[st])
     if worst:
@@ -536,7 +609,7 @@ LEVEL_OF = {Status.WARN: "warn", Status.CRIT: "crit"}
 def problems_now(now: float) -> tuple[list[Problem], set, set[str]]:
     """What's wrong now, what can't be judged now, and everything that's known, for app/issues.py."""
     problems, unsure, known = [], set(), set()
-    for device, _, area, st, _, _ in classified(now):
+    for device, _, area, st, _, _ in watched(now):
         known.add(device.id)
         if st == "offline" or all(check.status == Status.UNKNOWN for check in device.checks):
             unsure.add(device.id)  # switched off, or its connection is failing: nothing new can be said about it
@@ -561,6 +634,8 @@ def problems_now(now: float) -> tuple[list[Problem], set, set[str]]:
             unsure.add(row["device_id"])
         elif row["level"] != "ok":
             problems.append(Problem(row["device_id"], row["name"], "internet", "Certificate", row["words"], row["level"]))
+    if not licence.has("cloud"):
+        return problems, unsure, known
     known |= {f"cloud:{connection['id']}" for connection in settings.values["cloud"]["connections"]}
     over, waiting = cloud.problems(now)
     problems += [Problem(device_id, name, "cloud", check, words, level) for device_id, name, check, words, level in over]
@@ -581,16 +656,19 @@ def look_for_issues(now: float | None = None) -> None:
 def tell_people(alerts: list[Alert], now: float) -> None:
     """Put alerts in the queue for everyone who asked for them, by email, phone and chat."""
     email, link = settings.values["email"], settings.link()
-    if email["enabled"]:
+    if email["enabled"] and licence.has("alerts"):
         outbox.add(emails_for(alerts, email["recipients"], network.connected_through, link, now), now)
     channels.alert(alerts, network.connected_through, link, now)
 
 
-def tell_news(subject: str, stories: list[Story], now: float) -> None:
-    """Tell everyone who gets everything about something that isn't a fault: something new on the network, or a power cut that's over."""
-    channels.news(subject, stories, now)
+def tell_news(subject: str, stories: list[Story], now: float, everyone: bool = False) -> None:
+    """Tell everyone who gets everything about something that isn't a fault: something new on the network, or a power cut that's over.
+
+    `everyone` is for the last message before some of them stop hearing: it goes to them too, whatever the licence covers.
+    """
+    channels.news(subject, stories, now, everyone)
     email = settings.values["email"]
-    if email["enabled"]:
+    if email["enabled"] and (everyone or licence.has("alerts")):
         outbox.add([(person["email"], subject, *letter(stories)) for person in email["recipients"] if GETS[person["gets"]] == GETS["all"]], now)
 
 
@@ -604,7 +682,7 @@ def filling_up(device: Device) -> list[Check]:
 def look_for_power_cuts(now: float | None = None) -> None:
     """Notice when things started again together, and tell the story once it has settled."""
     now, seen, battery = now or time.time(), [], None
-    for device, kind, _, st, _, _ in classified(now):
+    for device, kind, _, st, _, _ in watched(now):
         seen.append(Seen(device.id, device.name, kind.type, st not in ("down", "offline", "unknown"), device.booted, network.connected_through(device.id)))
         if kind.type == "ups" and "on_battery" in device.extra:
             battery = bool(battery) or device.extra["on_battery"]
@@ -617,10 +695,10 @@ def look_for_power_cuts(now: float | None = None) -> None:
 def write_weekly_report(now: float | None = None) -> dict:
     """Last week in plain words. Everything it says comes from the same places as the pages."""
     now = now or time.time()
-    filling = [(device.name, f"device/{quote(device.id, safe='')}", label, days) for device, *_ in classified(now) for label, days in forecasts.of(device.id).items() if days <= WARN_WITHIN]
+    filling = [(device.name, f"device/{quote(device.id, safe='')}", label, days) for device, *_ in watched(now) for label, days in forecasts.of(device.id).items() if days <= WARN_WITHIN]
     return weekly.write_week({
-        "issues": issues.listing(now), "watching": len(store.devices), "certificates": site_certificates.rows(now), "filling": filling, "arrivals": arrivals_view(),
-        "updates": patches.view(classified(now), every_report(), now)["rows"], "power": power_cuts.view(now - weekly.WEEK), "too_old": too_old.rows(classified(now), made_by, now),
+        "issues": issues.listing(now), "watching": len(watched(now)), "certificates": site_certificates.rows(now), "filling": filling, "arrivals": arrivals_view(),
+        "updates": patches.view(watched(now), every_report(), now)["rows"], "power": power_cuts.view(now - weekly.WEEK), "too_old": too_old.rows(watched(now), made_by, now),
         "internet": internet_record.totals(now - weekly.WEEK, now) if internet_record.since else None,
         "internet_before": internet_record.totals(now - 2 * weekly.WEEK, now - weekly.WEEK) if internet_record.since else None}, now)
 
@@ -630,7 +708,7 @@ def send_weekly_report(now: float | None = None) -> None:
     now, conf = now or time.time(), settings.values["email"]
     people = [person["email"] for person in conf["recipients"] if person.get("weekly")]
     this_week = weekly.due(settings.values["reports"]["weekly_sent"], now)
-    if this_week and people and conf["enabled"]:
+    if this_week and people and conf["enabled"] and licence.has("reports"):
         settings.values["reports"]["weekly_sent"] = this_week
         settings.save()
         subject, text, html = weekly.email(write_weekly_report(now), settings.link())
@@ -790,7 +868,7 @@ async def lifespan(_app: FastAPI):
     await listener.start()
     await start_https()  # also opens the wall screen's ports, when it's switched on
     background = [asyncio.create_task(loop()) for loop in
-                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds, test_speed)]
+                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds, test_speed, check_licence)]
     yield
     for task in background:
         task.cancel()
@@ -1169,7 +1247,10 @@ async def require_login(request: Request, call_next):
         return await call_next(request)
     if not passwords_in_use() and SSO is None and entra is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
+    locked = "" if licence.has(needed := needed_for(request.method, path)) else needed  # the part of Box Beacon this belongs to, if it needs a licence and there isn't one
     if path.startswith(OPEN_TO_KEYS) and request.method == "GET" and (key := keys.whose(request.headers)):
+        if locked:
+            return JSONResponse({"detail": refusal(locked), "needs": locked}, status_code=402)
         request.state.user = {"id": key["id"], "name": key["name"], "email": "", "role": "reader", "via": "key"}
         return await call_next(request)
     person = await who_is_asking(request)
@@ -1179,10 +1260,14 @@ async def require_login(request: Request, call_next):
         return signin_page("You're not on the list", f"<p>{escape(person['email'])} can't use this Box Beacon yet. "
                            "Ask whoever looks after it to add you in Settings → Users and roles.</p>",
                            BUTTON.format(href="/auth/signout", text="Sign out"), status=403)
+    if users.switched_on and person["role"] != "admin" and not licence.has("people"):
+        return only_admins(request, person)
     if from_another_site(request):
         return JSONResponse({"detail": "Refused: that request came from another site."}, status_code=403)
     if not may(person["role"], request.method, path):
         return JSONResponse({"detail": "Your role can't do that. Ask a Box Beacon admin if you need to."}, status_code=403)
+    if locked:
+        return JSONResponse({"detail": refusal(locked), "needs": locked}, status_code=402)
     request.state.user = person
     users.seen(person["id"], person["via"])
     changing = request.method not in ("GET", "HEAD", "OPTIONS")
@@ -1192,6 +1277,14 @@ async def require_login(request: Request, call_next):
         given = " ".join(filter(None, (names.get(str(value)) for value in request.scope.get("path_params", {}).values())))
         changes.request(request.method, getattr(request.scope.get("route"), "path", path), person, given or getattr(request.state, "named", ""))
     return response
+
+
+def only_admins(request: Request, person: dict) -> Response:
+    """The answer to someone who isn't an admin, in the free edition. Admins can always sign in, so nobody is locked out of their own Box Beacon."""
+    words = "The free edition is for one person, so only admins can sign in. Ask yours to add a licence, and everything will be as it was."
+    if request.scope["path"].startswith("/api/"):
+        return JSONResponse({"detail": words}, status_code=403)
+    return signin_page("Only admins for now", f"<p>Hello {escape(person['name'])}. {words}</p>", BUTTON.format(href="/auth/signout", text="Sign out"), status=403)
 
 
 def names_now() -> dict[str, str]:
@@ -1487,6 +1580,17 @@ def made_by(device: Device, type_key: str) -> dict:
     return {"maker": maker, "model": model, "group": group_of(type_key, maker) if type_key in KINDS else ""}
 
 
+def resting_card(shown: dict) -> dict:
+    """How a device the licence doesn't cover is shown."""
+    return {**shown, "status": "resting", "summary": f"Not watched. {'The free edition' if licence.plan().kind == 'free' else 'Your licence'} covers {licence.plan().devices} devices"}
+
+
+def card_of(device: Device, st: str) -> dict:
+    """A device as the pages show it."""
+    shown = device.to_dict()
+    return offline_card(shown) if st == "offline" else resting_card(shown) if st == "resting" else shown
+
+
 def state_payload() -> dict:
     """Everything the dashboard shows. The wall screen shows a trimmed copy (app/wall.py)."""
     # Name order everywhere (NAS1, NAS2 ... NAS10), so tiles and cards stay put as statuses change.
@@ -1494,8 +1598,9 @@ def state_payload() -> dict:
     rows = classified(now)
     devices = [r[0] for r in rows]
     # A PC or phone that's off isn't a problem, so it's counted on its own and left out of the worst colours.
-    off = {r[0].id for r in rows if r[3] == "offline"}
-    counts = {**{s.label: 0 for s in Status}, "offline": len(off)}
+    # Nor is one that isn't being watched.
+    off = {r[0].id for r in rows if r[3] in ("offline", "resting")}
+    counts = {**{s.label: 0 for s in Status}, **{st: sum(r[3] == st for r in rows) for st in ("offline", "resting")}}
     for d in devices:
         if d.id not in off:
             counts[d.status.label] += 1
@@ -1510,7 +1615,7 @@ def state_payload() -> dict:
 
     overall = max((d.status for d in devices if d.id not in off), default=Status.OK if off else Status.UNKNOWN)
     bars, tabs = store.device_history(now), network.tab_counts(now)
-    hosts = containers.hosts_view(rows, every_report())
+    hosts = containers.hosts_view([row for row in rows if not row[0].resting], every_report())
     inside = {host["id"]: len(host["containers"]) for host in hosts}
     return {
         "title": cfg["general"]["title"],
@@ -1524,7 +1629,7 @@ def state_payload() -> dict:
         "stages": {name: sum(r[3] == name for r in rows) for name in STAGE_RANK},
         "timing": cfg["timing"],
         "devices": [
-            {**(offline_card(device.to_dict()) if st == "offline" else device.to_dict()), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
+            {**card_of(device, st), "type": kind.type, "type_label": TYPES[kind.type][0], "short": short_of(device),
              "area": area, "stage": st, "key": short_key(device.id),
              "since": since, "scale": scale(st, crit_since, now, cfg["timing"]), "down": st == "down",
              "history": bars.get(device.id, []), "address": address_of(device), **made_by(device, kind.type), "behind": network.connected_through(device.id), "link_found": network.found_link(device.id),
@@ -1536,6 +1641,7 @@ def state_payload() -> dict:
         "types": [{"key": key, "label": label, "area": area} for key, (label, area, _) in TYPES.items()],
         "headings": [{"key": key, "label": label, "icon": icon} for key, (label, icon) in AREAS.items()],
         "issues_by_hand": issues.opened_by_hand(),
+        "licence": {key: value for key, value in licence.view(now).items() if key in ("kind", "name", "devices", "until", "days_left", "has", "ended")} | {"free_days": FREE_DAYS, "free_devices": FREE_DEVICES, "count": sum(counts_as_one(device) for device in devices)},
     }
 
 
@@ -1555,14 +1661,14 @@ def menu_counts(now: float) -> dict:
     """The numbers beside Map, Cloud, Issues, New devices and Certificates in the menu."""
     bad = [row["level"] for row in site_certificates.rows(now) if row["level"] in ("warn", "crit")]
     try:
-        security, old = patches.view(classified(now), every_report(), now)["counts"]["security"], too_old.count(too_old.rows(classified(now), made_by, now))
+        security, old = patches.view(watched(now), every_report(), now)["counts"]["security"], too_old.count(too_old.rows(watched(now), made_by, now))
     except Exception as problem:  # the menu is on every page: better without these numbers than no pages at all
         trouble("updates", problem)
         security, old = 0, 0
     found = scan_view()
     return {"issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]), "found": found_in_menu(found["new"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
-            "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
+            "cloud": len(cloud.problems(now)[0]) if licence.has("cloud") else 0, "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
             "security": security, "old": old}
 
 
@@ -1577,7 +1683,7 @@ class OfficeFacts:
     @staticmethod
     def too_old() -> list[dict]:
         """The Too old page's lines."""
-        return too_old.rows(classified(), made_by)
+        return too_old.rows(watched(), made_by)
 
     @staticmethod
     def devices() -> list[tuple[str, str, str]]:
@@ -1594,7 +1700,7 @@ class OfficeFacts:
     def somebody_is_told() -> bool:
         """Whether anyone gets a message about something that isn't urgent, like a report from a sticker."""
         email = settings.values["email"]
-        return any(c["on"] and c["gets"] == "all" for c in settings.values["alerts"]["channels"]) or (email["enabled"] and any(p["gets"] == "all" for p in email["recipients"]))
+        return any(c["on"] and c["gets"] == "all" for c in channels.allowed(settings.values["alerts"]["channels"])) or (email["enabled"] and licence.has("alerts") and any(p["gets"] == "all" for p in email["recipients"]))
 
     @staticmethod
     def main_switch() -> str:
@@ -1616,7 +1722,7 @@ class OfficeFacts:
     @staticmethod
     def cyber() -> dict:
         """What the Cyber Essentials page is made from."""
-        now, rows, joined = time.time(), classified(), arrivals_view()
+        now, rows, joined = time.time(), watched(), arrivals_view()
         weak = [UI_USER] if login_configured() and not two_step.on(MAIN_ADMIN) else []
         weak += [p["name"] for p in users.people.values() if p["password"] and not two_step.on(p["id"])]
         return readiness({"devices": rows, "too_old": too_old.rows(rows, made_by, now), "updates": patches.view(rows, every_report(), now)["rows"], "made_by": made_by, "sign_in": weak,
@@ -1774,6 +1880,7 @@ async def forget_device(dev_id: str):
 def forget_everything(dev_id: str) -> None:
     """A device has been removed: its card, its graphs, its issues, its ports and what it's connected through."""
     store.remove(dev_id)
+    allowance.forget(dev_id)
     history.forget(dev_id)
     history.forget(ports_id(dev_id))
     patches.forget(dev_id)
@@ -2427,16 +2534,25 @@ app.include_router(api_help_desk.routes(
 app.include_router(api_network.routes(
     settings, network, finder, watch_changed=apply_settings, forget_device=forget_everything, read_json=json_object,
     unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""},
-    hosts=lambda: containers.hosts_view(classified(), every_report())))
-app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
-lists = Lists(classified, issues, store, lambda: patches.view(classified(), every_report()), network, internet_record, history, made_by, mac_of)
-app.include_router(api_reports.routes(settings, week=lambda: write_weekly_report(), power_cuts=power_cuts.view, lists=lists.all(), read_json=json_object))
+    hosts=lambda: containers.hosts_view(watched(), every_report())))
+app.include_router(api_patches.routes(settings, patches, everything=lambda: watched(), reports=every_report, read_json=json_object))
+
+
+def days_back(wanted: int) -> int:
+    """How far back someone may look: as far as they ask, or a week in the free edition."""
+    return wanted if licence.has("history") else min(wanted, FREE_DAYS)
+
+
+lists = Lists(classified, issues, store, lambda: patches.view(watched(), every_report()), network, internet_record, history, made_by, mac_of)
+lists.furthest_back = lambda: days_back(365) * 86400
+app.include_router(api_licence.routes(licence, allowance, counted=counted_devices, stops=what_stops, changed=licence_changed, read_json=json_object))
+app.include_router(api_reports.routes(settings, week=lambda: write_weekly_report(), power_cuts=power_cuts.view, lists=lists.all(), read_json=json_object, days_back=days_back))
 app.include_router(api_office.routes(settings, issues, too_old, written, OfficeFacts, read_json=json_object))
 app.include_router(api_keys.routes(keys, changes, read_json=json_object))
 app.include_router(api_outside.routes(
     state=state_payload, mac_of=lambda device_id: mac_of(store.devices[device_id]), place_of=network.place_of, about=written.about, issues=lambda: issues.listing(),
     switches=lambda: network.switches_view()["switches"], internet=lambda days: internet_record.view(days=days), version=__version__))
-app.include_router(api_internet.routes(settings, internet_record, watch_changed=apply_settings, read_json=json_object))
+app.include_router(api_internet.routes(settings, internet_record, watch_changed=apply_settings, read_json=json_object, days_back=days_back))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(
     users, password_sessions, two_step, main_admin=lambda: UI_USER if login_configured() else "", read_json=json_object, is_right=is_right, is_mine=is_mine,
@@ -2445,8 +2561,8 @@ app.include_router(api_new_devices.routes(
     settings, scan, pi_codes, look_for_ups=look_for_ups, scan_view=scan_view, scanned=follow_addresses, watch_changed=apply_settings, choose_type=choose_check_type, forget_device=forget_everything,
     dashboard_url=lambda: secure.dashboard_url() if secure.address_parts()[0] else "", agent_token=lambda: cfg["agents"]["token"], token_can_be_guessed=token_can_be_guessed, read_json=json_object))
 app.include_router(api_alerts.routes(
-    settings, channels, outbox, who=lambda request: request.state.user["name"], whose_is_it=whose_is_it,
+    settings, channels, outbox, who=lambda request: request.state.user["name"], whose_is_it=whose_is_it, every_kind=lambda: licence.has("alerts"),
     learning_until=arrivals.learning_until, scan_view=scan_view, read_json=json_object))
 app.include_router(api_watch.routes(
-    settings, history, site_certificates, watch_changed=apply_settings,
+    settings, history, site_certificates, watch_changed=apply_settings, days_back=days_back,
     issue_for=lambda device_id: issues.for_device(device_id).get("Certificate"), read_json=json_object))

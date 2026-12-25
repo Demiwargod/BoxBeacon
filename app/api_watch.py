@@ -22,12 +22,13 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 
 from .certs import Certificates
+from .editions import refusal
 from .history import RANGES, History
 from .settings import Settings
 
 
-def routes(settings: Settings, history: History, certificates: Certificates, watch_changed, issue_for, read_json) -> APIRouter:
-    """The routes. The last three arguments are functions from app/main.py, named after what they do."""
+def routes(settings: Settings, history: History, certificates: Certificates, watch_changed, issue_for, read_json, days_back=lambda days: days) -> APIRouter:
+    """The routes. The last four arguments are functions from app/main.py, named after what they do."""
     api = APIRouter()
 
     # ------------------------------------------------------------ graphs
@@ -36,6 +37,8 @@ def routes(settings: Settings, history: History, certificates: Certificates, wat
         """The points for one graph. Without a label, just the list of what can be graphed."""
         if span not in RANGES:
             raise HTTPException(400, "Choose day, week, month or year.")
+        if days_back(RANGES[span] // 86400) < RANGES[span] // 86400:
+            raise HTTPException(402, refusal("history"))
         labels = history.labels(device_id)
         points = await asyncio.to_thread(history.graph, device_id, label, span) if label else []
         now = time.time()
