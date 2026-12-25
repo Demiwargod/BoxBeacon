@@ -111,10 +111,10 @@ def test_a_switch_that_went_first_is_where_to_start():
 
 
 def test_a_program_and_the_machine_it_runs_on():
-    host = {"to": "agent:docker", "to_name": "Docker01", "port": "", "link": "inside"}
+    host = {"to": "agent:docker", "to_name": "Docker host", "port": "", "link": "inside"}
     mine = [event(1, NOW, "warn", "Latency – 102 ms", device="watched:added:dns", name="AdGuard page")]
-    busy = event(2, NOW, "warn", "CPU – 97%", device="agent:docker", name="Docker01")
-    assert story(mine[0], mine, [busy], host, "app")["suggests"] == "Docker01, which it runs on, had a problem at the same time. Start there."
+    busy = event(2, NOW, "warn", "CPU – 97%", device="agent:docker", name="Docker host")
+    assert story(mine[0], mine, [busy], host, "app")["suggests"] == "Docker host, which it runs on, had a problem at the same time. Start there."
     # Another container being unhealthy has nothing to do with this one.
     assert story(mine[0], mine, [{**busy, "summary": "Docker health – Unhealthy: wiki"}], host, "app")["suggests"] == "They may have the same cause."
     assert "look at the program itself" in story(mine[0], mine, (), host, "app")["suggests"]
