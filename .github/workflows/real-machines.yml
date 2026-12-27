@@ -1,8 +1,9 @@
 # Test 1 on real machines, for every pull request:
 #   * the agent installed, updated and removed for real on Windows, macOS and
 #     Linux (tests/real_machine.py);
-#   * Box Beacon built and started with Docker, the way the README says
-#     (tests/docker_setup.py).
+#   * Box Beacon built and started with Docker, by hand, the way the guide says
+#     (tests/docker_setup.py);
+#   * and with the one-line installer (tests/real_install.py).
 name: real machines
 on:
   pull_request:
@@ -38,3 +39,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build it, start it and look
         run: python3 tests/docker_setup.py
+
+  installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install it with one line, look, and do it again
+        run: python3 tests/real_install.py

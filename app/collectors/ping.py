@@ -4,7 +4,8 @@ cameras, the DVR, an ISP router, a web UI...
 
 Each target can be:
   host only          -> ICMP ping
-  host + port        -> TCP connect (e.g. port 53 for DNS, 22 for SSH)
+  host + port        -> TCP connect (e.g. 22 for SSH)
+  host + port 53     -> a real DNS question, see dns.py
   url                -> HTTP(S) GET, must answer with a status below 400
 
 One slow or odd target never holds up the rest: each gets 15 seconds at most.
@@ -27,6 +28,7 @@ import httpx
 
 from ..models import CATEGORIES, Check, Device, Status
 from ..thresholds import metric
+from . import dns
 from .base import Collector, friendly_error
 
 LONGEST = 15  # seconds that any one check may take
@@ -43,6 +45,7 @@ class PingCollector(Collector):
         super().__init__(conf, cfg)
         self.targets = conf.get("targets") or []
         self.http = httpx.AsyncClient(verify=False, timeout=10, follow_redirects=True)
+        self.lost: dict[str, dns.LostQuestions] = {}  # by address, for the DNS servers
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -66,6 +69,9 @@ class PingCollector(Collector):
             category = "service"
         dev = Device(id=self.dev_id(target.get("id") or name), name=name, category=category, source=self.source)
 
+        if not target.get("url") and str(target.get("port")) == str(dns.PORT):
+            return await self._dns(dev, target)
+
         ok, latency, detail = False, None, ""
         try:
             if target.get("url"):
@@ -86,6 +92,41 @@ class PingCollector(Collector):
             gauge, check = metric("Latency", latency, self.cfg["thresholds"]["latency_ms"], " ms", 500)
             dev.gauges.append(gauge)
             dev.checks.append(check)
+        return dev
+
+    async def _dns(self, dev: Device, target: dict) -> Device:
+        """A DNS server's card: whether it really looks names up, how quickly, and how often it has to be asked twice."""
+        host = target["host"]
+        dev.info["Address"] = f"{host}:{dns.PORT}"
+        limits = self.cfg["thresholds"]["latency_ms"]
+        try:
+            answer = await asyncio.wait_for(dns.look_up(host, name=target.get("ask") or dns.ASK_FOR, slow=limits[0]), timeout=LONGEST)
+        except (ConnectionRefusedError, asyncio.TimeoutError):
+            dev.checks.append(Check("Reachable", Status.CRIT, f"Port {dns.PORT} closed or not answering"))
+            return dev
+        except Exception as exc:  # one bad target shouldn't break the rest
+            dev.checks.append(Check("Reachable", Status.CRIT, friendly_error(exc)))
+            return dev
+
+        count = self.lost.setdefault(host, dns.LostQuestions())
+        if answer.over_tcp and count.has_answered:
+            answer = answer._replace(lost=True, over_tcp=False)  # it does answer the usual way: both questions got lost
+        if answer.said == dns.COULD_NOT:
+            dev.checks.append(Check("Reachable", Status.CRIT, "It's on, but it can't look names up"))
+        elif answer.said == dns.WILL_NOT:
+            dev.checks.append(Check("Reachable", Status.WARN, "It won't look names up for Box Beacon"))
+        elif answer.over_tcp:
+            dev.checks.append(Check("Reachable", Status.WARN, "It only answers over TCP, and most things ask over UDP"))
+        else:
+            count.has_answered = True
+            dev.checks.append(Check("Reachable", Status.OK, f"Looks names up ({answer.ms:.0f} ms)"))
+        if answer.ms is None:
+            return dev
+        gauge, check = metric("Latency", answer.ms, limits, " ms", 500)
+        dev.gauges.append(gauge)
+        dev.checks.append(check)
+        too_many, words = count.add(answer.lost)
+        dev.checks.append(Check("Lost questions", Status.WARN if too_many else Status.OK, words))
         return dev
 
     async def _icmp(self, host: str):
