@@ -9,6 +9,30 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-27
+
+Box Beacon installs with one line, and asks DNS servers a real question.
+
+### Added
+
+- **One line installs Box Beacon** on a Raspberry Pi or any 64-bit Linux computer:
+  `curl -fsSL https://boxbeacon.co.uk/install | sudo python3 -`. It fetches Docker if it's
+  missing, makes a password for you, steps round ports that are in use, starts watching your
+  router and DNS, and switches on automatic updates. If it stops halfway, the same line
+  carries on. Doing it by hand still works.
+- **DNS servers are asked to look up a name**, as every PC and phone does, instead of only
+  being checked for an open port. So AdGuard, Pi-hole or a router that's on but no longer
+  finds anything goes red. Anything watched on port 53 gets this by itself.
+- **Lost questions**, for DNS servers: how often one had to be asked twice in the last half
+  hour. It goes amber at one in five, which usually means a poor cable or Wi-Fi.
+
+### Fixed
+
+- A DNS server is asked twice before it's called slow. One lost packet looked like an answer
+  that took a whole second, and set off a warning.
+- Box Beacon's own agent was shown as an unhealthy container, on machines where the dashboard
+  uses a port other than 8080.
+
 ## [2.4.1] - 2026-12-24
 
 Hearing about it in time when a certificate isn't renewed, and a name each for the dashboard

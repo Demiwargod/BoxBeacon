@@ -10,7 +10,7 @@ import pytest
 
 from app.arrivals import LEARN_SECONDS, Arrivals, news
 
-NOW, DAY = 1_800_000_000.0, 86400
+NOW, DAY = 4_000_000_000.0, 86400  # a long way off, so the running Box Beacon, which goes by the real clock, never gets there first
 
 
 def thing(mac, name="", address="192.168.1.9", where=""):
