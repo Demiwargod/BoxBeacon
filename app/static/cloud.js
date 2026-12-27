@@ -209,14 +209,14 @@ function drawClouds(message = "") {
     : problem ? `<p class="wrong"><b>${name}:</b> ${esc(problem)}</p>`
     : `<p class="note line">${pill(ok ? "ok" : "unknown", ok ? name : `${name}: waiting`)} <span>${ok ? good : "Not read yet"}${note ? ` ${esc(note)}` : ""}</span></p>`);
   const card = (c) => { const s = c.status; return `<div class="cloud-card"><div class="line" style="justify-content:space-between"><h3>${esc(c.name)} <span class="muted" style="font-weight:400">${CLOUD_NAMES[c.kind]}</span></h3>
-      <span class="buttons"><button type="button" class="btn small" data-cloud-edit="${esc(c.id)}">Change</button><button type="button" class="btn small danger" data-cloud-remove="${esc(c.id)}">Remove</button></span></div>
+      <span class="buttons">${hasPart("cloud") ? `<button type="button" class="btn small" data-cloud-edit="${esc(c.id)}">Change</button>` : ""}<button type="button" class="btn small danger" data-cloud-remove="${esc(c.id)}">Remove</button></span></div>
       ${part(c.storage, "Storage", s.storage_ok, s.storage_problem, s.storage_note, `${plural(s.places, c.kind === "aws" ? "bucket" : "storage account")}, checked ${whenInside(s.storage_ok)}.`, s.storage_waiting)}
       ${part(c.costs, "Costs", s.costs_ok, s.costs_problem, s.costs_note, `Read ${whenInside(s.costs_ok)}${s.currency ? `, in ${esc(s.currency)}` : ""}.${c.budget ? ` Budget ${money(c.budget, s.currency, true)} a month.` : ""}`, s.costs_waiting)}</div>`; };
   const list = clouds.connections.map((c) => (cloudForm?.id === c.id ? cloudEditor(c) : card(c))).join("");
-  const add = cloudForm && !cloudForm.id ? cloudEditor(cloudForm) : `<div><h3 style="padding-bottom:10px">${clouds.connections.length ? "Connect another" : "Connect a cloud"}</h3><div class="choices">
+  const add = !hasPart("cloud") ? "" : cloudForm && !cloudForm.id ? cloudEditor(cloudForm) : `<div><h3 style="padding-bottom:10px">${clouds.connections.length ? "Connect another" : "Connect a cloud"}</h3><div class="choices">
       <button type="button" class="choice-card" data-cloud-add="azure"><b>Azure</b><span class="note">Blob Storage sizes and what your subscriptions cost</span></button>
       <button type="button" class="choice-card" data-cloud-add="aws"><b>AWS</b><span class="note">S3 bucket sizes and what your account costs</span></button></div></div>`;
-  box.innerHTML = `${message}${list}${add}`;
+  box.innerHTML = `${message}${lockedNote("cloud", "Cloud needs a licence. What's set up is kept, but nothing is read.")}${list}${add}`;
 }
 
 /** The form for one connection, with what to do in the cloud first. */

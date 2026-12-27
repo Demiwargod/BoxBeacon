@@ -16,7 +16,7 @@ import pytest
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
+SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "licence.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
 
 
 def read(name: str) -> str:
@@ -51,7 +51,7 @@ def test_every_picture_that_is_asked_for_is_drawn():
 def test_the_circle_the_pages_and_the_wall_agree_on_the_status_colours():
     colours = dict(re.findall(r'(\w+): "(#[0-9a-f]{6})"', re.search(r"const COLOUR = \{.*?\};", read("circle.js"), re.S)[0]))
     page = dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", read("front.css")))
-    for stage in ("ok", "warn", "crit", "purple", "unknown", "offline"):
+    for stage in ("ok", "warn", "crit", "purple", "unknown", "offline", "resting"):
         assert colours[stage] == page[stage], stage
     assert colours["down"] == page["crit"]
 

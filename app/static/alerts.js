@@ -40,15 +40,16 @@ function drawWays() {
   const box = document.getElementById("settings-ways");
   if (!box) return;
   const rows = ways.channels.map((c) => {
-    const s = c.status, how = !c.on ? pill("off", "Off") : s.problem ? pill("warn", "Not getting through") : pill("ok", "On");
+    const s = c.status, how = !c.on ? pill("off", "Off") : c.needs_licence ? pill("lock", "Needs a licence") : s.problem ? pill("warn", "Not getting through") : pill("ok", "On");
     const last = !c.on ? "" : s.problem ? `<span class="s wrong-words">${s.waiting ? `${plural(s.waiting, "message")} waiting. ` : ""}${esc(s.problem)}</span>`
       : `<span class="s">${s.last ? `Last sent ${whenInside(s.last.sent)}: ${esc(s.last.subject)}` : "Nothing sent yet"}</span>`;
     return `<tr><th scope="row">${esc(c.name)}<span class="s">${WAYS[c.kind][0]}${c.site ? ` · ${esc(c.site)}` : ""}</span></th><td>${GETS[c.gets]}${last}</td><td class="nowrap">${how}</td>
-      <td class="r nowrap"><button type="button" class="btn small" data-way-test="${esc(c.id)}" aria-label="Send a test to ${esc(c.name)}">Test</button> <button type="button" class="btn small" data-way="${esc(c.id)}" aria-label="Change ${esc(c.name)}">Change</button></td></tr>`;
+      <td class="r nowrap">${c.needs_licence ? "" : `<button type="button" class="btn small" data-way-test="${esc(c.id)}" aria-label="Send a test to ${esc(c.name)}">Test</button> `}<button type="button" class="btn small" data-way="${esc(c.id)}" aria-label="Change ${esc(c.name)}">Change</button></td></tr>`;
   }).join("");
-  box.innerHTML = `<h3>Phones and chat</h3>
+  const free = !hasPart("alerts"), canAdd = ([kind]) => !free || (kind === "phone" && !ways.channels.some((c) => c.kind === "phone" && c.on));
+  box.innerHTML = `<h3>Phones and chat</h3>${free ? lockedNote("alerts", "The free edition tells one phone. More phones, Teams, Slack and webhooks need a licence.") : ""}
     ${rows ? `<div class="scroll wide-list" style="margin-top:0"><table class="ways cards-on-phone"><thead><tr><th scope="col">Who or where</th><th scope="col">Gets</th><th scope="col">Working?</th><th scope="col"><span class="sr">Test or change</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
-    <div class="choices ways-to-add">${Object.entries(WAYS).map(([kind, [name, about]]) => `<button type="button" class="choice-card" data-way-add="${kind}"><b>Add ${kind === "phone" || kind === "webhook" ? "a " + name.toLowerCase() : name}</b><span class="note">${about}</span></button>`).join("")}</div>`;
+    <div class="choices ways-to-add">${Object.entries(WAYS).filter(canAdd).map(([kind, [name, about]]) => `<button type="button" class="choice-card" data-way-add="${kind}"><b>Add ${kind === "phone" || kind === "webhook" ? "a " + name.toLowerCase() : name}</b><span class="note">${about}</span></button>`).join("")}</div>`;
 }
 
 // How to get the address each of these needs.
@@ -129,6 +130,10 @@ const whoRow = (p = {}) => `<div class="who-row"><input type="text" class="who-e
 function drawEmail(message = "") {
   const box = document.getElementById("settings-email"), e = email, m365 = e.how === "m365";
   if (!box) return;
+  if (!hasPart("alerts")) {
+    box.innerHTML = `<h3>Email ${pill("lock", "Needs a licence")}</h3><p class="note">${e.from ? `What you set up is kept: from ${esc(e.from)} to ${plural(e.recipients.length, "person", "people")}. It works again as soon as there's a licence.` : "Alerts by email come with a licence."}</p>`;
+    return;
+  }
   const card = (key, name, about) => `<button type="button" class="choice-card" data-email-how="${key}" aria-pressed="${e.how === key}"><b>${name}</b><span class="note">${about}</span></button>`;
   const text = (name, label, value, note = "", more = "") => `<label>${label}<input type="text" name="${name}" value="${esc(value)}" autocapitalize="off" spellcheck="false" ${more}>${note ? `<small>${note}</small>` : ""}</label>`;
   const same = e.signin_app && !e.client_id ? e.signin_app : null; // the app already used for signing in

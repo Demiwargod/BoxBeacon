@@ -21,7 +21,7 @@
 const MARKS = {
   ok: '<path d="M3.4 8.6l3 3 6.2-6.8"/>', warn: '<path d="M8 3v6.2M8 12.5v.1"/>', crit: '<path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/>',
   down: '<path d="M8 3v9.5M4 8.7l4 4 4-4"/>', purple: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.2"/>',
-  offline: '<circle cx="8" cy="8" r="4.5"/>', info: '<path d="M8 7.4v5.2M8 3.6v.1"/>', unknown: '<path d="M5.7 6.2a2.3 2.3 0 1 1 3.4 2c-.8.5-1.1.9-1.1 1.6M8 12.7v.1"/>',
+  offline: '<circle cx="8" cy="8" r="4.5"/>', resting: '<path d="M5.8 4v8M10.2 4v8"/>', info: '<path d="M8 7.4v5.2M8 3.6v.1"/>', unknown: '<path d="M5.7 6.2a2.3 2.3 0 1 1 3.4 2c-.8.5-1.1.9-1.1 1.6M8 12.7v.1"/>',
 };
 /** The mark for a stage, e.g. a tick for OK. It's as tall as it says, or as the writing round it when it says nothing. */
 const mark = (stage, size = "1.04em") =>
@@ -34,6 +34,8 @@ const pill = (stage, text) =>
 const dot = (stage) => `<span class="dot ${esc(stage)}${stage === "down" ? " flash" : ""}" aria-hidden="true">${mark(stage, 14)}</span>`;
 
 const isProblem = (d) => RANK[d.stage] >= RANK.warn;
+/** Switched off, or more than the licence covers: shown in grey, and nothing to worry about. */
+const greyed = (d) => d.stage === "offline" || d.stage === "resting";
 const worstOf = (devices) => devices.reduce((w, d) => (RANK[d.stage] > RANK[w] ? d.stage : w), "ok");
 const byWorst = (a, b) => RANK[b.stage] - RANK[a.stage] || (a.since || 0) - (b.since || 0);
 const plural = (n, word, words = `${word}s`) => `${n} ${n === 1 ? word : words}`;
@@ -43,7 +45,8 @@ const oneOf = (label) => ONE_OF[label] || label.replace(/s$/, "");
 
 // ------------------------------------------------------------------ the five boxes along the top
 // Critical and over 8 hours share a box: one is just the other left longer.
-const TILE_STAGES = { down: ["down"], crit: ["crit", "purple"], warn: ["warn"], ok: ["ok", "unknown"], offline: ["offline"] };
+const TILE_STAGES = { down: ["down"], crit: ["crit", "purple"], warn: ["warn"], ok: ["ok", "unknown"], offline: ["offline", "resting"] };
+const TILE_COUNTS = { ...TILE_STAGES, offline: ["offline"] }; // the ones that aren't watched have words of their own
 const TILE_NAMES = { down: "Down", crit: "Critical", warn: "Warnings", ok: "OK", offline: "Offline" };
 
 /** Down, Critical, Warnings, OK and Offline, with how many of each. `pressed` is the one that's pressed in, or "". Without it they're only for looking at. */
@@ -54,10 +57,10 @@ function tiles(view, pressed) {
     crit: stages.purple ? `${stages.purple} for over ${timing.purple_hours} h` : `None over ${timing.purple_hours} h`,
     warn: view.muted ? `${view.muted} muted` : "None muted",
     ok: stages.unknown ? `${stages.unknown} not known` : "No action needed",
-    offline: "Switched off or away",
+    offline: stages.resting ? `${stages.resting} not watched` : "Switched off or away",
   };
   return `<div class="tiles"${press ? ' role="group" aria-label="Show only"' : ""}>${Object.entries(TILE_NAMES).map(([key, name]) => {
-    const inside = `<span class="k"><i class="sq ${key}"></i>${name}</span><strong>${TILE_STAGES[key].reduce((sum, stage) => sum + (stages[stage] || 0), 0)}</strong><span class="s">${esc(notes[key])}</span>`;
+    const inside = `<span class="k"><i class="sq ${key}"></i>${name}</span><strong>${TILE_COUNTS[key].reduce((sum, stage) => sum + (stages[stage] || 0), 0)}</strong><span class="s">${esc(notes[key])}</span>`;
     return press ? `<button type="button" class="tile" data-tile="${key}" aria-pressed="${pressed === key}">${inside}</button>` : `<div class="tile">${inside}</div>`;
   }).join("")}</div>`;
 }
@@ -65,7 +68,7 @@ function tiles(view, pressed) {
 // ------------------------------------------------------------------ the boxes beside the circle
 /** Devices one under another, in the order they're given. `open` adds what's happening to each, and lets it be pressed: for the dashboard only. */
 function deviceList(devices, open = false) {
-  const line = (d) => `<tr class="${open ? "opens" : ""}${d.stage === "offline" ? " is-offline" : ""}"${open ? ` data-device="${esc(d.id)}"` : ""}>
+  const line = (d) => `<tr class="${open ? "opens" : ""}${greyed(d) ? ` is-${d.stage}` : ""}"${open ? ` data-device="${esc(d.id)}"` : ""}>
       <th scope="row" class="c-name">${open ? `<a href="#device/${encodeURIComponent(d.id)}">${esc(d.name)}</a>` : `<span>${esc(d.name)}</span>`}<span class="s">${esc(oneOf(d.type_label))}</span></th>
       <td class="c-status">${pill(d.stage)}</td>${open ? `<td class="c-what">${esc(d.summary)}${d.quiet ? `<span class="s">Quiet until ${until(d.quiet.until)}</span>` : ""}</td>` : ""}
       <td class="r nowrap c-for">${d.since ? lasted(d.since) : ""}</td></tr>`;

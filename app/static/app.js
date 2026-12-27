@@ -69,6 +69,7 @@ const PICTURES = {
   settings: '<path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/>',
   mute: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10zM10 19a2.2 2.2 0 0 0 4 0M4 4l16 16"/>',
   find: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
   back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
   fold: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
 };
@@ -265,6 +266,10 @@ function pageFor(first) {
   if (first === "settings" && !can.admin) return PAGES.overview;
   return PAGES[first] || PAGES.overview;
 }
+/** The page to show at an address: the one it's for or, if that needs a licence and there isn't one, a page that says so (licence.js). */
+function pageAt(first) {
+  return state && lockedBy(first, parts()[1]) ? PAGES.locked : pageFor(first);
+}
 
 /**
  * The areas in the menu, in order, each with its types: whatever has something watched in it, and also phones, cameras and
@@ -339,7 +344,8 @@ function drawMenu() {
     : `<div class="part" data-part="${esc(key)}">${entry(key, label, icon, count, kind, words)}<div class="under"><div>${pages.map((page) => second(key, page, words)).join("")}</div></div></div>`);
   // The second level, and the third under it: each device of that type by name, in gold.
   const second = (key, [page, name, bad, worst, own], words) => {
-    const line = `<a class="nav sub" href="#${esc(key)}/${esc(page)}"><span class="t">${esc(name)}</span>${badge(bad, worst, words)}</a>`;
+    const locked = lockedBy(key, page) ? `<span class="many" title="Needs a licence">${picture("lock", 15)}<span class="sr"> needs a licence</span></span>` : "";
+    const line = `<a class="nav sub" href="#${esc(key)}/${esc(page)}"><span class="t">${esc(name)}</span>${locked || badge(bad, worst, words)}</a>`;
     return !own?.length ? line : `<div class="branch">${line}<div class="under"><div class="leaves">${own.map(([address, called, how, more, many, counted]) =>
       `<a class="nav leaf${more ? " more" : ""}" href="#${esc(address)}" title="${esc(called)}"><span class="t">${esc(called)}</span>${how ? `<b class="${how}"><span aria-hidden="true">!</span><span class="sr"> has a problem</span></b>` : many ? `<span class="many" title="${esc(counted)}">${esc(many)}<span class="sr"> ${esc(counted)}</span></span>` : ""}</a>`).join("")}</div></div></div>`;
   };
@@ -417,7 +423,7 @@ function render(quietly = false) {
   if (!state) return;
   drawMenu();
   if (quietly && busy()) return;
-  const [first, second] = parts(), page = pageFor(first), main = document.getElementById("main");
+  const [first, second] = parts(), page = pageAt(first), main = document.getElementById("main");
   const html = page.draw(second, first);
   if (html !== drawn || !quietly) {
     keepFocus(main, () => { main.innerHTML = html; });
@@ -429,7 +435,7 @@ function render(quietly = false) {
 
 /** Fetch what the open page needs beyond the state, then draw it again. */
 async function loadPage(quietly = false) {
-  const here = location.hash, page = pageFor(parts()[0]);
+  const here = location.hash, page = pageAt(parts()[0]);
   if (page.load) {
     try { await page.load(parts()[1]); } catch (err) { if (!quietly) say(err.message, true); return; }
     if (location.hash === here) render(quietly);
@@ -497,7 +503,7 @@ PAGES.overview = {
       side: choosing ? `<button type="button" class="text" data-tile="">Show everything</button>` : `<a href="#issues">Open in Issues</a>` };
     const changes = events.map((e) => ({ id: e.id, ts: e.ts, name: e.device_name, stage: e.new_status, summary: e.summary }));
     const view = { ...state, muted: state.devices.filter((d) => isProblem(d) && d.quiet).length, changes };
-    return head + frontPage(view, { circle: circle(), needs, pressed: stageFilter });
+    return head + licenceLine() + frontPage(view, { circle: circle(), needs, pressed: stageFilter });
   },
 };
 
@@ -517,7 +523,7 @@ const share = (g) => `${Math.max(2, Math.min(100, (g.value / (g.max || 100)) * 1
 
 /** A line for several of the same sort of thing, and their own lines under it when it's open. The only group on a page is `always` open. */
 function groupRows(key, name, members, wide, row, always) {
-  const open = always || unfolded.has(key), away = members.filter((d) => d.stage === "offline").length, removable = members.filter((d) => d.removable && d.id.startsWith("watched:"));
+  const open = always || unfolded.has(key), away = members.filter(greyed).length, removable = members.filter((d) => d.removable && d.id.startsWith("watched:"));
   const stop = can.admin && open && removable.length === members.length ? `<button type="button" class="text" data-stop-all="${esc(members.map((d) => d.id).join(" "))}" data-name="${esc(name)}">Stop watching all of these</button>` : "";
   return `<tr class="group-line"><th scope="row" colspan="${wide}"><span class="group-row">${always ? `<b>${esc(name)}</b>` : foldButton(key, name, members.length)}<span class="s">${away ? `${away} offline` : "All answering"}</span>${stop}</span></th></tr>${open ? members.map(row).join("") : ""}`;
 }
@@ -531,17 +537,17 @@ PAGES.area = {
     const here = state.devices.filter((d) => d.area === area.key && (!type || d.type === type.key) && (!maker || (d.maker || NO_MAKER) === maker));
     const lately = foundUnder(area.key, type?.key, maker), called = !maker ? (type || area).label : here[0]?.group || lately[0]?.group || `${maker} ${type.label.toLowerCase()}`;
     const bad = here.filter(isProblem).length;
-    const wanted = { all: () => true, problems: isProblem, offline: (d) => d.stage === "offline" }[areaShow];
+    const wanted = { all: () => true, problems: isProblem, offline: greyed }[areaShow];
     const show = here.filter((d) => wanted(d) && matchesSearch(d)).sort((a, b) => byWorst(a, b) * (isProblem(a) || isProblem(b) ? 1 : 0) || RANK[b.stage] - RANK[a.stage]);
     const button = (key, label) => `<button type="button" class="btn small" data-show="${key}" aria-pressed="${areaShow === key}">${label}</button>`;
     // The three readings most of these devices have, in their usual order.
     const having = (c) => here.filter((d) => c.of(d)).length;
     const columns = [...COLUMNS].filter(having).sort((a, b) => having(b) - having(a)).slice(0, 3).sort((a, b) => COLUMNS.indexOf(a) - COLUMNS.indexOf(b));
     const cell = (d, c) => {
-      const g = d.stage === "offline" || d.stage === "down" ? null : c.of(d); // an old reading would look like a live one
+      const g = greyed(d) || d.stage === "down" ? null : c.of(d); // an old reading would look like a live one
       return `<td class="c-num">${g ? `<span class="meter ${esc(g.status)}"><i style="--v:${share(g)}"></i><span>${esc(reading(g))}</span></span>` : ""}</td>`;
     };
-    const row = (d) => `<tr class="opens${d.stage === "down" ? " is-down" : d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
+    const row = (d) => `<tr class="opens${d.stage === "down" ? " is-down" : greyed(d) ? ` is-${d.stage}` : ""}" data-device="${esc(d.id)}">
         <td class="c-status">${pill(d.stage)}</td>
         <th scope="row" class="c-name"><a href="${deviceLink(d.id)}">${esc(d.name)}</a><span class="s">${esc([oneOf(d.type_label), d.address].filter(Boolean).join(" · "))}</span></th>
         <td class="c-what">${d.stage === "ok" ? "" : esc(d.summary)}</td><td class="nowrap c-for">${(isProblem(d) || d.stage === "offline") && d.since ? lasted(d.since) : ""}</td>
@@ -635,6 +641,7 @@ PAGES.device = {
   },
   /** How the device is, in a sentence. */
   lead(d) {
+    if (d.stage === "resting") return `<b>Not watched.</b> ${esc(d.summary.replace("Not watched. ", ""))}. ${can.admin ? '<a href="#settings/licence">Choose which are watched</a>' : "An admin can choose which."}`;
     return d.stage === "ok" ? `<b class="ok">OK.</b> All checks are fine.` : d.stage === "offline" ? `<b>Offline${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}. ${["computer", "mobile", "tablet"].includes(d.type) ? "PCs and phones are" : "It's"} expected to come and go.`
       : `<b class="${esc(d.stage)}">${d.stage === "purple" ? WORD.crit : WORD[d.stage]}${d.since ? ` for ${lasted(d.since)}` : ""}.</b> ${esc(d.summary)}`;
   },
@@ -660,7 +667,7 @@ PAGES.device = {
     const id = d.id, old = d.stage === "offline" || d.stage === "down";
     const readings = d.gauges.map((g) => `<button type="button" class="reading ${old ? "" : esc(g.status)}" data-reading="${esc(g.label)}" aria-pressed="${graph.label === g.label}">
         <span class="k" title="${esc(g.label)}">${esc(g.label)}</span><strong>${esc(reading(g))}</strong><i style="--v:${share(g)}"></i></button>`).join("");
-    const spans = Object.entries(SPANS).map(([key, [label]]) => `<button type="button" class="btn small" data-span="${key}" aria-pressed="${graph.span === key}">${label}</button>`).join("");
+    const spans = Object.entries(SPANS).map(([key, [label]]) => `<button type="button" class="btn small" data-span="${key}" aria-pressed="${graph.span === key}"${tooFarBack({ day: 1, week: 7, month: 30, year: 365 }[key])}>${label}</button>`).join("");
     const readingsBox = d.gauges.length ? `<section class="box" aria-label="Readings">${old ? `<p class="note" style="padding:12px 16px 0">These are the last readings it sent, ${ago(d.last_seen)}.</p>` : ""}
         <div class="readings" role="group" aria-label="Choose a reading to graph">${readings}</div>
         <div class="graph-part"><div class="head"><div><h2>${esc(graph.label)}, ${SPANS[graph.span][1]}</h2><span class="s">${graph.span === "year" ? "One average for each day" : "Every reading"}${graph.label in (d.full_in || {}) ? `. <b class="filling">${esc(fullIn(d.full_in[graph.label]))}</b>` : ""}</span></div>
@@ -677,7 +684,7 @@ PAGES.device = {
     const remove = can.admin && d.removable ? `<p class="foot-note"><button type="button" class="text" data-forget="${esc(d.id)}">${watched ? "Stop watching this" : "Forget this device"}</button></p>` : "";
     return `${readingsBox}${more}
         <div class="cols"><div style="flex:3 1 380px;min-width:0;display:flex;flex-direction:column;gap:16px">
-            <section class="box"><h2>Checks</h2><div class="scroll"><table><tbody>${checks}</tbody></table></div></section>
+            ${checks ? `<section class="box"><h2>Checks</h2><div class="scroll"><table><tbody>${checks}</tbody></table></div></section>` : ""}
             <section class="box"><div class="title"><h2>Errors and events</h2><span>Press one to see what it means</span></div>${log ? `<div class="scroll"><table><tbody>${log}</tbody></table></div>` : '<p class="empty">Nothing has changed yet.</p>'}</section></div>
           <section class="box" style="flex:2 1 270px"><h2>About</h2><dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
             ${d.notes.length ? `<h2>Notes</h2><ul class="notes">${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${writtenPart(d)}${remove}</section></div>`;

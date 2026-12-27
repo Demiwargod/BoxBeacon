@@ -21,11 +21,14 @@ const howLong = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round
 /** A speed: whole numbers from 10 up. */
 const speed = (n) => (n == null ? "–" : !n ? "0" : n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString());
 
-async function loadLine() { line = await ask("GET", `/api/internet?days=${lineDays}`); }
+async function loadLine() {
+  if (!hasPart("history")) lineDays = state.licence.free_days;
+  line = await ask("GET", `/api/internet?days=${lineDays}`);
+}
 
 /** The whole page, above the readings and checks every device has. */
 function internetPage(d) {
-  const top = PAGES.device.top(d, "connection", ` ${sheetButton("internet")}${PRINT}${can.change ? `<button type="button" class="btn primary" data-speed-now ${line?.testing || !line?.up ? "disabled" : ""}>${line?.testing ? "Testing…" : "Test the speed now"}</button>` : ""}`);
+  const top = PAGES.device.top(d, "connection", ` ${sheetButton("internet")}${hasPart("history") ? PRINT : ""}${can.change ? `<button type="button" class="btn primary" data-speed-now ${line?.testing || !line?.up ? "disabled" : ""}>${line?.testing ? "Testing…" : "Test the speed now"}</button>` : ""}`);
   if (!line) return `${top}<p class="empty">Loading…</p>`;
   const last = line.tests.find((t) => t.down != null), t = line.totals, provider = line.provider || line.provider_found;
   const figures = [[line.up ? "Up for" : "Down for", line.since ? lasted(line.since) : "–"], ["Response", line.response == null ? "–" : `${Math.round(line.response)} ms`],
@@ -44,7 +47,7 @@ const longDate = (ts) => new Date(ts * 1000).toLocaleDateString([], { day: "nume
 function dayByDay(t) {
   const kind = (d) => (!d.watched ? "none" : !d.seconds ? "ok" : d.seconds < 600 ? "warn" : "crit");
   const blocks = line.days.map((d) => `<i class="${kind(d)}" title="${esc(new Date(d.day * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }))}: ${!d.watched ? "not watched yet" : d.seconds ? `down for ${howLong(d.seconds)}` : "no dropouts"}"></i>`).join("");
-  const spans = Object.entries(LINE_SPANS).map(([n, label]) => `<button type="button" class="btn small" data-line-days="${n}" aria-pressed="${lineDays === Number(n)}">${label}</button>`).join("");
+  const spans = Object.entries(LINE_SPANS).map(([n, label]) => `<button type="button" class="btn small" data-line-days="${n}" aria-pressed="${lineDays === Number(n)}"${tooFarBack(Number(n))}>${label}</button>`).join("");
   const said = !t.count ? "No dropouts" : `${plural(t.count, "dropout")}, ${howLong(t.seconds)} in all. The longest was ${howLong(t.longest)}`;
   const young = line.watched_since && line.watched_since > line.days[0].day + 86400 ? ` It's been watched since ${when(line.watched_since)}.` : "";
   return `<section class="box pad line-days"><div class="line-head"><div><h2>${said}</h2><p class="note">One block a day, coloured by how long it was down.${young}</p></div><div class="buttons" role="group" aria-label="How far back">${spans}</div></div>

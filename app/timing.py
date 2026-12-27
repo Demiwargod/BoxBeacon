@@ -8,6 +8,8 @@ What it does:
     * A device that is down (not answering at all) skips all that: red at
       twice the size, flashing, pulled to the middle of the circle. It goes
       back to its own place when it answers again.
+    * A device the licence doesn't cover is resting: grey, and nothing is said
+      about how it is (app/allowance.py).
     * A PC, laptop, phone or tablet that isn't answering is only offline: grey,
       normal size, in its own place, and not counted as a problem. People switch
       these off (app/device_types.py, COMES_AND_GOES, says which types).
@@ -29,7 +31,7 @@ DOWN_CHECKS = {"connection", "reachable", "agent", "reports"}
 # Higher is worse, so max() of these finds the worst stage. Offline is below OK
 # because it isn't a problem. These numbers are kept in the database for the 24-hour
 # bars, so they must never change.
-STAGE_RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3, "purple": 4, "down": 5, "offline": -1}
+STAGE_RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3, "purple": 4, "down": 5, "offline": -1, "resting": -2}
 
 
 def is_down(device: Device) -> bool:
@@ -43,6 +45,8 @@ def stage(device: Device, crit_since: float | None, now: float, timing: dict, ma
     `may_be_off` is True for things people switch off, such as laptops: they go
     offline (grey) instead of down (flashing red).
     """
+    if device.resting:
+        return "resting"
     if is_down(device):
         return "offline" if may_be_off else "down"
     status = device.status

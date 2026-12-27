@@ -86,6 +86,9 @@ WORDS = {
     ("DELETE", "/api/signin/own-certificate"): "Went back to Box Beacon's own certificate",
     ("PUT", "/api/signin/entra"): "Changed signing in with Microsoft",
     ("DELETE", "/api/signin/entra"): "Cleared signing in with Microsoft",
+    ("PUT", "/api/licence"): "Added a licence key",
+    ("DELETE", "/api/licence"): "Stopped using the licence key here",
+    ("PUT", "/api/licence/devices"): "Chose which devices are watched",
     ("POST", "/api/users"): "Added a person",
     ("PUT", "/api/users/{person_id}"): "Changed a person",
     ("DELETE", "/api/users/{person_id}"): "Removed a person",
@@ -107,7 +110,7 @@ WORDS = {
 # These look, test or report. They change nothing worth a line, or have a story of their own, like issues.
 QUIET = {("POST", path) for path in (
     "/api/updates/check", "/api/settings/alerts/channels/{ident}/test", "/api/settings/email/test", "/api/reports/week/send", "/api/cloud/check", "/api/certificates/check", "/api/scan/start",
-    "/api/internet/test", "/api/switch-finder/look", "/api/switch-finder/try", "/api/agents/check-code", "/api/agents/updates/again", "/api/issues/{issue_id}/{what}", "/api/reported", "/api/me/two-step/start")}
+    "/api/internet/test", "/api/switch-finder/look", "/api/switch-finder/try", "/api/agents/check-code", "/api/agents/updates/again", "/api/issues/{issue_id}/{what}", "/api/reported", "/api/me/two-step/start", "/api/licence/check")}
 
 
 class ChangeLog:

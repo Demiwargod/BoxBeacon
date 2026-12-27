@@ -13,6 +13,8 @@ const PAGE_OF_CHANGES = 200; // how many the server sends at a time
 
 /** Fetch the newest, or the ones after those already shown, and draw them. */
 async function loadChanges(further = false) {
+  const box = document.getElementById("settings-changes");
+  if (box && !hasPart("people")) { box.innerHTML = lockedNote("people", "The change log needs a licence. Changes are still written down, so they'll be here when there is one."); return; }
   const search = changeLog.search, before = further ? changeLog.rows.at(-1).id : 0;
   try {
     const { changes } = await ask("GET", `/api/settings/changes?search=${encodeURIComponent(search)}&before=${before}`);

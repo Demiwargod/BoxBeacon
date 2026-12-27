@@ -117,7 +117,7 @@ def test_what_a_program_is_told(client, key, office):
     """These names are a promise. If this test has to change, other people's programs break."""
     bearer = {"Authorization": f"Bearer {key}"}
     summary = client.get("/api/v1/summary", headers=bearer).json()
-    assert set(summary) == {"version", "time", "devices", "status", "open_issues", "internet_up"} and set(summary["status"]) == {"ok", "warning", "critical", "down", "offline", "unknown"}
+    assert set(summary) == {"version", "time", "devices", "status", "open_issues", "internet_up"} and set(summary["status"]) == {"ok", "warning", "critical", "down", "offline", "unknown", "not_watched"}
     device = next(d for d in client.get("/api/v1/devices", headers=bearer).json()["devices"] if d["id"] == "switch:bccf4f000001")
     assert set(device) == {"id", "name", "type", "area", "make", "model", "address", "mac", "status", "problem", "since", "last_seen", "connected_to", "port", "where", "readings", "checks"}
     assert client.get("/api/v1/devices/switch:bccf4f000001", headers=bearer).json()["name"] == "Office switch" and client.get("/api/v1/devices/nothing", headers=bearer).status_code == 404

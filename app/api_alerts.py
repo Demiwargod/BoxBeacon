@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
+from .editions import refusal
 from .mailer import MailProblem, page, send
 from .messages import NTFY, Channels
 from .outbox import NotSent, Outbox
@@ -29,10 +30,17 @@ from .qr import qr_code
 from .settings import Settings
 
 
-def routes(settings: Settings, channels: Channels, outbox: Outbox, who, whose_is_it, learning_until, scan_view, read_json) -> APIRouter:
-    """The routes. The last five are functions from app/main.py: `who(request)` names the person asking, `whose_is_it(id, ours, who)`
-    takes their answer about something new, `learning_until()` says when that starts, and `scan_view()` is the New devices screen."""
+def routes(settings: Settings, channels: Channels, outbox: Outbox, who, whose_is_it, learning_until, scan_view, read_json, every_kind=lambda: True) -> APIRouter:
+    """The routes. The last six are functions from app/main.py: `who(request)` names the person asking, `whose_is_it(id, ours, who)`
+    takes their answer about something new, `learning_until()` says when that starts, `scan_view()` is the New devices screen, and
+    `every_kind()` is False in the free edition, which has one phone."""
     api = APIRouter()
+
+    def room_for(kind: str, ident: str = "") -> None:
+        """Refuse a way of being told that needs a licence, when there isn't one."""
+        phones = [c for c in settings.values["alerts"]["channels"] if c["kind"] == "phone" and c["on"] and c["id"] != ident]
+        if not every_kind() and (kind != "phone" or phones):
+            raise HTTPException(402, refusal("alerts"))
 
     def alerts_view() -> dict:
         """What the page shows."""
@@ -60,8 +68,10 @@ def routes(settings: Settings, channels: Channels, outbox: Outbox, who, whose_is
     @api.post("/api/settings/alerts/channels")
     async def add_channel(request: Request):
         """Add a phone, a Teams or Slack channel, or a webhook."""
+        given = await read_json(request)
+        room_for(str(given.get("kind")))
         try:
-            entry = settings.save_channel(await read_json(request))
+            entry = settings.save_channel(given)
         except ValueError as why:
             raise HTTPException(400, str(why))
         return {**alerts_view(), "added": entry["id"]}
@@ -91,6 +101,7 @@ def routes(settings: Settings, channels: Channels, outbox: Outbox, who, whose_is
         """Send a test, and say what went wrong if it didn't go."""
         try:
             channel = settings.channel(ident)
+            room_for(channel["kind"], ident)
             await channels.test(channel)
         except (NotSent, ValueError) as why:
             raise HTTPException(400, str(why))
