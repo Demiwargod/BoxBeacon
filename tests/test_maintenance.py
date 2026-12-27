@@ -43,9 +43,9 @@ def test_past_midnight():
 
 
 def test_once():
-    w = window(repeat="once", date="2026-12-27", start="21:00", end="23:30")
-    assert show(next_start(w, at("2026-12-23 11:00"))) == "2026-12-27 21:00"
-    assert next_start(w, at("2026-12-28 00:00")) is None
+    w = window(repeat="once", date="2099-12-27", start="21:00", end="23:30")  # one that has gone by is refused, so it's far off
+    assert show(next_start(w, at("2099-12-23 11:00"))) == "2099-12-27 21:00"
+    assert next_start(w, at("2099-12-28 00:00")) is None
 
 
 def test_first_and_last_weekday_of_the_month():
@@ -66,7 +66,7 @@ def test_a_week_of_times():
     ({"repeat": "weekly", "days": [0, 1, 2, 3, 4]}, "Weekdays, 01:00 to 03:00"),
     ({"repeat": "weekly", "days": [5, 6]}, "Every Saturday and Sunday, 01:00 to 03:00"),
     ({"repeat": "monthly", "nth": 1, "weekday": 0}, "First Monday of the month, 01:00 to 03:00"),
-    ({"repeat": "once", "date": "2026-12-27"}, "Once, 27 Dec 2026, 01:00 to 03:00"),
+    ({"repeat": "once", "date": "2099-12-27"}, "Once, 27 Dec 2099, 01:00 to 03:00"),  # a date that is still to come, or it is refused
 ])
 def test_in_words(changes, words):
     assert in_words(window(**changes)) == words

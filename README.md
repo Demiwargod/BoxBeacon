@@ -78,11 +78,25 @@ When something stops answering, or stops reporting for 5 minutes, what happens d
 | | |
 |---|---|
 | **Hardware** | Raspberry Pi 4 or 5 (64-bit), or any computer that runs Docker |
-| **Software** | Docker with the Docker Compose plugin |
+| **Software** | Nothing: it installs what it needs, which is Docker and git |
 | **Network** | The Pi needs to reach the devices you want to watch |
 | **Optional** | A Cloudflare account and domain, for viewing it from anywhere |
 
 ## Install
+
+Paste this into the Pi, or into any 64-bit Linux computer, and press Enter:
+
+```bash
+curl -fsSL https://boxbeacon.co.uk/install | sudo python3 -
+```
+
+It takes about ten minutes on a Raspberry Pi, and asks you nothing. It installs Docker and git if they're missing, puts the newest version in `/opt/boxbeacon`, makes a password for you, starts Box Beacon and switches on [automatic updates](#updating). At the end it shows an address, a name and a password: open the address, and sign in.
+
+If it stops halfway, paste the same line again. It carries on from there, and never replaces a password, a setting or your history. The program is [`installer/install.py`](installer/install.py), if you'd like to read it first. For the commands in this guide, start with `cd /opt/boxbeacon`, and put `sudo` in front of anything that begins with `docker`.
+
+### By hand
+
+If you'd rather do each step yourself, or put it somewhere else, you need Docker with the Docker Compose plugin, and git.
 
 ```bash
 git clone https://github.com/Demiwargod/BoxBeacon.git
@@ -374,11 +388,23 @@ Add it from **New devices → Something else**, or in `config.yaml`:
 ping:
   targets:
     - { name: Printer, host: 192.168.1.60 }                                # ping
-    - { name: DNS server, host: 192.168.1.40, port: 53 }                   # port check
+    - { name: DNS server, host: 192.168.1.40, port: 53 }                   # a real DNS question
+    - { name: Till, host: 192.168.1.62, port: 9100 }                       # port check
     - { name: Recorder web page, url: "http://192.168.1.70", category: network }  # web check
 ```
 
 Box Beacon sorts these by their names: a name with *printer*, *camera*, *NVR*, *plug*, *alarm* or *NAS* goes to that type, and anything it can't place goes to **Other**. To be sure, choose the type in **Settings → Device types** (see [Device types](#device-types)). The older `category` setting (`pi`, `qnap`, `homeassistant`, `windows`, `linux`) still works as a hint.
+
+#### DNS servers
+
+DNS turns names into addresses, so when it stops, nothing seems to work. Watch AdGuard, Pi-hole or any other DNS server on port **53**, and Box Beacon asks it to look up a name once a minute, as every PC and phone does.
+
+- **One slow answer isn't called slow.** It's asked again straight away, and the better answer counts.
+- **Lost questions** counts how often it had to be asked twice, over about half an hour. It goes amber at one in five, because each one makes a website slow to open. That's nearly always a cable or Wi-Fi, not the server.
+- **Red** means it's off, or it's on but can't look names up.
+- You'll see `example.com` in the server's own list of questions once a minute. That's Box Beacon. If yours only knows names on your own network, add `ask: fileserver.example.lan`, with a name it does know, to its line in `config.yaml`.
+
+DNS checks are part of the free edition.
 
 ## Using the dashboard
 

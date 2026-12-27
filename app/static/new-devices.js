@@ -212,7 +212,7 @@ function watchForm(item) {
   return `<form class="form" data-form="watch"><label>Name<input type="text" name="name" maxlength="60" required value="${esc(item?.name || "")}" placeholder="Upstairs printer"></label>
     <div class="pair"><label>Type<select name="type">${typesToChoose(type)}</select></label><label>Address<input type="text" name="host" required value="${esc(item?.address || "")}" placeholder="192.168.1.33" spellcheck="false"></label></div>
     <fieldset><legend>How to check it</legend><div class="chips">${how.map(([k, label], i) => `<label class="toggle"><input type="radio" name="how" value="${k}" ${i ? "" : "checked"}> ${label}</label>`).join("")}</div></fieldset>
-    <label data-port hidden>Port<input type="number" name="port" min="1" max="65535" value="${type === "printer" ? 9100 : ""}"></label><p class="note" data-about-type>${esc(aboutWatching(type))}</p>
+    <label data-port hidden>Port<input type="number" name="port" min="1" max="65535" value="${type === "printer" ? 9100 : ""}"></label><p class="note" data-port hidden>For a DNS server, such as AdGuard or Pi-hole, type 53. Box Beacon then asks it to look up a name.</p><p class="note" data-about-type>${esc(aboutWatching(type))}</p>
     <div class="buttons"><button class="btn primary">Start watching</button></div><p class="note">Nothing to install. It shows up within a minute.</p></form>`;
 }
 FORMS.watch = async (form) => {
@@ -275,6 +275,6 @@ document.addEventListener("click", async (ev) => {
 });
 document.addEventListener("change", (ev) => {
   const form = ev.target.form;
-  if (ev.target.name === "how") form.querySelector("[data-port]").hidden = ev.target.value !== "port";
+  if (ev.target.name === "how") form.querySelectorAll("[data-port]").forEach((part) => { part.hidden = ev.target.value !== "port"; });
   if (ev.target.name === "type" && form?.dataset.form === "watch") form.querySelector("[data-about-type]").textContent = aboutWatching(ev.target.value);
 });

@@ -81,7 +81,8 @@ qnap:
   #   password: ${QNAP2_PASSWORD}
 
 # ---------------------------------------------------------------- simple checks
-# host = ping, host + port = TCP check, url = web check.
+# host = ping, host + port = TCP check, url = web check. With port 53, a DNS server is asked to look up
+# a name (example.com). Add  ask: fileserver.example.lan  if yours only knows the names on your network.
 # Each one is sorted into a type by its name; to be sure, choose it in Settings → Device types.
 ping:
   interval: 60

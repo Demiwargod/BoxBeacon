@@ -40,6 +40,8 @@ services:
     command: ["python", "/opt/boxbeacon/agents/python/boxbeacon_agent.py"]
     network_mode: host          # so it reports the Pi's real IP address
     user: "0"                   # needed to read the Docker socket; everything below is read-only
+    healthcheck:
+      disable: true             # the image's own check looks for a dashboard, and this is only an agent. If it stops, Box Beacon says so
     environment:
       BOXBEACON_URL: http://127.0.0.1:${BOXBEACON_PORT:-8080}
       BOXBEACON_TOKEN: ${AGENT_TOKEN}
