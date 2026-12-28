@@ -1,0 +1,5 @@
+# Only for making BoxBeacon-Setup.exe on Windows (installer/windows/build.py), on top of requirements.txt.
+pyinstaller>=6.16,<7
+pywin32>=311; sys_platform == "win32"
+pillow>=12.0
+fonttools[woff]>=4.60

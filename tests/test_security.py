@@ -27,7 +27,7 @@ import pytest
 
 from app import ipp
 from app.pi_installer import NOT_OURS, checked_line, fingerprint_of
-from tests.conftest import TOKEN_HEADER
+from tests.conftest import TOKEN_HEADER, not_on_windows
 from tests.test_printers import Arriving
 
 STATIC = Path(__file__).parent.parent / "app" / "static"
@@ -148,6 +148,7 @@ def test_no_screen_uses_a_kind_of_code_the_policy_would_stop():
 
 
 # ------------------------------------------------------------------ the line that installs an agent
+@not_on_windows
 @pytest.mark.parametrize("arrives, says, ends", [("print('ran')", "ran", 0), ("print('changed on the way')", NOT_OURS, 1), ("", "", 1)])
 def test_a_program_changed_on_its_way_is_never_run(arrives, says, ends):
     line = checked_line("http://192.168.1.50:8080/api/enrol/linux", "123-456-789-012", fingerprint_of("print('ran')"))

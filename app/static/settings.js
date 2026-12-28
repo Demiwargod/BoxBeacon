@@ -213,7 +213,7 @@ function progressBlock(report, restarting) {
   const now = Date.now() / 1000;
   const percent = Math.round(updateFraction(report, now) * 100);
   const steps = report.steps || 4;
-  const estimate = report.build_estimate ? ` · building usually takes about ${Math.round(report.build_estimate / 60)} min here` : "";
+  const estimate = report.build_estimate ? ` · this usually takes about ${Math.round(report.build_estimate / 60)} min here` : "";
   return `<div class="update-progress">
       <div class="line"><strong>Step ${report.step || 1} of ${steps}: ${esc(report.step_name || "Starting")}</strong><span class="muted">${percent}%</span></div>
       <div class="bar big" role="progressbar" aria-label="Update progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i class="ok" style="width:${percent}%"></i></div>
@@ -234,8 +234,8 @@ function drawUpdates(s, restarting = false) {
     settingsTimer = setTimeout(loadUpdates, 3000);
   } else if (!s.updater_running) {
     status = `<div class="line">${pill("off", "Updater not set up")}</div>
-      <p class="note">To keep Box Beacon up to date by itself, run this once on the machine it runs on, in the Box Beacon folder:<br>
-      <code>sudo python3 updater/boxbeacon_update.py install</code></p>`;
+      <p class="note">${s.computer?.windows ? "Box Beacon looks for updates every 5 minutes, with a task called <b>Box Beacon Updates</b> in Windows Task Scheduler. It hasn't been in touch. If it's missing, run the Box Beacon installer again: your settings and history stay."
+    : "To keep Box Beacon up to date by itself, run this once on the machine it runs on, in the Box Beacon folder:<br><code>sudo python3 updater/boxbeacon_update.py install</code>"}</p>`;
   } else {
     const [colour, word] = UPDATE_STATE[report.state] || ["unknown", "Waiting"];
     const checked = report.checked_at ? `Last checked ${ago(report.checked_at)}.` : "Not checked yet.";
@@ -524,8 +524,10 @@ function drawAgents(message) {
 
 /** What to do about a token that anyone could look up or guess. It's kept in a file that only someone at the machine can change. */
 function guessableToken() {
-  const steps = ["On the machine Box Beacon runs on, make a new one: <code>openssl rand -hex 32</code>", "In the Box Beacon folder there, open the file called <code>.env</code> and put it straight after <code>AGENT_TOKEN=</code>",
-    "Then run <code>docker compose up -d</code>", 'Every other Pi and Linux machine needs the new one too, so add each of them again from <a href="#new">New devices</a>.'];
+  const on = agents.computer;
+  const steps = [on.windows ? "Make up a new one: 40 random letters and numbers or more, with no spaces" : "On the machine Box Beacon runs on, make a new one: <code>openssl rand -hex 32</code>",
+    `On the computer Box Beacon runs on, open ${on.windows ? `<code>${esc(on.env)}</code> as administrator` : "the file called <code>.env</code> in the Box Beacon folder"} and put it straight after <code>AGENT_TOKEN=</code>`,
+    `Then run <code>${esc(on.restart)}</code> ${esc(on.where)}`, 'Every other Pi and Linux machine needs the new one too, so add each of them again from <a href="#new">New devices</a>.'];
   return `<div class="hint red"><p style="margin-top:0"><b>The token your Pis and Linux machines use can be guessed.</b> It's the one from the example file, or a very short one, so anyone who can reach Box Beacon could send it made-up reports. To change it:</p>
     <ol class="steps">${steps.map((s) => `<li><div><span>${s}</span></div></li>`).join("")}</ol></div>`;
 }

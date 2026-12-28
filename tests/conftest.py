@@ -12,6 +12,9 @@ What it gives tests:
     `auth`    - the login header that client must send
     `switch`  - a pretend network switch that answers questions
     `office`  - Box Beacon watching that switch, with a printer behind it
+And, because every test runs on Windows as well:
+    `not_on_windows` - a mark for tests of programs that never run there
+    `only_us()`      - whether a file is closed to everyone else
 """
 
 import base64
@@ -26,6 +29,13 @@ os.environ["BOXBEACON_DATA_DIR"] = tempfile.mkdtemp()
 os.environ["AGENT_TOKEN"] = "test-agent-token"
 os.environ["UI_USERNAME"] = "admin"
 os.environ["UI_PASSWORD"] = "correct-horse-battery"
+
+not_on_windows = pytest.mark.skipif(os.name == "nt", reason="it's about a program that never runs on Windows")
+
+
+def only_us(path) -> bool:
+    """True if nobody but Box Beacon can read a file. On Windows that's up to the folder it's in, which tests/real_windows.py looks at."""
+    return os.name == "nt" or path.stat().st_mode & 0o777 == 0o600
 
 
 def _free_port() -> int:

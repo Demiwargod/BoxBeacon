@@ -19,6 +19,10 @@ from app import pki
 from app.hardware import build_pc_device
 from app.config import DEFAULTS
 
+from tests.conftest import not_on_windows
+
+pytestmark = not_on_windows  # the whole file
+
 SPEC = importlib.util.spec_from_file_location("mac_agent", Path(__file__).parent.parent / "agents/mac/boxbeacon_mac_agent.py")
 mac = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mac)

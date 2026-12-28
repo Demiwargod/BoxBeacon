@@ -20,20 +20,18 @@ What it needs: the ping program for pings, and httpx for web pages.
 from __future__ import annotations
 
 import asyncio
-import re
-import shutil
 import time
 
 import httpx
 
 from ..models import CATEGORIES, Check, Device, Status
+from ..this_computer import ping
 from ..thresholds import metric
 from . import dns
 from .base import Collector, friendly_error
 
 LONGEST = 15  # seconds that any one check may take
 AT_ONCE = 40  # how many are checked at the same time
-PING_TIME = re.compile(r"time[=<]([\d.]+)\s*ms")
 
 
 class PingCollector(Collector):
@@ -130,20 +128,9 @@ class PingCollector(Collector):
         return dev
 
     async def _icmp(self, host: str):
-        if not shutil.which("ping"):
-            raise RuntimeError("ping command not installed - add a port or url to this target")
-        proc = await asyncio.create_subprocess_exec(
-            "ping", "-c", "1", "-W", "2", host,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-        except asyncio.TimeoutError:
-            proc.kill()  # still looking up the name, usually
-            return False, None, "No reply"
-        match = PING_TIME.search(out.decode(errors="ignore"))
-        if proc.returncode == 0:
-            ms = float(match.group(1)) if match else None
+        """Ping it once."""
+        answered, ms = await ping(host, 2)
+        if answered:
             return True, ms, f"{ms:.0f} ms" if ms is not None else "replied"
         return False, None, "No reply"
 

@@ -167,6 +167,7 @@ from .snmp import Snmp
 from .store import Store
 from .switch_finder import SwitchFinder
 from .switches import SwitchBook, ports_id
+from .this_computer import how_to
 from .written_down import WrittenDown
 
 STATIC = Path(__file__).parent / "static"
@@ -996,6 +997,7 @@ def typeface_inside(*weights: int) -> str:
 
 
 TYPEFACE = typeface_inside(400, 600)
+ON = how_to()  # Windows or Linux, for the pages that say what to do there
 
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - set a password</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg">
@@ -1003,10 +1005,10 @@ SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <body style="font-family:'Chakra Petch',system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
 <main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Box Beacon needs a login</h1>
 <p>For your security, the dashboard will not open until a login is set up.</p>
-<ol><li>Open the <code>.env</code> file next to <code>docker-compose.yml</code>.</li>
+<ol><li>""" + ("Open <code>" + ON["env"] + "</code> as administrator." if ON["windows"] else "Open the <code>.env</code> file next to <code>docker-compose.yml</code>.") + """</li>
 <li>Set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters.</li>
 <li>Or set up single sign-on with Cloudflare Access: set <code>CF_ACCESS_TEAM_DOMAIN</code> and <code>CF_ACCESS_AUD</code>.</li>
-<li>Run <code>docker compose up -d</code> and reload this page.</li></ol></main></body></html>"""
+<li>Run <code>""" + ON["restart"] + "</code> " + ON["where"] + """ and reload this page.</li></ol></main></body></html>"""
 
 SSO_ONLY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Box Beacon - sign in through Cloudflare</title><link rel="icon" type="image/svg+xml" href="/static/logo.svg">
@@ -1014,7 +1016,7 @@ SSO_ONLY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <body style="font-family:'Chakra Petch',system-ui,sans-serif;background:#0E1A2B;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0">
 <main style="max-width:520px;padding:32px"><img src="/static/logo.svg" width="64" height="64" alt="Box Beacon logo"><h1>Sign in through Cloudflare</h1>
 <p>This Box Beacon uses single sign-on. Open it at its Cloudflare address (the one you set up in Cloudflare Access) and sign in there.</p>
-<p>To also allow signing in at this address, set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters in <code>.env</code>, then run <code>docker compose up -d</code>.</p></main></body></html>"""
+<p>To also allow signing in at this address, set <code>UI_USERNAME</code> and a <code>UI_PASSWORD</code> of at least 12 characters in <code>""" + ON["env"] + "</code>, then run <code>" + ON["restart"] + "</code> " + ON["where"] + """.</p></main></body></html>"""
 
 
 def login_configured() -> bool:
@@ -2026,6 +2028,7 @@ def token_can_be_guessed() -> bool:
 def agents_view() -> dict:
     """What Settings → Agents shows: whether the agent port is open, every agent, and how up to date each one is."""
     view = secure.view(listener.status())
+    view["computer"] = how_to()
     view["stale_seconds"] = float(cfg["agents"].get("stale_minutes", 5)) * 60  # when a quiet PC counts as not reporting
     name_of = lambda agent: store.devices[agent].name if agent in store.devices else "another one"  # noqa: E731
     state_of = lambda agent, kind, everyone: updates.state(agent, kind, everyone[agent], everyone, name_of)  # noqa: E731

@@ -261,6 +261,14 @@ def test_the_page_and_its_settings(client, auth, monkeypatch):
     put(tests_a_day=0, provider="", promised_down="", promised_up="")
 
 
+def test_every_day_is_there_late_on_a_winters_evening(client):
+    """At 23:30 in December, 89 times 24 hours ago is the next day already, because the clocks went back in between."""
+    from app import main
+    late = time.mktime((2026, 12, 27, 23, 30, 0, 0, 0, -1))
+    for now in (late, late - 12 * 3600, late - 60 * 86400):
+        assert [len(main.internet_record.view(now, days)["days"]) for days in (30, 90, 365)] == [30, 90, 365]
+
+
 def test_how_your_own_router_was(client):
     from app import main
     from app.models import Check, Device

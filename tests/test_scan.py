@@ -9,7 +9,7 @@ import sqlite3
 
 import pytest
 
-from app.scan import KINDS, MAKERS, REFUSED, NetworkScan, about, arp_table, check_networks, group_of, guess, made_up, maker_of, real_name, stand_in, tidy_mac
+from app.scan import KINDS, MAKERS, REFUSED, NetworkScan, about, check_networks, group_of, guess, made_up, maker_of, real_name, stand_in, tidy_mac
 
 NOW = 1_800_000_000.0
 
@@ -120,12 +120,6 @@ def test_things_not_seen_for_a_month_are_forgotten(scan):
     scan.here.pop("192.168.1.33")
     asyncio.run(scan.scan(NOW + 31 * 86400))
     assert "192.168.1.33" not in names(scan.view(set(), set()))
-
-
-def test_reads_linuxs_own_list(tmp_path):
-    (tmp_path / "arp").write_text("IP address  HW type  Flags  HW address  Mask  Device\n"
-                                  "192.168.1.33  0x1  0x2  00:80:77:11:22:33  *  eth0\n192.168.1.44  0x1  0x0  00:00:00:00:00:00  *  eth0\n")
-    assert arp_table(str(tmp_path / "arp")) == [{"ip": "192.168.1.33", "mac": "00:80:77:11:22:33"}]
 
 
 # ------------------------------------------------------------------ working things out, so nobody has to type them in

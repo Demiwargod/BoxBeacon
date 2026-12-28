@@ -21,7 +21,7 @@ from cryptography.x509.oid import NameOID
 
 from app import pki
 from app.secure_agents import AgentError, SecureAgents
-from tests.conftest import AGENT_PORT
+from tests.conftest import AGENT_PORT, only_us
 
 
 # ------------------------------------------------------------------ helpers: what a PC does
@@ -77,7 +77,7 @@ def test_set_up_shows_code_once_and_keeps_only_a_fingerprint(tmp_path):
     assert code not in saved and code.replace("-", "") not in saved
     assert agents.check_code(code) and not agents.check_code(pki.new_recovery_code())
     for path in (tmp_path / "secure-agents").iterdir():
-        assert path.stat().st_mode & 0o077 == 0, f"{path.name} can be read by others"
+        assert only_us(path), f"{path.name} can be read by others"
     with pytest.raises(AgentError, match="already set up"):
         agents.set_up()
 

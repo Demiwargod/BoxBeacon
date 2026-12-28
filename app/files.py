@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 
 
@@ -33,6 +34,12 @@ def write_private(path: Path, text: str) -> None:
         file.write(text)
         file.flush()
         os.fsync(file.fileno())  # on the disk itself, not just on its way there
+    for wait in (0.05, 0.2, 1):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:  # on Windows, when a virus checker or a backup is reading the old one just then
+            time.sleep(wait)
     temporary.replace(path)
 
 
