@@ -50,7 +50,7 @@ sys.path.insert(0, str(ROOT))
 
 from app import __version__  # noqa: E402 - found once the line above has run
 from installer.install import Stop  # noqa: E402
-from installer.windows import setup_window, steps, windows  # noqa: E402
+from installer.windows import program, setup_window, steps, windows  # noqa: E402
 from installer.windows.places import Places  # noqa: E402
 from updater.boxbeacon_update import read_env  # noqa: E402
 
@@ -259,6 +259,7 @@ def main() -> None:
     until("and Settings says so", lambda: updater_state(password).get("state") in ("updated", "up_to_date"), 180)
     check("the settings are as they were", (before, kept) == (PLACES.env.read_bytes(), config.read_bytes()))
     check("and so is the password", look("/api/state", password)[0] == 200)
+    os.utime(PLACES.program / OLDER, (time.time() - 2 * program.LEAVE_ALONE,) * 2)  # it looks like someone is installing it, as it's this new
     command("schtasks", "/Run", "/TN", windows.TASK)
     until("the old version is cleared away", lambda: [one.name for one in PLACES.folders()] == [__version__], 420)
 

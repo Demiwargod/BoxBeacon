@@ -11,7 +11,8 @@ features, and PATCH fixes bugs.
 
 ## [2.4.3] - 2026-12-28
 
-Box Beacon runs on a Windows PC, from one file you double-click.
+Box Beacon runs on a Windows PC, from one file you double-click, and the wall screen shows
+your whole network.
 
 ### Added
 
@@ -33,11 +34,25 @@ Box Beacon runs on a Windows PC, from one file you double-click.
 
 ### Changed
 
+- **The wall screen shows your network**, beside the circle: everything that's joined up, as a
+  web with your main switch in the middle. Anything with a problem takes its colour, and always
+  has its name. Under the web is the last 24 hours of the internet, DNS, your gateway, each
+  switch and the Wi-Fi. It has no addresses, and still needs no login.
+- **Current issues run along the bottom of the wall screen**, worst first, with how long each
+  has lasted. Recent changes follow them. When nothing is wrong it stands still and says so.
+- The wall screen makes less work for the computer that shows it, such as a Raspberry Pi. It
+  also fits tall screens and phones better.
+- If you show the wall screen in Home Assistant, a wide card suits it best now: try
+  `aspect_ratio: 60%`.
 - Settings, and the page that asks for a first password, say what to do on the kind of
   computer Box Beacon is running on.
 
 ### Fixed
 
+- After an update, a browser that had the dashboard open could go on using parts of the version
+  before until the page was refreshed by hand. Now it always uses the new ones.
+- If the Box Beacon machine lost its power, the dashboard and the wall screen could show old
+  news for several minutes. Now they say so within a minute.
 - The internet record left out its first day between 11 pm and midnight in winter.
 - The Updates page failed on Windows when a computer hadn't looked for updates for a while.
 

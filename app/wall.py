@@ -14,8 +14,8 @@ What it does:
          that arrived through Cloudflare, even from inside.
       4. Its address has a long secret part, which can be replaced in
          Settings to cut off every screen at once.
-      5. It shows names, types, colours and times only: no addresses, no
-         details, no settings and nothing to press.
+      5. It shows names, types, colours, times and how things are joined up
+         only: no addresses, no details, no settings and nothing to press.
       6. Other pages can't show it inside themselves, except the ones named
          in Settings → Wall screen (for example a Home Assistant dashboard).
 
@@ -27,15 +27,13 @@ What it does:
 
     Routes on this port (nothing else is served here):
         GET /wall/<secret>/         the page (without the last / it is sent there)
-        GET /wall/<secret>/state    what the page shows (JSON, names and colours only)
-        GET /wall/<secret>/circle.js, front.js, wall.js, front.css, wall.css, logo.svg
-                                    the page's own files, and its typeface
-
-    It looks the same as the dashboard's front page, because both are drawn by
-    front.js and front.css.
+        GET /wall/<secret>/state    what the page shows (JSON, names and colours only); ?tall=1 for
+                                    a web that's higher than it's wide
+        GET /wall/<secret>/wall.js, wall.css, logo.svg and so on
+                                    the page's own files, and its typeface: see FILES
 
 What uses it: app/main.py starts and stops it, and gives it what to show.
-What it needs: app/port_listener.py to open its port.
+What it needs: app/port_listener.py to open its port, and app/wall_web.py for the network's half of the screen.
 """
 
 from __future__ import annotations
@@ -53,17 +51,17 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .port_listener import PortListener
+from .wall_web import PROBLEMS, network_day
 
 STATIC = Path(__file__).parent / "static"
 # The only files this port ever serves: the name asked for, where it is, and what kind of file it is.
 FILES = {
-    **{name: (name, "text/javascript") for name in ("circle.js", "front.js", "wall.js")},
+    **{name: (name, "text/javascript") for name in ("circle.js", "pictures.js", "front.js", "web.js", "wall.js")},
     **{name: (name, "text/css") for name in ("front.css", "wall.css")},
     "logo.svg": ("logo.svg", "image/svg+xml"),
     **{name: (f"fonts/{name}", "font/woff2") for name in (f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))},
 }
-CHANGES_SHOWN = 20
-PROBLEMS = ("warn", "crit", "purple", "down")
+CHANGES_SHOWN = 5  # they run along the bottom after the issues, and shouldn't keep those waiting long
 SCREENS_KEPT_SECONDS = 24 * 3600  # Settings lists the screens seen in the last day
 MAX_SCREENS = 50
 MAX_FRAME_HOSTS = 10
@@ -184,16 +182,17 @@ def short_key(device_id: str) -> str:
     return hashlib.sha256(device_id.encode()).hexdigest()[:12]
 
 
-def wall_view(state: dict, events: list[dict] = ()) -> dict:
+def wall_view(state: dict, events: list[dict] = (), web: dict | None = None) -> dict:
     """What the wall screen may show, taken from the dashboard's state and its latest changes.
 
     Only the fields listed here are copied, so anything added to the dashboard
     later stays off the wall unless it is added here on purpose. A change is
-    when, what and which colour: never what was wrong.
+    when, what and which colour: never what was wrong. `web` is the network,
+    already cut down in the same way by app/wall_web.py.
     """
     devices = [
         {"key": d.get("key") or short_key(d["id"]), "name": d["name"], "short": d["short"], "type": d["type"], "type_label": d["type_label"],
-         "area": d["area"], "stage": d["stage"], "since": d["since"], "scale": d["scale"]}
+         "area": d["area"], "stage": d["stage"], "since": d["since"], "scale": d["scale"], "muted": bool(d.get("quiet")) and d["stage"] in PROBLEMS}
         for d in state["devices"]
     ]
     areas = [
@@ -203,7 +202,7 @@ def wall_view(state: dict, events: list[dict] = ()) -> dict:
     ]
     return {"title": state["title"], "version": state["version"], "generated": state["generated"],
             "refresh_seconds": state["refresh_seconds"], "timing": state["timing"], "stages": state["stages"],
-            "areas": areas, "devices": devices, "muted": sum(bool(d.get("quiet")) and d["stage"] in PROBLEMS for d in state["devices"]),
+            "areas": areas, "devices": devices, "web": web, "network": network_day(state["devices"], len(areas)),
             "changes": [{"ts": e["ts"], "name": e["device_name"], "stage": e["new_status"]} for e in events[:CHANGES_SHOWN]]}
 
 
@@ -252,7 +251,7 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
     """The small web app behind the wall ports (plain and HTTPS serve the same app).
 
     `get_secret()` gives the current secret ("" when the wall screen is off);
-    `get_view()` gives what to show, already trimmed by wall_view();
+    `get_view(tall)` gives what to show, already trimmed by wall_view();
     `get_frame_hosts()` gives the pages allowed to show it inside themselves;
     `saw_name(name)` is told what a screen called this machine, over https.
     """
@@ -301,7 +300,7 @@ def build_wall_app(get_secret, get_view, screens: Screens, get_frame_hosts=lambd
         if not allowed(secret):
             return Response(status_code=404)
         saw(request)
-        return JSONResponse(get_view())
+        return JSONResponse(get_view(request.query_params.get("tall") == "1"))
 
     @api.get("/wall/{secret}/{name}")
     async def file(secret: str, name: str):

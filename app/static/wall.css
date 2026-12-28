@@ -1,9 +1,10 @@
 /*
-  Box Beacon wall screen - what's different from the dashboard.
+  Box Beacon wall screen - how it looks.
 
-  What it does: the bar along the top, and making the front page fill a TV or
-  spare screen without scrolling. Everything else, the front page itself
-  included, is in front.css, which the dashboard uses too.
+  What it does: the bar along the top, the two halves, and the line of current
+  issues along the bottom, filling a TV or spare screen without scrolling. The
+  colours, the status labels and the 24-hour bars are in front.css, which the
+  dashboard uses too.
 
   Sizes come from the height of the screen, so it can be read from across a
   room: a screen 1080 high shows everything about a third larger than the
@@ -22,45 +23,87 @@
 /* The one size everything follows. The width counts too, for a squarer screen or a panel in another page. */
 html { font-size: clamp(10px, min(1.95vh, 1.12vw), 48px); }
 html, body { margin: 0; height: 100%; background: var(--page); color: var(--text); }
-body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; overflow: hidden; cursor: none; font-size: .875rem; line-height: 1.45; font-variant-numeric: tabular-nums; }
+body { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; cursor: none; font-size: .875rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
 
-/* Each has its own row, or the front page would move up into the note's while that's hidden. */
-.w-head { grid-row: 1; } .w-banner { grid-row: 2; } .w-main { grid-row: 3; } .w-foot { grid-row: 4; }
+/* Each has its own row, or the two halves would move up into the note's while that's hidden. */
+.w-head { grid-row: 1; } .w-banner { grid-row: 2; } .w-main { grid-row: 3; } .w-ticker { grid-row: 4; }
+.stale .w-main, .stale .w-ticker { opacity: .55; }
+
 /* The bar has the same purple as the dashboard's menu. */
-.w-head { display: flex; align-items: center; gap: .9rem; padding: .7rem 1.4rem; color: #fff; background: linear-gradient(to bottom right, var(--menu-dark), var(--menu-light)); }
-.w-logo { width: 2.2rem; height: 2.2rem; border-radius: .45rem; border: 1px solid rgba(255, 255, 255, .24); }
-.w-head h1 { margin: 0; font-size: 1.4rem; font-weight: 700; line-height: 1.2; }
-.w-tag { color: var(--menu-text); }
-.w-head .pill { margin-left: auto; font-size: 1.05rem; padding: .3rem .8rem .3rem .6rem; border-radius: .45rem; }
-.w-clock { font-size: 1.6rem; font-weight: 700; min-width: 4.6ch; text-align: right; line-height: 1.2; }
-.w-banner { margin: 0; padding: .6rem 1.4rem; background: #fdf3d9; color: #7a5300; font-size: .95rem; font-weight: 600; }
+.w-head { display: flex; align-items: center; gap: .85rem; padding: .55rem 1.5rem; color: #fff; background: linear-gradient(to bottom right, var(--menu-dark), var(--menu-light)); }
+.w-logo { width: 2.45rem; height: 2.45rem; border-radius: .5rem; border: 1px solid rgba(255, 255, 255, .24); }
+.w-head h1 { margin: 0; font-size: 1.5rem; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-tag { flex: 0 1000 auto; min-width: 0; color: var(--menu-text); line-height: 1.25; } /* the first to give way: onto two lines, if it must */
+.w-head .pill { flex: none; margin-left: auto; font-size: 1.05rem; padding: .3rem .8rem .3rem .6rem; border-radius: .45rem; }
+.w-clock { flex: none; font-size: 1.8rem; font-weight: 700; min-width: 4.6ch; text-align: right; line-height: 1.2; white-space: nowrap; }
+.w-banner { margin: 0; padding: .6rem 1.5rem; background: #fdf3d9; color: #7a5300; font-size: .95rem; font-weight: 600; }
 
-.w-main { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1.4rem 0; min-height: 0; }
-.w-main.stale { opacity: 0.55; }
-/* The two sides fill whatever height is left, and what needs attention comes first: wall.js leaves out what won't fit. */
-.over { flex: 1 1 0; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr); } .circle-box { order: 0; }
-.circle { min-height: 0; }
-.info > .box { flex: none; } .info > .changes-box { flex: 1 1 0; min-height: 0; overflow: hidden; } .info > .needs.fills { flex: 1 1 0; min-height: 0; overflow: hidden; }
-.changes { min-height: 0; }
-.scroll { overflow: hidden; }
-.list-table { table-layout: fixed; } .list-table th:nth-child(2), .list-table td:nth-child(2) { width: 9rem; } .list-table th:nth-child(3), .list-table td:nth-child(3) { width: 6.5rem; }
-.c-name span { display: block; overflow: hidden; text-overflow: ellipsis; }
-.more { margin: 0; padding: .6rem 1rem; border-top: 1px solid var(--hair); font-size: .8125rem; color: var(--muted); }
+/* Each half is one box in two parts. Both lots of bars are in one row, so the lines above them are level whichever has more. */
+.w-main { display: grid; grid-template: minmax(0, 1fr) auto / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: .95rem; padding: .95rem 1.5rem; min-height: 0; }
+.w-top, .w-days { min-width: 0; min-height: 0; background: var(--card); border: 1px solid var(--line); padding: 0 1.15rem; }
+.w-top { display: flex; flex-direction: column; border-bottom: 0; border-radius: .55rem .55rem 0 0; }
+.w-days { border-top: 0; border-radius: 0 0 .55rem .55rem; }
+.w-title { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding-top: .6rem; color: var(--muted); }
+.w-main h2 { margin: 0; font-size: 1.1rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+.w-days h2 { padding: .5rem 0 .3rem; border-top: 1px solid var(--hair); font-size: 1rem; }
+.w-key { display: flex; gap: 1rem; } .w-key span { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; } .w-key svg { width: 1.6rem; height: auto; }
 
-.w-foot { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 1.4rem .6rem; color: var(--muted); font-size: .78125rem; }
+/* The drawings take whatever height is left. */
+.w-both { flex: 1 1 0; min-height: 0; display: flex; align-items: center; gap: .6rem; }
+.w-art { flex: 1 1 0; min-width: 0; min-height: 0; align-self: stretch; position: relative; }
+.w-art > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.w-art > .empty { display: grid; place-items: center; height: 100%; margin: 0; text-align: center; color: var(--muted); }
+.w-network .w-art { margin: .2rem -.4rem 0; }
+
+/* Movement that's easy on a small computer, as this is on all day. wall.js dims what's down twice a second, everything together, instead of an animation:
+   while one of those runs, a browser draws everything 60 times a second. The rings open in ten steps for the same reason. */
+.flash, .pill.flash { animation: none; }
+.blink .w-main .flash { opacity: .4; } .blink .pill.flash { background: #f3bcb9; }
+.w-main .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.6s steps(10) infinite; }
+
+.w-counts { flex: none; display: grid; grid-template-columns: .75rem minmax(2.1rem, auto) auto; gap: .4rem .5rem; align-items: center; color: var(--muted); font-size: .95rem; } .w-counts div { display: contents; }
+.w-counts .sq { width: .75rem; height: .75rem; } .w-counts b { font-size: 1.6rem; line-height: 1.15; text-align: right; color: var(--text); }
+
+.w-days .areas { padding: 0 0 .5rem; gap: .22rem .85rem; font-size: .9rem; } .w-days .day { height: .76rem; }
+.w-days .area > span:first-child { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-days .empty { margin: 0 0 .75rem; color: var(--muted); }
+/* Four quarters of the day, each time where it falls on the bars above. */
+.w-times { grid-column: 2; display: grid; grid-template-columns: repeat(4, 1fr); position: relative; font-size: .78rem; color: var(--muted); white-space: nowrap; }
+.w-times span:last-child { position: absolute; right: 0; }
+
+/* ---------- current issues, along the bottom */
+.w-ticker { display: flex; align-items: stretch; height: 4.55rem; background: var(--navy); color: #fff; }
+.w-number { flex: none; display: flex; align-items: center; gap: .7rem; padding: 0 1.4rem 0 1.5rem; background: var(--gold); color: var(--menu-dark); font-weight: 700; font-size: 1.05rem; line-height: 1.15; }
+.w-number b { font-size: 2.1rem; }
+.w-ticker.fine .w-number { background: #1d6439; color: #fff; }
+.w-feed { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.w-run { display: flex; width: max-content; height: 100%; }
+/* wall.js sets how long once round takes. It waits a moment first, so the worst issue can be read before it moves off. */
+.w-run.rolls { animation: w-roll 60s linear 2s infinite; will-change: transform; }
+@keyframes w-roll { to { transform: translateX(-50%); } }
+/* Standing still, whatever there's no room for goes onto a second line, which is out of sight, so nothing is ever cut in half. */
+.w-run.stays { width: 100%; flex-wrap: wrap; overflow: hidden; }
+.w-item { flex: none; height: 4.55rem; display: flex; align-items: center; gap: .75rem; padding: 0 1.6rem; border-right: 2px solid #2c3b52; white-space: nowrap; color: #b9c6d8; font-size: 1.05rem; }
+.w-item strong { font-size: 1.33rem; font-weight: 600; color: #fff; }
+.w-item .pill { font-size: 1.05rem; padding: .25rem .7rem .25rem .5rem; border-radius: .4rem; }
+.w-item b { color: #fff; font-weight: 600; } .w-name { color: #fff; font-weight: 600; background: #1b2a40; }
 
 .w-gone { grid-row: 2 / -1; display: grid; place-items: center; padding: 6vh 6vw; text-align: center; }
 .w-gone h2 { font-size: 2rem; margin: 0 0 1rem; }
 .w-gone p { font-size: 1.15rem; color: var(--muted); max-width: 60ch; margin: 0 auto .6rem; }
 
-/* A screen taller than it is wide (a tablet on its side, a phone): the circle above, the lists below, and it can be scrolled. */
-@media (orientation: portrait), (max-width: 760px) {
-  html { font-size: clamp(14px, 2.1vw, 30px); height: auto; }
-  body { overflow: auto; cursor: auto; height: auto; display: block; }
-  .over { flex: none; grid-template: none / minmax(0, 1fr); } .circle { position: relative; top: 0; min-height: calc(100vw - 6rem); }
-  .info > .changes-box { flex: none; } .changes { flex: none; height: 11.25rem; }
-  .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem; } .tile { grid-column: span 2; padding: .7rem; } .tile:nth-child(n+4) { grid-column: span 3; }
-  .w-tag { display: none; }
-  .w-head { flex-wrap: wrap; }
-  .w-foot { flex-direction: column; gap: .2rem; padding-top: 1rem; }
+/* A screen taller than it is wide, or a phone: one half above the other. If that doesn't fit it can be scrolled, and the issues stay along the bottom. */
+@media (max-aspect-ratio: 9/10), (max-width: 760px) {
+  html { font-size: clamp(14px, 1.75vw, 30px); height: auto; }
+  body { overflow: auto; cursor: auto; height: auto; min-height: 100vh; }
+  .w-main { grid-template: minmax(17rem, 1fr) auto minmax(17rem, 1fr) auto / minmax(0, 1fr); grid-auto-flow: row; padding: .8rem; }
+  .w-network { margin-top: .8rem; }
+  .w-ticker { position: sticky; bottom: 0; }
 }
+@media (max-width: 760px) {
+  .w-head { flex-wrap: wrap; padding: .6rem 1rem; } .w-head h1 { flex: 1 1 auto; } .w-head .pill { order: 1; margin: 0; } .w-tag { order: 2; flex: 1 1 0; font-size: .8rem; }
+  .w-top, .w-days { padding: 0 .9rem; }
+  .w-times span:nth-child(even) { visibility: hidden; }
+  .w-number { padding: 0 .8rem 0 .9rem; } .w-item { padding: 0 1.1rem; }
+}
+@media (max-width: 500px) { .w-main { grid-template-rows: 17rem auto 112vw auto; } }

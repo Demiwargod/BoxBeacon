@@ -38,7 +38,7 @@ SAMPLE_STATE = {
 
 def wall_client(secret="s3cret-part", client=ON_SITE):
     """A test browser for the wall port alone, with a fixed secret and the sample state."""
-    app = build_wall_app(lambda: secret, lambda: wall_view(SAMPLE_STATE), Screens())
+    app = build_wall_app(lambda: secret, lambda tall: {**wall_view(SAMPLE_STATE), "tall": tall}, Screens())
     return TestClient(app, client=client)
 
 
@@ -83,7 +83,7 @@ def test_everything_the_wall_page_asks_for_is_there_and_nothing_else_is():
     with wall_client() as wall:
         page, style = wall.get("/wall/s3cret-part/").text, wall.get("/wall/s3cret-part/wall.css").text
         wanted = set(re.findall(r'(?:src|href)="([^"]+)"', page)) | set(re.findall(r'url\("([^"]+)"\)', style))
-        assert {"wall.js", "front.js", "circle.js", "front.css", "wall.css", "logo.svg", *(f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))} == wanted
+        assert {"wall.js", "web.js", "front.js", "pictures.js", "circle.js", "front.css", "wall.css", "logo.svg", *(f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))} == wanted
         for name in wanted:
             assert wall.get(f"/wall/s3cret-part/{name}").status_code == 200, name
             assert wall.get(f"/wall/wrong/{name}").status_code == 404, name
@@ -114,7 +114,7 @@ def test_wall_shows_names_and_colours_only():
     with wall_client() as wall:
         view = wall.get("/wall/s3cret-part/state").json()
     device = view["devices"][0]
-    assert set(device) == {"key", "name", "short", "type", "type_label", "area", "stage", "since", "scale"}
+    assert set(device) == {"key", "name", "short", "type", "type_label", "area", "stage", "since", "scale", "muted"}
     assert device["name"] == "Office switch" and device["stage"] == "down"
     text = str(view)
     for private in ("192.168.1.2", "aa-bb-cc", "aa:bb:cc", "Offline", "secret note", "admin", "unifi"):
@@ -127,12 +127,28 @@ def test_wall_shows_what_changed_but_not_what_was_wrong():
     events = [{"id": 7, "ts": 50.0, "device_id": "unifi:unifi:aa", "device_name": "Office switch", "category": "network", "old_status": "ok", "new_status": "crit", "summary": "Connection – Offline"}]
     view = wall_view({**SAMPLE_STATE, "devices": [{**SAMPLE_STATE["devices"][0], "quiet": {"until": 9.0}}]}, events)
     assert view["changes"] == [{"ts": 50.0, "name": "Office switch", "stage": "crit"}]
-    assert view["muted"] == 1 and "Offline" not in str(view)
+    assert view["devices"][0]["muted"] is True and "Offline" not in str(view)
+
+
+def test_a_screen_can_ask_for_a_web_that_is_taller_than_it_is_wide():
+    with wall_client() as wall:
+        assert wall.get("/wall/s3cret-part/state").json()["tall"] is False and wall.get("/wall/s3cret-part/state?tall=1").json()["tall"] is True
+        assert wall.get("/wall/s3cret-part/state?tall=nonsense").json()["tall"] is False
+        assert wall.get("/wall/wrong/state?tall=1").status_code == 404
+
+
+def test_something_odd_on_the_network_only_costs_the_web(client, monkeypatch):
+    """The screen is on a wall with nobody at it, so it has to keep showing what it can."""
+    from app import main
+
+    monkeypatch.setattr(main.wall_web, "view", lambda *_: 1 / 0)
+    view = main.wall_payload()
+    assert view["web"] is None and "devices" in view and "network" in view
 
 
 def test_screens_are_remembered_for_settings():
     screens = Screens()
-    app = build_wall_app(lambda: "x", lambda: wall_view(SAMPLE_STATE), screens)
+    app = build_wall_app(lambda: "x", lambda tall: wall_view(SAMPLE_STATE), screens)
     with TestClient(app, client=ON_SITE) as wall:
         wall.get("/wall/x/", headers={"User-Agent": "Mozilla/5.0 (Linux; Android 9; AFTMM) Silk"})
     assert [(s["address"], s["browser"]) for s in screens.recent()] == [("192.168.1.40", "Fire TV")]
@@ -247,7 +263,7 @@ def test_no_page_can_show_it_until_one_is_named():
 
 
 def test_wall_port_sends_the_allowed_pages():
-    app = build_wall_app(lambda: "s3cret-part", lambda: wall_view(SAMPLE_STATE), Screens(), lambda: ["192.168.1.101:8123"])
+    app = build_wall_app(lambda: "s3cret-part", lambda tall: wall_view(SAMPLE_STATE), Screens(), lambda: ["192.168.1.101:8123"])
     answer = TestClient(app, client=ON_SITE).get("/wall/s3cret-part/")
     assert answer.status_code == 200 and "X-Frame-Options" not in answer.headers
     assert "frame-ancestors 'self' http://192.168.1.101:8123" in answer.headers["content-security-policy"]

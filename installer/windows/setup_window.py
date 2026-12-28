@@ -156,7 +156,7 @@ class Window:
         start, end = ([int(colour[i:i + 2], 16) for i in (1, 3, 5)] for colour in (PURPLE, PURPLE_END))
         width = self.px(WIDE)
         for x in range(0, width, 2):
-            shade = "#" + "".join(f"{round(a + (b - a) * x / width):02x}" for a, b in zip(start, end))
+            shade = "#" + "".join(f"{round(a + (b - a) * x / width):02x}" for a, b in zip(start, end, strict=True))
             band.create_rectangle(x, 0, x + 2, self.px(BAND), fill=shade, outline="")
         icons = {round(56 * scale): PICTURES / f"logo-{round(56 * scale)}.png" for scale in (1, 1.25, 1.5, 2, 3)}
         best = icons[min(icons, key=lambda size: abs(size - self.px(56)))]
@@ -191,7 +191,7 @@ class Window:
             button.pack(side="right", padx=(self.px(10), 0))
             if main:
                 button.focus_set()
-                button.bind("<Return>", lambda _: action())
+                button.bind("<Return>", lambda _, press=action: press())  # this one's, and not whichever the loop ends on
 
     # -------------------------------------------------------------- the pages
     def show_start(self, before: str) -> None:
@@ -208,6 +208,10 @@ class Window:
             self.fresh(f"Box Beacon {before} is on this PC")
             self.words("If something isn't right, this puts the program in place again. Your settings and history stay as they are.")
             self.buttons(("Remove", self.show_remove), ("Close", self.close), ("Put it right", self.install))
+        elif steps.version_tuple(before) > steps.version_tuple(__version__):
+            self.fresh("This PC has a newer Box Beacon")
+            self.words(f"It has {before}, and this installer has {__version__}, so there's nothing to do.")
+            self.buttons(("Remove", self.show_remove), ("Close", self.close))
         else:
             self.fresh(f"Update Box Beacon to {__version__}")
             self.words(f"This PC has {before}. Your settings and history stay as they are, and if the new version doesn't start, {before} is put back.")

@@ -448,7 +448,7 @@ Only the ones you have are shown. Smart devices, phones and cameras are there as
 - **Last 24 hours**: a bar for each area, one block per half hour coloured by the worst thing that happened in it, with the share of time it was OK.
 - **Recent changes**. Press one to see [what it means](#what-an-event-means).
 
-The [wall screen](#wall-screen) has the same layout.
+For a TV or a spare screen, the [wall screen](#wall-screen) shows the same circle beside your network.
 
 **An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem. Under **IoT**, things of the same sort that are all fine share one line, which you press to open. An admin can stop watching a whole group from there.
 
@@ -918,9 +918,17 @@ Seven days of graphs are part of the free edition. Longer history is part of the
 
 ## Wall screen
 
-Show Box Beacon on a TV or a spare screen in your office, workshop or shop. It has the same layout as the Overview: the five numbers, the bubble circle, what needs attention, the last 24 hours and recent changes, with text big enough to read across a room. If there isn't room for everything, what needs attention comes first. It refreshes itself, has a clock, and fits the screen without scrolling. Nothing on it can be pressed or changed.
+Show Box Beacon on a TV or a spare screen in your office, workshop or shop, big enough to read across a room. It refreshes itself, has a clock, and fits the screen without scrolling. Nothing on it can be pressed or changed.
 
-![The wall screen on a TV: five numbers, the bubble circle, what needs attention and the last 24 hours](docs/wall.png)
+![The wall screen on a TV: every device in a circle and the network as a web, each with its last 24 hours under it, and current issues along the bottom](docs/wall.png)
+
+- **On the left, every device.** It's the same circle as the Overview, with how many are down, critical and so on beside it, and the last 24 hours of each area under it.
+- **On the right, your network**, joined up like a spider's web with your main switch in the middle. Switches and access points have their names, and most other things are dots. When something goes wrong, its dot becomes a circle in its colour, with its picture and name. If it has stopped answering, it flashes and the line to it turns red and broken. Under the web is the last 24 hours of the internet, DNS, your gateway, each switch and the Wi-Fi.
+- **Along the bottom, current issues**, worst first, with how long each has lasted. They move along if they don't all fit, with the latest changes after them. When nothing is wrong, the line stands still and says so.
+
+If you're watching 12 things or fewer, not counting switches and access points, they all have their names. Anything that no switch has seen is joined to the middle with a dashed line, as a best guess. That's everything, if you have neither UniFi nor a switch that Box Beacon can ask.
+
+On a tall screen or a phone, one half goes above the other.
 
 **To set it up:**
 
@@ -935,7 +943,7 @@ No login is needed to look at it, because a TV can't sign in. To keep it safe, i
 - **Its own port**, 8082 (change `BOXBEACON_WALL_PORT` in `.env` if something else uses it, then run `docker compose up -d`). The dashboard's port never shows it.
 - **Local network only.** It refuses anything from the internet, and anything that comes through Cloudflare, even from inside your own network. **Never point a Cloudflare tunnel or a router port-forward at port 8082.**
 - **A secret address.** Keep it to yourself: anyone on your network who has it can look. **New address** in Settings cuts off every screen using the old one; open the new one on the screens you want.
-- **Names and colours only.** No IP addresses, no details of what's wrong, no settings. Recent changes says that something had a warning, but not what it was.
+- **Names, colours and what's joined to what.** No addresses, no details of what's wrong, no settings. It says that something has a warning, but not what the warning is.
 
 Settings lists the screens that opened it in the last day, so you can see if one you don't recognise has. **Switch off** closes its port; screens showing it then say it has been switched off.
 
@@ -949,8 +957,10 @@ Other pages can't show the wall screen inside themselves (in an *iframe*) unless
    ```yaml
    type: iframe
    url: http://192.168.1.50:8082/wall/Xy7…/
-   aspect_ratio: 100%
+   aspect_ratio: 60%
    ```
+
+   `aspect_ratio` is how tall the card is, as a share of its width. 60% suits a wide card or a whole page. In a narrow column, try 300%, as one half goes above the other there.
 
 3. Reload the Home Assistant page.
 

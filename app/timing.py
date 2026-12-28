@@ -15,7 +15,7 @@ What it does:
     The hours (1 and 8) are in config.yaml under `timing`, ready for the
     problem timing settings planned for later.
 
-What uses it: app/main.py, for each device in /api/state.
+What uses it: app/main.py, for each device in /api/state, and app/wall_web.py.
 What it needs: app/models.py.
 """
 
@@ -69,3 +69,9 @@ def scale(stage_name: str, crit_since: float | None, now: float, timing: dict) -
         grown = (hours - start) / max(end - start, 0.01)
         return round(2.0 + min(max(grown, 0.0), 1.0), 2)
     return 1.0
+
+
+def good_share(slots: list) -> float | None:
+    """How much of a 24-hour bar was fine, in percent: every half hour it was seen in, except the critical ones. None if it wasn't seen."""
+    seen = [rank for rank in slots if rank is not None]
+    return round(100 * sum(rank < STAGE_RANK["crit"] for rank in seen) / len(seen), 1) if seen else None

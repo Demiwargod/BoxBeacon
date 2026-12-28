@@ -16,7 +16,7 @@ import pytest
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("front.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
+SCRIPTS = ("pictures.js", "front.js", "web.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
 
 
 def read(name: str) -> str:
@@ -38,14 +38,14 @@ def contrast(one: str, other: str) -> float:
 
 
 def test_every_picture_that_is_asked_for_is_drawn():
-    script = read("app.js")
+    script, pictures = read("app.js"), read("pictures.js")
     wanted = {icon for _, _, icon in TYPES.values()} | {icon for _, icon in AREAS.values()}
     for name in SCRIPTS:
         wanted |= set(re.findall(r'picture\("([a-z]+)"', read(name)))
     wanted |= set(re.findall(r'(?:entry|group)\("[a-z]+", "[^"]+", "([a-z]+)"', script))
     assert len(wanted) > 20
     for icon in wanted:
-        assert f"  {icon}: '" in script, f"app.js has no picture called '{icon}'"
+        assert f"  {icon}: '" in pictures, f"pictures.js has no picture called '{icon}'"
 
 
 def test_the_circle_the_pages_and_the_wall_agree_on_the_status_colours():
@@ -140,20 +140,24 @@ def test_every_script_is_on_the_page_and_in_these_tests():
     assert page == ["circle.js", *SCRIPTS]
 
 
-def test_no_two_scripts_give_something_the_same_name():
+@pytest.mark.parametrize("page", ["index.html", "wall.html"])
+def test_no_two_scripts_give_something_the_same_name(page):
     """The scripts share one page. If two of them use a name, the browser refuses the whole of the second, and its pages never open."""
-    where = {}
-    for script in SCRIPTS:
+    where, scripts = {}, re.findall(r'<script src="(?:/static/)?([^"]+)"', read(page))
+    assert len(scripts) >= 5
+    for script in scripts:
         for name in re.findall(r"^(?:async )?(?:const|let|class|function\*?) (\w+)", read(script), re.M):
             where.setdefault(name, []).append(script)
     assert not {name: scripts for name, scripts in where.items() if len(scripts) > 1}
 
 
-def test_the_overview_and_the_wall_screen_are_drawn_by_the_same_code():
-    """They have to look the same, so neither may draw the boxes, the circle's place or the lists for itself."""
-    assert "frontPage(" in read("app.js") and "frontPage(" in read("wall.js")
+def test_the_overview_and_the_wall_screen_share_their_parts():
+    """They're laid out differently, but a bubble, a status label or a 24-hour bar is the same thing on both, so neither may draw one for itself."""
     for name in ("app.js", "wall.js"):
+        assert "drawCircle(" in read(name) and "pill(" in read(name), name
         assert 'class="tile' not in read(name) and 'class="over' not in read(name), name
+    assert "<rect" not in read("wall.js") and "<circle" not in read("wall.js")
+    assert "frontPage(" in read("app.js") and "lastDay(" in read("wall.js")
     for page, sheet in (("index.html", "front.css"), ("wall.html", "front.css")):
         assert sheet in read(page), page
     for sheet in ("style.css", "wall.css"):
@@ -190,9 +194,37 @@ def test_a_new_page_never_changes_how_an_older_one_looks(newer):
         assert older == newer or not changed, f"{newer} changes how {older} looks: {changed}"
 
 
-def test_the_shared_front_page_never_writes_a_style():
-    """The wall screen's safety rules refuse styles written into the page, so they would be missing there."""
-    assert "style=" not in read("front.js") and "style=" not in read("wall.js") and "style=" not in read("wall.html")
+def test_the_wall_screen_never_writes_a_style():
+    """Its safety rules refuse styles written into the page, so they would be missing there."""
+    page = read("wall.html")
+    for name in ("wall.html", *re.findall(r'<script src="([^"]+)"', page)):
+        assert "style=" not in read(name), name
+    assert "<style" not in page and not re.search(r"<script(?! src=)", page)
+
+
+def test_the_wall_screen_is_easy_on_a_small_computer():
+    """It's on all day, often on a Raspberry Pi. While an animation runs, a browser draws everything 60 times a second, so only the line along the bottom
+    may move by itself: what's down is dimmed twice a second by wall.js, and the rings open in steps."""
+    css = re.sub(r"/\*.*?\*/", "", read("wall.css"), flags=re.S)
+    moving = re.findall(r"([^{};]+)\{[^{}]*animation: ([^;}]+)", css)
+    assert {name.strip(): how for name, how in moving if how != "none" and "steps(" not in how} == {".w-run.rolls": "w-roll 60s linear 2s infinite"}
+    assert re.search(r"\.flash, \.pill\.flash \{ animation: none; \}", css) and 'classList.toggle("blink"' in read("wall.js")
+
+
+def test_the_wall_screens_colours_can_be_read_across_a_room():
+    css = read("wall.css") + read("front.css")
+    named = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", css))
+    for ink, back in ((named["menu-dark"], named["gold"]), ("#ffffff", "#1d6439"), ("#b9c6d8", named["navy"]), ("#ffffff", "#1b2a40"), (named["muted"], named["card"]), (named["menu-text"], named["menu-light"])):
+        assert contrast(ink, back) >= 4.5, (ink, back)
+    assert "background: var(--gold); color: var(--menu-dark)" in css and "background: #1d6439; color: #fff" in css and "color: #b9c6d8" in css
+
+
+def test_every_picture_the_wall_screen_asks_for_is_there():
+    from app.wall_web import _picture
+
+    pictures = set(re.findall(r"^  (\w+): '", read("pictures.js"), re.M))
+    asked = {_picture("x", kind, one) for one in (*TYPES, "cloud", "container", "", "nonsense") for kind in ("gateway", "switch", "wifi", "device", "outside", "container", "")} | {_picture("internet", "", "")}
+    assert asked <= pictures, asked - pictures
 
 
 def test_every_page_says_who_makes_it():

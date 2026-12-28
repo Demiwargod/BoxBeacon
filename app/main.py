@@ -96,6 +96,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -107,7 +108,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import psutil
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -115,6 +116,7 @@ from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, a
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
+from .wall_web import WallWeb
 from .agents import ID_PATTERN, build_device
 from .arrivals import Arrivals
 from .collectors import REGISTRY, build_collectors
@@ -157,7 +159,7 @@ from .scan import KINDS, NetworkScan, group_of, made_up, maker_of, tidy_mac
 from .models import CATEGORIES, Check, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
-from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
+from .timing import DOWN_CHECKS, STAGE_RANK, good_share, is_down, scale, stage
 from .too_old import TooOld, end_of, system_of
 from .two_step import StartAgain, TooManyCodes, TwoStep
 from .passwords import matches
@@ -265,7 +267,21 @@ listener = AgentListener(secure, build_app(secure, take_pc_report),
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
 # port screens use on your network, which docker-compose.yml maps to it.
 screens = Screens()
-wall_app = build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload(), store.events(CHANGES_SHOWN)), screens,
+wall_web = WallWeb()
+
+
+def wall_payload(tall: bool = False) -> dict:
+    """What the wall screen shows. If something odd on the network stops its web being drawn, everything else on the screen still is."""
+    shown = state_payload()
+    try:
+        web = wall_web.view(*network.picture(), {d["id"]: d["stage"] for d in shown["devices"]}, tall)
+    except Exception as problem:
+        trouble("wall screen", problem)
+        web = None
+    return wall_view(shown, store.events(CHANGES_SHOWN), web)
+
+
+wall_app = build_wall_app(lambda: settings.wall_secret(), wall_payload, screens,
                           lambda: settings.values["wall"]["frame_from"], lambda name: notice(wall_name_in_use, name))
 wall_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
 # The same wall screen over HTTPS (8445 inside Docker), for pages opened at an https://
@@ -1460,11 +1476,9 @@ def areas_view(rows: list[tuple], now: float) -> list[dict]:
                 types.append({"key": type_key, "label": type_label, "icon": type_icon, "count": len(inside),
                               "worst": max((r[3] for r in inside), key=order.get)})
         slots = history.get(area_key, [])
-        recorded = [rank for rank in slots if rank is not None]
-        uptime = round(100 * sum(rank < STAGE_RANK["crit"] for rank in recorded) / len(recorded), 1) if recorded else None
         out.append({"key": area_key, "label": area_label, "icon": area_icon, "count": len(members),
                     "worst": max((r[3] for r in members), key=order.get), "types": types,
-                    "history": slots, "uptime": uptime})
+                    "history": slots, "uptime": good_share(slots)})
     return out
 
 
@@ -2219,12 +2233,36 @@ async def enrol_pc(request: Request):
 
 
 # ------------------------------------------------------------------ the web page
+# What a browser is told each file is. Windows keeps a list of its own, but any program can change that,
+# and a browser won't run a script that's called plain text.
+WHAT_FILES_ARE = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+
+
+class FreshFiles(StaticFiles):
+    """The page's scripts, styles and pictures. A browser may keep them, but has to ask if they've changed before it uses them again."""
+
+    def file_response(self, full_path, *args, **kwargs):
+        """One file, or "you've already got it"."""
+        reply = super().file_response(full_path, *args, **kwargs)
+        reply.headers["Cache-Control"] = "no-cache"
+        if reply.status_code == 200 and (kind := WHAT_FILES_ARE.get(Path(full_path).suffix)):
+            reply.headers["Content-Type"] = kind
+        return reply
+
+
 @app.get("/")
 async def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    """The dashboard's page, with the version on the end of the address of each script and style sheet.
+
+    A browser that kept some of the last version's files would mix them with
+    this one's after an update, and the page could come up blank. A new version
+    has new addresses, so there's nothing to mix.
+    """
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(re.sub(r'"(/static/[\w-]+\.(?:js|css))"', rf'"\1?v={__version__}"', page), headers={"Cache-Control": "no-store"})
 
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", FreshFiles(directory=STATIC), name="static")
 
 
 @app.exception_handler(OverflowError)  # a number too big to look up: there's no issue 99999999999999999999

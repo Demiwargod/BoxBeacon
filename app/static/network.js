@@ -10,8 +10,9 @@
   something on the map.
   What uses it: app/static/index.html, after app.js. Each page adds itself to
   PAGES, and each form to FORMS, both in app.js.
-  What it needs: app.js for the shared helpers, and the server's /api/network,
-  /api/switch-finder, /api/switches and /api/joins (app/api_network.py).
+  What it needs: app.js for the shared helpers, web.js for the web behind the
+  Map, and the server's /api/network, /api/switch-finder, /api/switches and
+  /api/joins (app/api_network.py).
 */
 "use strict";
 
@@ -576,21 +577,6 @@ let mapPick = "";         // what's pressed on it
 let mapNarrow = null;     // whether the phone's version was asked for
 let mapAll = "";          // the thing whose whole list is showing in the panel
 const HOW_KNOWN = { "worked out": ["ok", "Worked it out"], told: ["pen", "You told us"], guess: ["guess", "Best guess"] };
-const RINGS = { ok: "#2f9e5f", warn: "#e0a010", crit: "#cf3a34", down: "#cf3a34", purple: "#5f3dc4", offline: "#a7b2c1", unknown: "#8794a6", guess: "#d99a0c" };
-
-/** The web behind everything: faint spokes, and threads that sag towards the middle like a real one. */
-function threads(rings, spokes) {
-  const at = (angle, far) => [far * Math.sin((angle * Math.PI) / 180), -far * Math.cos((angle * Math.PI) / 180)], n = (v) => v.toFixed(1), step = 360 / spokes;
-  if (!rings.length) return "";
-  let d = "";
-  for (let i = 0; i < spokes; i++) { const a = at(i * step, rings[0] * 0.45), b = at(i * step, rings[rings.length - 1] + 8); d += `M${n(a[0])} ${n(a[1])}L${n(b[0])} ${n(b[1])}`; }
-  for (const ring of rings) {
-    const start = at(0, ring);
-    d += `M${n(start[0])} ${n(start[1])}`;
-    for (let i = 0; i < spokes; i++) { const m = at((i + 0.5) * step, ring * 0.915), e = at((i + 1) * step, ring); d += `Q${n(m[0])} ${n(m[1])} ${n(e[0])} ${n(e[1])}`; }
-  }
-  return `<path d="${d}" fill="none" stroke="#dfe5ed"/>`;
-}
 
 PAGES.map = {
   async load(second) {

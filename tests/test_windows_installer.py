@@ -10,12 +10,15 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from app import __version__
 from installer.install import PORTS, Stop
 from installer.windows import program, setup_window, steps
 from installer.windows.places import Places, version_in
@@ -166,6 +169,46 @@ def test_a_first_version_that_doesnt_start_leaves_windows_as_it_was(pc):
     assert pc.install("2.5.0").password == password  # trying again carries on with the same settings
 
 
+# ------------------------------------------------------------------ the window
+@pytest.fixture
+def window():
+    """The installer's window with nothing on the screen. It keeps the buttons it was given."""
+    class Button:
+        """Remembers how it was made, and which keys press it."""
+
+        def __init__(self, _where, **how):
+            """One more button."""
+            self.how, self.keys = how, {}
+            window.made.append(self)
+
+        def pack(self, **_): pass
+        def focus_set(self): pass
+        def bind(self, key, press): self.keys[key] = press
+
+    window = object.__new__(setup_window.Window)
+    window.tk, window.foot, window.size, window.face, window.made, window.said = SimpleNamespace(Button=Button), None, 1, "Segoe UI", [], []
+    window.places = Places(Path("program"), Path("yours"))
+    window.fresh = window.words = lambda text, *_, **__: window.said.append(text)
+    return window
+
+
+def test_enter_presses_the_gold_button(window):
+    """It used to press the first one, so pressing Enter twice on a PC that had Box Beacon would remove it."""
+    pressed = []
+    window.buttons(*((name, lambda name=name: pressed.append(name)) for name in ("Remove", "Close", "Put it right")))
+    gold = [button for button in window.made if button.how["bg"] == setup_window.GOLD]
+    assert [button.how["text"] for button in gold] == ["Put it right"]
+    gold[0].keys["<Return>"](None)
+    assert pressed == ["Put it right"]
+
+
+@pytest.mark.parametrize("before, heading, gold", [("", "Watch your whole network from this PC", "Install"), ("0.0.1", f"Update Box Beacon to {__version__}", "Update"),
+                                                   (__version__, f"Box Beacon {__version__} is on this PC", "Put it right"), ("99.0.0", "This PC has a newer Box Beacon", "Close")])
+def test_the_first_page_says_what_it_will_do(window, before, heading, gold):
+    window.show_start(before)
+    assert window.said[0] == heading and window.made[0].how["text"] == gold
+
+
 # ------------------------------------------------------------------ choosing where
 def test_somewhere_else(pc, tmp_path):
     chosen = Places(tmp_path / "D" / "Apps" / "Box Beacon", tmp_path / "E" / "Box Beacon data")
@@ -303,6 +346,16 @@ def test_a_version_in_use_isnt_half_deleted(pc, monkeypatch):
     assert pc.places.exe("2.5.0").exists()
 
 
+def test_looking_for_updates_leaves_someone_installing_by_hand_alone(github):
+    """It looks every five minutes, and a new version is there for half a minute before it's the one in use."""
+    github.release["tag_name"] = "v2.5.0"  # nothing new
+    for name in ("2.4.0", "2.6.0", "2.7.0.coming"):
+        (github.places.program / name).mkdir()
+    os.utime(github.places.program / "2.4.0", (1, 1))  # that one has been there for years
+    assert program.update(github.places) == 0
+    assert folders(github) == ["2.5.0", "2.6.0", "2.7.0.coming"]
+
+
 def test_leftovers_of_a_power_cut_are_cleared(pc):
     pc.install("2.5.0")
     for name in ("2.6.0.coming", "2.4.0.going", "downloads", "my notes"):
@@ -388,6 +441,36 @@ def test_the_log_starts_again_before_it_gets_too_big(tmp_path, monkeypatch):
     assert (tmp_path / "logs" / "boxbeacon.log").stat().st_size < 200
 
 
+def test_a_log_that_cant_be_written_never_stops_box_beacon(tmp_path, monkeypatch):
+    """Everything says what went wrong with print(), so if that failed as well, the watching would stop."""
+    log = program.LogFile(tmp_path / "boxbeacon.log")
+    print("long enough to start a new one", file=log)
+
+    def refuses(*_):
+        """Windows won't rename a file that something else has open."""
+        raise PermissionError(13, "another program is using this file")
+
+    with monkeypatch.context() as backup:
+        backup.setattr(program, "LOG_LIMIT", 10)
+        backup.setattr(program.os, "replace", refuses)
+        print("while a backup reads it", file=log)
+    assert "while a backup reads it" in log.path.read_text()
+
+    class FullDisk(io.StringIO):
+        """Nothing more fits on it."""
+
+        def write(self, _text):
+            """No room."""
+            raise OSError(28, "No space left on device")
+
+    log.file.close()
+    log.file = FullDisk()
+    print("nobody will read this", file=log)
+    log.file.close()
+    print("there's room again", file=log)
+    assert "there's room again" in log.path.read_text()
+
+
 SETUP = b"the installer of 2.6.0"
 RELEASE = {"tag_name": "v2.6.0", "html_url": "https://example.com/v2.6.0", "assets": [
     {"name": "BoxBeacon-Setup.exe", "state": "uploaded", "browser_download_url": "https://example.com/setup", "digest": "sha256:" + hashlib.sha256(SETUP).hexdigest()}]}
@@ -429,6 +512,7 @@ def test_it_updates_itself(github):
     assert github.running == "2.6.0" and github.ran == [["/quiet"]]
     assert [f"{t['step']:.0f}/{t['steps']} {t['step_name']}" for t in github.told[:-1]] == ["1/3 Downloading", "2/3 Installing", "3/3 Checking"]
     assert github.told[-1]["state"] == "updated" and "v2.6.0" in github.told[-1]["message"]
+    os.utime(github.places.program / "2.5.0", (1, 1))  # it was put there long ago
     program.update(github.places)
     assert github.told[-1]["state"] == "up_to_date" and folders(github) == ["2.6.0"] and len(github.ran) == 1
 

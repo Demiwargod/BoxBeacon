@@ -150,7 +150,7 @@ def test_choose_which_3d_printer_it_is(client, auth, found):
         time.sleep(.1)
         waited += 1
         shown = next((d for d in client.get("/api/state", headers=auth).json()["devices"] if d["id"] == ident), None)
-    assert (shown["type"], shown["maker"], shown["model"]) == ("printer3d", "Creality", "Creality K1C")
+    assert (shown["type"], shown["maker"], shown["model"], shown["group"]) == ("printer3d", "Creality", "Creality K1C", "Creality 3D printers")
     assert client.put(f"/api/device-types/devices/{ident}", headers=auth, json={"model": "Toaster 9000"}).status_code == 400
     client.put(f"/api/device-types/devices/{ident}", headers=auth, json={"model": ""})
     assert found.settings.values["device_types"]["model"] == {}

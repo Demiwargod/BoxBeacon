@@ -962,13 +962,13 @@ function drawWall(message) {
   const section = document.getElementById("settings-wall");
   if (!section || !wall) return;
   const safety = `<ul class="note wall-safe">
-      <li>No login is needed to look at it, so it shows <strong>names and colours only</strong>: no addresses, no details, nothing to press or change.</li>
+      <li>No login is needed to look at it, so it only shows <strong>names, colours and what's joined to what</strong>: no addresses, no details, nothing to press or change.</li>
       <li>It only opens on screens connected to your <strong>local network</strong>. Anything from the internet or through Cloudflare is refused.</li>
       <li>It has its own port, ${esc(wall.port)}. <strong>Never point a Cloudflare tunnel or a router port-forward at it.</strong></li>
     </ul>`;
   if (!wall.enabled) {
     section.innerHTML = `<h3 id="wall-title">Wall screen ${pill("off", "Off")}</h3>
-      <p class="note">Show Box Beacon on a TV or a spare screen in your office, workshop or shop: the bubble circle, what needs attention and the last 24 hours, big enough to read across a room.</p>
+      <p class="note">Show Box Beacon on a TV or a spare screen in your office, workshop or shop: every device and your whole network, each with its last 24 hours, and current issues along the bottom. It's big enough to read across a room.</p>
       ${safety}
       <p class="note result" role="status" data-result="wall"></p>
       <div class="buttons"><button type="button" class="btn primary" data-wall="on">Switch on the wall screen</button></div>`;
