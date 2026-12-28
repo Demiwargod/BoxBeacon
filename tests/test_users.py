@@ -7,6 +7,7 @@ can't be added that a Reader could use to change something.
 
 import base64
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -215,7 +216,9 @@ def test_a_wrong_password_waits_longer_each_time(browser, people, monkeypatch):
     async def sleep(seconds):
         waits.append(seconds)
 
-    monkeypatch.setattr("app.users.asyncio.sleep", sleep)
+    # Only what the sign-in calls asyncio. Everything shares the real one, and a background job that woke up
+    # just then would find it never has to wait, and go round for ever without letting anything else run.
+    monkeypatch.setattr("app.users.asyncio", SimpleNamespace(sleep=sleep))
     for _ in range(3):
         wrong = sign_in(browser, "Pat", "not-this-one<b>")
         assert wrong.status_code == 401 and "don't match" in wrong.text.replace("&#x27;", "'") and "<b>" not in wrong.text

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,6 +80,6 @@ def test_a_file_thats_being_read_just_then_is_tried_again(tmp_path, monkeypatch)
         return real(self, target)
 
     monkeypatch.setattr(files.Path, "replace", busy_twice)
-    monkeypatch.setattr(files.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(files, "time", SimpleNamespace(sleep=lambda seconds: None))
     files.write_private(tmp_path / "settings.json", "{}")
     assert (tmp_path / "settings.json").read_text() == "{}" and len(tries) == 3
