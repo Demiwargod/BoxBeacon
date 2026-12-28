@@ -19,11 +19,15 @@ Box Beacon runs on a Windows PC, from one file you double-click.
   little. It makes a password for you, steps round ports that are in use, starts watching
   your router and DNS, and opens the firewall on private and work networks only. It needs
   Windows 10 or 11, or Windows Server 2016 or newer.
+- **Choose where it goes on Windows**: the program in one folder, and your settings and
+  history in another, on any disk inside the PC. Box Beacon makes a folder of its own there
+  and closes it, so nobody but an administrator can change the program or read the password.
 - **It keeps itself up to date on Windows too**, with the same buttons in Settings. It only
   runs a download that's exactly the file that was published, and if a new version doesn't
   start, the one before it is put back.
 - **For IT**: `BoxBeacon-Setup.exe /quiet` installs or updates it with no window, and
   `/remove /quiet` takes it away. Settings and history are kept unless you add `/everything`.
+  `/folder=` and `/data=` say where it goes, the first time.
 
 ### Changed
 
@@ -33,6 +37,7 @@ Box Beacon runs on a Windows PC, from one file you double-click.
 ### Fixed
 
 - The internet record left out its first day between 11 pm and midnight in winter.
+- The Updates page failed on Windows when a computer hadn't looked for updates for a while.
 
 ## [2.4.2] - 2026-12-27
 

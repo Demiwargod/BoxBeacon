@@ -33,11 +33,19 @@ class PretendWindows:
         self.broken, self.done, self.running, self.pointed = broken, [], "", ""
         self.administrator, self.alone, self.new_enough, self.public = True, True, True, False
         self.service = self.task = self.firewall = self.app = self.menu = ""
+        self.usual = self.now = Places(Path(), Path())
+        self.refuses = {}  # what Windows says about a disk, e.g. {"stick": "It's a memory stick."}
 
+    def usual_places(self): return self.usual
+    def places_now(self): return self.now
+    def remember(self, places): self.now = places
+    def forget(self, yours_too): self.now = self.usual if yours_too else Places(self.usual.program, self.now.yours)
+    def why_not(self, folder): return next((why for part, why in self.refuses.items() if part in folder.parts), "")
+    def protect_program(self, places): self.done.append(("protect program", places.folders()))
     def is_administrator(self): return self.administrator
     def only_one(self): return self.alone
     def is_new_enough(self): return self.new_enough
-    def protect(self, places): self.done.append(("protect", places.env.exists()))
+    def protect(self, places): self.done.append(("protect", places.env.exists(), bool(self.service)))
     def stop_service(self): self.running = ""
     def start_service(self): self.running = self.service
     def point_service_at(self, exe): self.service = exe.parent.name
@@ -59,14 +67,16 @@ class PretendWindows:
 @pytest.fixture
 def pc(tmp_path, monkeypatch):
     """A PC, its folders, and a way to install a version on it."""
-    windows, places = PretendWindows(), Places(tmp_path / "Program Files" / "Box Beacon", tmp_path / "ProgramData" / "BoxBeacon")
-    places.program.parent.mkdir()
+    windows, usual = PretendWindows(), Places(tmp_path / "Program Files" / "Box Beacon", tmp_path / "ProgramData" / "BoxBeacon")
+    usual.program.parent.mkdir()
+    windows.usual = windows.now = usual
     monkeypatch.setattr(steps, "is_answering", lambda port, version, seconds: version_in(windows.running) == version and version not in windows.broken)
     monkeypatch.setattr(steps, "answers", lambda address, port: address != "192.168.1.4")
     monkeypatch.setattr(steps, "choose_ports", lambda: {name: usual for name, (usual, _) in PORTS.items()})
 
-    def install(version: str, **more):
+    def install(version: str, places: Places | None = None, **more):
         """Put a version on it."""
+        places = places or windows.now
         file = tmp_path / f"{version}.zip"
         with zipfile.ZipFile(file, "w") as packed:
             packed.writestr("BoxBeacon.exe", version)
@@ -75,7 +85,7 @@ def pc(tmp_path, monkeypatch):
         setup.write_text(f"setup {version}")
         return steps.install(windows, places, file, version, setup=setup, **more)
 
-    windows.install, windows.places = install, places
+    windows.install, windows.places = install, usual
     return windows
 
 
@@ -101,7 +111,8 @@ def test_a_new_pc(pc):
 
 def test_nobody_else_can_read_the_password_even_for_a_moment(pc):
     pc.install("2.5.0")
-    assert pc.done[0] == ("protect", False)  # the folder was closed before the file with the password was there
+    # Both folders were closed while they were empty, and the service was there by then, because Windows doesn't know its account before.
+    assert pc.done[:2] == [("protect program", []), ("protect", False, True)]
 
 
 def test_every_setting_it_writes_is_one_box_beacon_has():
@@ -140,7 +151,7 @@ def test_a_folder_that_leads_somewhere_else_is_refused(pc, tmp_path):
     (tmp_path / "ProgramData").mkdir()
     (tmp_path / "elsewhere").mkdir()
     pc.places.yours.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
-    with pytest.raises(Stop, match="leads to another folder"):
+    with pytest.raises(steps.NotStarted, match="leads to a different folder"):
         pc.install("2.5.0")
     assert not pc.done
 
@@ -153,6 +164,84 @@ def test_a_first_version_that_doesnt_start_leaves_windows_as_it_was(pc):
     password = updater.read_env(pc.places.env)["UI_PASSWORD"]
     pc.broken = ()
     assert pc.install("2.5.0").password == password  # trying again carries on with the same settings
+
+
+# ------------------------------------------------------------------ choosing where
+def test_somewhere_else(pc, tmp_path):
+    chosen = Places(tmp_path / "D" / "Apps" / "Box Beacon", tmp_path / "E" / "Box Beacon data")
+    first = pc.install("2.5.0", chosen)
+    assert pc.now == chosen and chosen.exe("2.5.0").exists() and chosen.env.exists() and not pc.places.program.exists()
+    assert pc.install("2.6.0").password == first.password and chosen.in_use() == "2.6.0"  # an update finds it by itself
+    steps.remove(pc, chosen, everything=False)
+    assert pc.now == Places(pc.places.program, chosen.yours) and not chosen.program.exists() and chosen.program.parent.exists()
+    assert pc.install("2.6.0").password == first.password  # the program where it usually goes, and the settings where they were
+    steps.remove(pc, pc.now, everything=True)
+    assert pc.now == pc.places and not chosen.yours.exists()
+
+
+def test_it_cant_be_moved_while_its_here(pc, tmp_path):
+    pc.install("2.5.0")
+    with pytest.raises(steps.NotStarted, match="can't be moved while it's installed"):
+        pc.install("2.6.0", Places(tmp_path / "D" / "Box Beacon", pc.places.yours))
+    steps.remove(pc, pc.places, everything=False)
+    with pytest.raises(steps.NotStarted, match="from last time are in"):
+        pc.install("2.6.0", Places(pc.places.program, tmp_path / "D" / "Box Beacon data"))
+    assert not (tmp_path / "D").exists()
+
+
+@pytest.mark.parametrize("where, words", [
+    ("stick/Box Beacon", "memory stick"), ("full/Box Beacon", "something in it already"), ("link/Box Beacon", "leads to a different folder"),
+    ("a file", "something in it already"), ("ProgramData/BoxBeacon/Box Beacon", "inside the other")])
+def test_folders_it_cant_use(pc, tmp_path, where, words):
+    """Nobody's files are ever in a folder that removing Box Beacon would delete."""
+    pc.refuses = {"stick": "It's a memory stick."}
+    (tmp_path / "full" / "Box Beacon").mkdir(parents=True)
+    (tmp_path / "full" / "Box Beacon" / "holiday.jpg").write_text("a beach")
+    (tmp_path / "a file").write_text("not a folder")
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    with pytest.raises(steps.NotStarted, match=words):
+        pc.install("2.5.0", Places(tmp_path / where, pc.places.yours))
+    assert not pc.done and not pc.service and (tmp_path / "full" / "Box Beacon" / "holiday.jpg").exists()
+
+
+def test_trying_again_after_it_didnt_start_somewhere_else(pc, tmp_path):
+    """The folder isn't empty by then, but what's in it is ours."""
+    chosen, pc.broken = Places(tmp_path / "D" / "Box Beacon", tmp_path / "D" / "Box Beacon data"), ("2.5.0",)
+    with pytest.raises(Stop, match="didn't start answering"):
+        pc.install("2.5.0", chosen)
+    pc.broken = ()
+    assert pc.install("2.5.0", chosen).version == "2.5.0"
+
+
+@pytest.mark.parametrize("step", ["protect", "protect_program", "router"])
+def test_windows_refusing_something_on_a_new_pc_leaves_no_service(pc, step):
+    def refuses(*_):
+        """Windows says no."""
+        raise OSError(5, "Access is denied.")
+
+    setattr(pc, step, refuses)
+    with pytest.raises(OSError, match="Access is denied"):
+        pc.install("2.5.0")
+    assert not (pc.service or pc.task or pc.firewall or pc.app)
+
+
+def test_the_words_it_understands(pc, tmp_path):
+    now = pc.places
+    assert setup_window.wanted(["/quiet"], now) == now
+    assert setup_window.wanted(["/quiet", f"/folder={tmp_path}/Apps", f'/DATA={tmp_path}/Data/"'], now) == Places(tmp_path / "Apps" / "Box Beacon", tmp_path / "Data" / "Box Beacon data")
+    assert setup_window.wanted([f"--folder={tmp_path}/box beacon", "/data="], now) == Places(tmp_path / "box beacon", now.yours)
+
+
+def test_a_folder_it_was_refused_is_left_alone(pc, tmp_path, monkeypatch):
+    """Not even a log goes in somebody else's folder. It says why in the Temp folder instead."""
+    monkeypatch.setattr(setup_window.tempfile, "gettempdir", lambda: str(tmp_path / "Program Files"))
+    theirs = tmp_path / "D" / "Box Beacon"
+    theirs.mkdir(parents=True)
+    (theirs / "holiday.jpg").write_text("a beach")
+    assert setup_window.quietly(pc, Places(theirs, pc.places.yours), removing=False, everything=False) == 1
+    assert [one.name for one in theirs.iterdir()] == ["holiday.jpg"]
+    assert "something in it already" in (tmp_path / "Program Files" / "BoxBeacon-Setup.log").read_text()
 
 
 # ------------------------------------------------------------------ updating

@@ -59,6 +59,10 @@ QNAP_PASSWORD=
 """
 
 
+class NotStarted(Stop):
+    """It can't go on, and nothing has been changed yet."""
+
+
 @dataclass(frozen=True)
 class Ready:
     """What someone needs to know at the end."""
@@ -77,26 +81,66 @@ def in_words(problem: Exception) -> str:
 
 
 # ------------------------------------------------------------------ 1: the PC
+def free_room(folder: Path) -> int:
+    """How many bytes are free on the disk a folder is on, or will be on once it's made."""
+    return shutil.disk_usage(next(one for one in (folder, *folder.parents) if one.exists())).free
+
+
+def check_where(windows, places: Places) -> None:
+    """Stop if Box Beacon can't go in the folders somebody chose.
+
+    It needs both to itself: removing Box Beacon deletes them, and only
+    administrators may be able to change what's in them.
+    """
+    now, usual = windows.places_now(), windows.usual_places()
+    if now.in_use() and places != now:
+        raise NotStarted(f"Box Beacon is in {now.program}, and its settings and history are in {now.yours}. It can't be moved while it's installed. "
+                         "Remove it first, keeping your settings and history, then install it again and choose where the program goes.")
+    if now.env.exists() and places.yours != now.yours:
+        raise NotStarted(f"Your settings and history from last time are in {now.yours}, and Box Beacon carries on with them there.")
+    for folder, fine in ((places.program, (now.program, usual.program)), (places.yours, (now.yours, usual.yours))):
+        ours, why = folder in fine, ""
+        if not ours:
+            why = windows.why_not(folder)
+        if not why and any(one.is_symlink() or one.is_junction() for one in ([folder] if ours else [folder, *folder.parents])):
+            why = "It leads to a different folder."  # and our permissions would land on that one
+        if not why and not ours and folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            why = "There's something in it already, and Box Beacon needs a folder to itself."
+        if why:
+            raise NotStarted(f"Box Beacon can't go in {folder}. {why} Choose another one.")
+    if places.program.is_relative_to(places.yours) or places.yours.is_relative_to(places.program):
+        raise NotStarted("The program, and your settings and history, need a folder each, and neither can be inside the other.")
+    for folder in (places.program, places.yours):
+        room = free_room(folder)
+        if room < ROOM_NEEDED:
+            raise NotStarted(f"There's only {room / 1024 ** 3:.1f} GB free for {folder}, and Box Beacon needs {ROOM_NEEDED // 1024 ** 3} GB. "
+                             "Make some room or choose another disk, then try again.")
+
+
 def check(windows, places: Places, version: str) -> None:
     """Stop now, before anything is changed, if it can't go on this PC."""
     if not windows.is_administrator():
-        raise Stop("Box Beacon needs an administrator to install it. Right-click the file, choose Run as administrator, and try again.")
+        raise NotStarted("Box Beacon needs an administrator to install it. Right-click the file, choose Run as administrator, and try again.")
     if not windows.is_new_enough():
-        raise Stop("Box Beacon needs Windows 10 or 11, or Windows Server 2016 or newer.")
+        raise NotStarted("Box Beacon needs Windows 10 or 11, or Windows Server 2016 or newer.")
     if not windows.only_one():
-        raise Stop("Box Beacon is being installed or updated already. Give it a few minutes, then try again.")
+        raise NotStarted("Box Beacon is being installed or updated already. Give it a few minutes, then try again.")
     before = version_in(places.in_use())
     if version_tuple(before) > version_tuple(version):
-        raise Stop(f"Box Beacon {before} is on this PC, and it's newer than this installer, which has {version}. Nothing was changed.")
-    room = shutil.disk_usage(places.program.parent).free
-    if room < ROOM_NEEDED:
-        raise Stop(f"There's only {room / 1024 ** 3:.1f} GB free, and Box Beacon needs {ROOM_NEEDED // 1024 ** 3} GB. Make some room, then try again.")
+        raise NotStarted(f"Box Beacon {before} is on this PC, and it's newer than this installer, which has {version}. Nothing was changed.")
+    check_where(windows, places)
 
 
 # ------------------------------------------------------------------ 2: the program
+def make_room(windows, places: Places) -> None:
+    """Make the program's folder, closed to everyone but administrators before anything is in it, and write down where it is."""
+    places.program.mkdir(parents=True, exist_ok=True)
+    windows.protect_program(places)
+    windows.remember(places)
+
+
 def unpack(places: Places, program: Path, version: str) -> str:
     """Put this version in a folder of its own, and return the folder's name. Under another name first, so there's never half of one."""
-    places.program.mkdir(parents=True, exist_ok=True)
     folder = places.new_folder(version)
     coming = places.program / f"{folder}.coming"
     shutil.rmtree(coming, ignore_errors=True)
@@ -118,7 +162,7 @@ def make_settings(windows, places: Places) -> list[str]:
     """Make the folders, .env and config.yaml. Whatever is there already stays as it is. Returns anything worth saying."""
     notes = []
     for folder in (places.yours, places.config, places.data):
-        if folder.is_symlink() or folder.is_junction():  # or our permissions would land on whatever it points to
+        if folder.is_symlink() or folder.is_junction():
             raise Stop(f"{folder} leads to another folder, and Box Beacon needs a real one there. Remove it, then try again.")
         folder.mkdir(parents=True, exist_ok=True)
     windows.protect(places)  # before there's a password to read
@@ -183,7 +227,6 @@ def start(windows, places: Places, folder: str, before: str, wait: float) -> Non
         return
     log = places.data / "logs" / "boxbeacon.log"
     if not before:
-        take_out(windows)  # or a Box Beacon that doesn't work would start with Windows every day
         raise Stop(f"Box Beacon was put in place, but {problem}. {HELP}\n{log}")
     switch_to(windows, places, before)
     back = is_answering(port, version_in(before), wait)
@@ -230,15 +273,24 @@ def install(windows, places: Places, program: Path, version: str, tell=lambda nu
     tell(1)
     check(windows, places, version)
     before = places.in_use()
-    tell(2)
-    folder = unpack(places, program, version)
-    tell(3)
-    notes = make_settings(windows, places)
-    example = places.program / folder / "_internal" / "config" / "config.example.yaml"
-    if example.exists():
-        shutil.copyfile(example, places.config / example.name)  # everything config.yaml can say, for anyone who wants to know
-    tell(4)
-    start(windows, places, folder, before, wait)
+    try:
+        tell(2)
+        if not before:
+            make_room(windows, places)
+        folder = unpack(places, program, version)
+        tell(3)
+        if not before:
+            windows.point_service_at(places.exe(folder))  # its account only exists once it does, and the settings are for that account
+        notes = make_settings(windows, places)
+        example = places.program / folder / "_internal" / "config" / "config.example.yaml"
+        if example.exists():
+            shutil.copyfile(example, places.config / example.name)  # everything config.yaml can say, for anyone who wants to know
+        tell(4)
+        start(windows, places, folder, before, wait)
+    except Exception:
+        if not before:
+            take_out(windows)  # or a Box Beacon that doesn't work would start with Windows every day
+        raise
     tell(5)
     return finish(windows, places, setup, before, notes)
 
@@ -255,12 +307,13 @@ def take_out(windows) -> None:
 def remove(windows, places: Places, everything: bool) -> None:
     """Take Box Beacon away. `everything` is for the settings and the history as well."""
     if not windows.is_administrator():
-        raise Stop("Box Beacon needs an administrator to remove it. Right-click the file, choose Run as administrator, and try again.")
+        raise NotStarted("Box Beacon needs an administrator to remove it. Right-click the file, choose Run as administrator, and try again.")
     if not windows.only_one():
-        raise Stop("Box Beacon is being installed or updated just now. Give it a few minutes, then try again.")
+        raise NotStarted("Box Beacon is being installed or updated just now. Give it a few minutes, then try again.")
     take_out(windows)
     if everything and not (places.yours.is_symlink() or places.yours.is_junction()):
         shutil.rmtree(places.yours, ignore_errors=True)
     shutil.rmtree(places.program, ignore_errors=True)
+    windows.forget(yours_too=everything)
     if places.kept_setup.exists():  # it's the one that's running now
         windows.delete_later(places.kept_setup)

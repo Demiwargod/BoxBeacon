@@ -13,6 +13,9 @@ Where Box Beacon puts things on a Windows computer.
 Each version has its own folder, so a new one can be put in place while the old
 one is still running, and the old one is still there to go back to.
 
+Those two folders are where it goes by itself. People can choose others when
+they install it, and windows.py remembers which.
+
 What uses it: every other file in this folder.
 What it needs: nothing. It works on any computer, so the tests can use it too.
 """
@@ -24,6 +27,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+PROGRAM_NAME, YOURS_NAME = "Box Beacon", "Box Beacon data"  # our own folders, inside the ones people choose
 FOLDER_NAME = re.compile(r"\d+(\.\d+)*(-\d+)?")  # 2.5.0, or 2.5.0-2 when that version was put in again
 
 
@@ -92,6 +96,14 @@ class Places:
         except OSError:
             return []
         return sorted(one for one in found if one.is_dir() and FOLDER_NAME.fullmatch(one.name.removesuffix(".coming").removesuffix(".going")))
+
+
+def ours_in(chosen: Path, name: str) -> Path:
+    """Our own folder in the one somebody chose: D:\\Apps becomes D:\\Apps\\Box Beacon.
+
+    That way, removing Box Beacon can never take anything else in D:\\Apps with it.
+    """
+    return chosen if chosen.name.lower() == name.lower() else chosen / name
 
 
 def version_in(folder: str) -> str:

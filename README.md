@@ -91,10 +91,11 @@ Download [BoxBeacon-Setup.exe](https://github.com/Demiwargod/BoxBeacon/releases/
 If Windows says it protected your PC, that's because the file is new to it: press **More info**, then **Run anyway**.
 
 - It runs as a Windows service, under an account of its own, so it starts with the PC and carries on when nobody's signed in. Use a PC that's always on, because it can't watch while the PC is off or asleep.
-- Settings are in `C:\ProgramData\BoxBeacon\config`, which only administrators can open. After a change, run `Restart-Service BoxBeacon` in PowerShell, opened as administrator.
+- To put it somewhere else, press **Choose where** before you install. The program and your settings and history each have a folder, and can be on different disks. They have to be disks inside the PC, set up as NTFS, as nearly all are.
+- Unless you chose somewhere else, settings are in `C:\ProgramData\BoxBeacon\config`, which only administrators can open. After a change, run `Restart-Service BoxBeacon` in PowerShell, opened as administrator.
 - It updates itself, with a task called **Box Beacon Updates**. To remove it, use **Settings → Apps**: it asks whether to keep your settings and history.
 - It doesn't watch its own PC until you add it under **New devices**, the same as [any other PC](#windows-pcs).
-- With no window: `BoxBeacon-Setup.exe /quiet` installs or updates, and `/remove /quiet` removes. Both end with 0 if all went well, and `C:\Program Files\Box Beacon\setup.log` says what they did.
+- With no window: `BoxBeacon-Setup.exe /quiet` installs or updates, and `/remove /quiet` removes. The first time, `/folder=D:\Apps /data=E:\Data` puts it in `D:\Apps\Box Beacon` and `E:\Data\Box Beacon data`. They end with 0 if all went well, and `setup.log`, next to the program, says what they did. If it stopped before it began, that's in `%TEMP%\BoxBeacon-Setup.log`.
 
 The program is in [`installer/windows`](installer/windows), if you'd like to read it first.
 
@@ -1085,7 +1086,7 @@ After changing that file, restart with `docker compose restart boxbeacon`.
 
 ### Automatic updates
 
-If you installed Box Beacon with the file for Windows or the one line for a Raspberry Pi, automatic updates are on already. On Windows, a task called **Box Beacon Updates** fetches the new installer, checks that it's exactly the file that was published, and runs it; what it did is in `C:\Program Files\Box Beacon\updater.log`.
+If you installed Box Beacon with the file for Windows or the one line for a Raspberry Pi, automatic updates are on already. On Windows, a task called **Box Beacon Updates** fetches the new installer, checks that it's exactly the file that was published, and runs it; what it did is in `updater.log`, next to the program.
 
 On a Pi or Linux that was set up by hand, run this once in the Box Beacon folder:
 

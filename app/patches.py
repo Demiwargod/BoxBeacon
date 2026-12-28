@@ -148,7 +148,8 @@ class Patches:
             out.append(self._line(device, "security" if security else "update", system, title, f"{security} of them for security" if security and count > 1 else "For security" if security else "",
                                   names, since, how=how, source="Its agent asked the system", count=count, note="" if not security else "At least one of these closes a known security hole."))
         elif now - looked > OLD_NEWS and not out:          # nothing waiting means nothing if it hasn't looked
-            when = f"since {time.strftime('%-d %b', time.localtime(looked))}" if looked else "yet"
+            clock = time.localtime(looked)
+            when = f"since {clock.tm_mday} {time.strftime('%b', clock)}" if looked else "yet"  # "%-d" would do on Linux, but Windows doesn't know it
             out.append(self._line(device, "unknown", system, f"Hasn't looked for updates {when}", "", [], how=how, source="Its agent asked the system"))
         elif not out:
             out.append(self._line(device, "ok", system, "Up to date", "", [], source="Its agent asked the system"))

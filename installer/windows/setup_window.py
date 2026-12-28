@@ -3,12 +3,15 @@ BoxBeacon-Setup.exe - the installer someone downloads and double-clicks.
 
     BoxBeacon-Setup.exe                     a window: Install, or Update, or Remove
     BoxBeacon-Setup.exe /quiet              the same with no window, for updates and for IT
+    BoxBeacon-Setup.exe /quiet /folder=D:\\Apps /data=E:\\Data
+                                            the first time, somewhere other than usual: the program in
+                                            D:\\Apps\\Box Beacon, the settings and history in E:\\Data\\Box Beacon data
     BoxBeacon-Setup.exe /remove             a window to remove it. Settings → Apps opens this one
     BoxBeacon-Setup.exe /remove /quiet      with no window. Add /everything to take the
                                             settings and the history as well
 
-With /quiet, how it went is in C:\\Program Files\\Box Beacon\\setup-result.json, and it
-ends with 0 if all went well and 1 if not.
+With /quiet it ends with 0 if all went well and 1 if not. What it did is in setup.log, next to
+the program, or in %TEMP%\\BoxBeacon-Setup.log if it stopped before it began.
 
 What uses it: people, Settings → Apps, and program.py when it updates Box Beacon.
 What it needs: steps.py, which does the work, and program.zip, which build.py packs inside it.
@@ -19,6 +22,7 @@ from __future__ import annotations
 import json
 import queue
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -27,7 +31,7 @@ from pathlib import Path
 from app import __version__
 from installer.install import Stop
 from installer.windows import steps
-from installer.windows.places import Places, version_in
+from installer.windows.places import PROGRAM_NAME, YOURS_NAME, Places, ours_in, version_in
 
 INSIDE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent / "build"))  # where build.py's things are, inside the finished file or before
 PICTURES = INSIDE / "pictures"
@@ -38,11 +42,29 @@ WHITE, GREY, LINE, GREEN, RED = "#FFFFFF", "#5B6675", "#DCE6F2", "#0A7D1B", "#B3
 WIDE, HIGH, BAND = 620, 500, 92  # the window, and the purple band along the top
 
 
-def write_log(places: Places, text: str) -> None:
-    """Add to setup.log, next to the program. If that can't be done, installing matters more."""
+def wanted(words: list[str], now: Places) -> Places:
+    """Where /folder= and /data= ask for it to go."""
+    program, yours = now.program, now.yours
+    for word in words:
+        name, _, folder = word.partition("=")
+        folder = folder.strip('" ')  # Windows leaves one behind after "D:\\Apps\\"
+        if folder and name.lower().lstrip("-/") == "folder":
+            program = ours_in(Path(folder), PROGRAM_NAME)
+        elif folder and name.lower().lstrip("-/") == "data":
+            yours = ours_in(Path(folder), YOURS_NAME)
+    return Places(program, yours)
+
+
+def log_file(places: Places, started: bool = True) -> Path:
+    """setup.log, next to the program. In the Temp folder if nothing was put in place, because then that folder isn't ours."""
+    ours = places.program.is_dir() and (started or places.in_use())
+    return places.program / "setup.log" if ours else Path(tempfile.gettempdir()) / "BoxBeacon-Setup.log"
+
+
+def write_log(file: Path, text: str) -> None:
+    """Add to the log. If that can't be done, installing matters more."""
     try:
-        places.program.mkdir(parents=True, exist_ok=True)
-        with (places.program / "setup.log").open("a", encoding="utf-8") as log:
+        with file.open("a", encoding="utf-8") as log:
             log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
     except OSError:
         pass
@@ -53,11 +75,12 @@ def do(work, places: Places) -> tuple[object, str]:
     try:
         return work(), ""
     except Stop as why:
-        words = str(why)
+        file, words = log_file(places, started=not isinstance(why, steps.NotStarted)), str(why)
     except Exception as problem:
-        write_log(places, traceback.format_exc())
-        words = f"Something went wrong: {steps.in_words(problem)}. {steps.HELP}\n{places.program / 'setup.log'}"
-    write_log(places, f"Stopped: {words}")
+        file = log_file(places)
+        write_log(file, traceback.format_exc())
+        words = f"Something went wrong: {steps.in_words(problem)}. {steps.HELP}\n{file}"
+    write_log(file, f"Stopped: {words}")
     return None, words
 
 
@@ -65,11 +88,11 @@ def installing(windows, places: Places, tell):
     """The work of installing, with each step written down as it starts."""
     def told(number: int) -> None:
         """One more step."""
-        write_log(places, f"{__version__}: {number} of {len(steps.STEPS)}  {steps.STEPS[number - 1]}")
+        write_log(log_file(places, started=number > 1), f"{__version__}: {number} of {len(steps.STEPS)}  {steps.STEPS[number - 1]}")
         tell(number)
 
     ready = steps.install(windows, places, PROGRAM, __version__, told, setup=Path(sys.executable))
-    write_log(places, f"Box Beacon {ready.version} is running.")
+    write_log(log_file(places), f"Box Beacon {ready.version} is running, in {places.program} and {places.yours}.")
     return ready
 
 
@@ -79,6 +102,8 @@ def quietly(windows, places: Places, removing: bool, everything: bool) -> int:
         words = do(lambda: steps.remove(windows, places, everything), places)[1]
         return 1 if words else 0
     ready, words = do(lambda: installing(windows, places, lambda number: None), places)
+    if not places.in_use():
+        return 1
     try:
         places.result.write_text(json.dumps({"ok": bool(ready), "words": words or f"Box Beacon {ready.version} is running."}), encoding="utf-8")
     except OSError:
@@ -177,7 +202,8 @@ class Window:
             self.words("It runs quietly on this PC, starts with Windows and keeps itself up to date. "
                        "The best place for it is a PC that's always on, because it can't watch while the PC is off or asleep.")
             self.words("It takes about two minutes, and asks you nothing.", colour=NAVY)
-            self.buttons(("Cancel", self.close), ("Install", self.install))
+            self.words(f"The program goes in {self.places.program}, and your settings and history in {self.places.yours}.", 10)
+            self.buttons(("Choose where", self.show_where), ("Cancel", self.close), ("Install", self.install))
         elif before == __version__:
             self.fresh(f"Box Beacon {before} is on this PC")
             self.words("If something isn't right, this puts the program in place again. Your settings and history stay as they are.")
@@ -186,6 +212,47 @@ class Window:
             self.fresh(f"Update Box Beacon to {__version__}")
             self.words(f"This PC has {before}. Your settings and history stay as they are, and if the new version doesn't start, {before} is put back.")
             self.buttons(("Remove", self.show_remove), ("Cancel", self.close), ("Update", self.install))
+
+    def show_where(self, problem: str = "") -> None:
+        """Choose the folders, for a PC with a small C: or one where programs live somewhere else."""
+        self.fresh("Choose where it goes")
+        kept = self.windows.places_now().env.exists()  # the settings and history of last time stay where they are
+        self.show_folder("The program", "About 100 MB for each version, and there are two during an update.", "program", PROGRAM_NAME)
+        self.show_folder("Your settings and history", "They're here from last time, so they stay here." if kept else
+                         "This is the part that grows. Settings has a limit for it, which is 30 GB to begin with.", "yours", "" if kept else YOURS_NAME)
+        if problem:
+            self.words(f"✕  {problem}", 10, RED)
+        self.buttons(("Back", lambda: self.show_start("")), ("Install", self.install))
+
+    def show_folder(self, name: str, about: str, which: str, ours: str) -> None:
+        """One of the two folders, with a button to change it. `ours` is the name our own folder gets in the one they choose, or "" if it can't change."""
+        row = self.tk.Frame(self.page, bg=WHITE)
+        row.pack(fill="x", pady=(self.px(4), self.px(10)))
+        if ours:
+            self.tk.Button(row, text="Change", command=lambda: self.choose(which, ours), relief="flat", bd=0, cursor="hand2", fg=NAVY, bg=LINE, activebackground="#C9D6E6",
+                           padx=self.px(14), pady=self.px(5), font=(self.face, 10, "bold")).pack(side="right", anchor="n", padx=(self.px(12), 0))
+        folder = getattr(self.places, which)
+        for text, size, colour, weight in ((name, 12, NAVY, "bold"), (str(folder), 11, NAVY, "normal"),
+                                           (f"{steps.free_room(folder) / 1024 ** 3:,.0f} GB free. {about}", 10, GREY, "normal")):
+            self.tk.Label(row, text=text, fg=colour, bg=WHITE, justify="left", anchor="w", wraplength=self.px(WIDE - (170 if ours else 72)),
+                          font=(self.face, size, weight)).pack(fill="x")
+
+    def choose(self, which: str, ours: str) -> None:
+        """Open Windows' own window for choosing a folder, and only keep one that Box Beacon can use."""
+        from tkinter import filedialog
+
+        picked = filedialog.askdirectory(parent=self.root, title="Choose a folder", mustexist=False)
+        if not picked:
+            return
+        before, folder = self.places, ours_in(Path(picked), ours)
+        self.places = Places(folder, before.yours) if which == "program" else Places(before.program, folder)
+        try:
+            steps.check_where(self.windows, self.places)
+        except Stop as why:
+            self.places = before
+            self.show_where(str(why))
+        else:
+            self.show_where()
 
     def install(self) -> None:
         """Show the steps, and do them."""
@@ -285,12 +352,13 @@ def main() -> int:
     from installer.windows import windows
 
     asked = {word.lower().lstrip("-/") for word in sys.argv[1:]}
+    places = windows.places() if "remove" in asked else wanted(sys.argv[1:], windows.places())
     if "quiet" in asked:
-        return quietly(windows.Windows(), windows.places(), "remove" in asked, "everything" in asked)
+        return quietly(windows.Windows(), places, "remove" in asked, "everything" in asked)
     ctypes.windll.shcore.SetProcessDpiAwareness(1)  # or Windows stretches the window, and the words are blurred
     for weight in (400, 700):  # our typeface, for this window only
         ctypes.windll.gdi32.AddFontResourceExW(str(PICTURES / f"chakra-petch-{weight}.ttf"), 0x10, 0)
-    window = Window(windows.Windows(), windows.places(), "remove" in asked)
+    window = Window(windows.Windows(), places, "remove" in asked)
     if (PICTURES / "boxbeacon.ico").exists():
         window.root.iconbitmap(str(PICTURES / "boxbeacon.ico"))
     window.root.mainloop()

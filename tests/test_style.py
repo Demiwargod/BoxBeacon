@@ -212,3 +212,10 @@ def test_every_type_has_a_word_for_just_one_of_it():
     for label, _, _ in TYPES.values():
         one = written_out.get(label) or re.sub(r"s$", "", label)
         assert not re.search(r"(che|xe|sse|ie)$", one) and " and " not in one, f"{label} would be shown as {one}"
+
+
+def test_dates_are_written_in_a_way_windows_knows_too():
+    """"%-d" for a day without its nought works on Linux and a Mac. On Windows it's an error, and the whole page fails."""
+    code = [file for folder in ("app", "updater", "installer") for file in (STATIC.parent.parent / folder).rglob("*.py")]
+    assert len(code) > 50
+    assert [file.name for file in code if re.search(r"strftime\([^)]*%-[a-zA-Z]", file.read_text(encoding="utf-8"))] == []

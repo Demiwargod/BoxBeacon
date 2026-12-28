@@ -1,6 +1,7 @@
 """
 The things only Windows has, each as one small function with a plain name.
 
+    the places       where Box Beacon goes, and remembering it
     the service      Box Beacon starts with Windows, before anyone signs in. It
                      runs as an account of its own that can do very little
     permissions      who can read the settings and the history
@@ -29,8 +30,9 @@ from installer.windows.places import Places
 
 SERVICE, NAME, MAKER, SITE = "BoxBeacon", "Box Beacon", "Demi War Gods Software", "https://boxbeacon.co.uk"
 TASK = "Box Beacon Updates"
+PLACES_KEY = rf"SOFTWARE\{NAME}"  # where we write down which folders were chosen. Only administrators can change it
 APPS_LIST = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{SERVICE}"
-SYSTEM, ADMINISTRATORS = "*S-1-5-18", "*S-1-5-32-544"  # their numbers, because their names are different in every language
+SYSTEM, ADMINISTRATORS, EVERYBODY = "*S-1-5-18", "*S-1-5-32-544", "*S-1-5-32-545"  # their numbers, because their names are different in every language
 NO_WINDOW = 0x08000000
 
 TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
@@ -54,9 +56,26 @@ def known_folder(number: int) -> Path:
     return Path(found.value)
 
 
-def places() -> Places:
-    """Program Files (38) and ProgramData (35) on this computer."""
+def usual_places() -> Places:
+    """Where it goes if nobody says otherwise: in Program Files (38) and ProgramData (35)."""
     return Places(known_folder(38) / NAME, known_folder(35) / SERVICE)
+
+
+def places() -> Places:
+    """Where Box Beacon is on this computer, or where it would go."""
+    import winreg
+
+    usual, found = usual_places(), {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, PLACES_KEY) as key:
+            for name in ("Program", "Data"):
+                try:
+                    found[name] = Path(winreg.QueryValueEx(key, name)[0])
+                except FileNotFoundError:
+                    pass
+    except FileNotFoundError:
+        pass
+    return Places(found.get("Program", usual.program), found.get("Data", usual.yours))
 
 
 def tool(name: str) -> str:
@@ -123,6 +142,51 @@ class Windows:
             return False
         self.held = place
         return True
+
+    # -------------------------------------------------------------- the places
+    def usual_places(self) -> Places:
+        """Where it goes if nobody says otherwise."""
+        return usual_places()
+
+    def places_now(self) -> Places:
+        """Where it is, or where the settings and history of last time are."""
+        return places()
+
+    def why_not(self, folder: Path) -> str:
+        """Why Box Beacon can't go in a folder somebody chose, in words. "" if it can."""
+        disk, kind = folder.anchor, ctypes.create_unicode_buffer(64)
+        if not re.fullmatch(r"[A-Za-z]:\\", disk):
+            return "That isn't a folder on this PC."
+        if ctypes.windll.kernel32.GetDriveTypeW(disk) != 3:  # 3: fixed. Others are memory sticks, discs and network drives
+            return f"{disk} isn't a disk inside this PC, so Box Beacon would stop whenever it's away."
+        ctypes.windll.kernel32.GetVolumeInformationW(disk, None, 0, None, None, None, kind, 64)
+        if kind.value not in ("NTFS", "ReFS"):
+            return f"{disk} is set up as {kind.value or 'something unknown'}, which can't keep the password from other people on this PC. It has to be NTFS."
+        for theirs, whose in ((known_folder(36), "Windows itself"), (known_folder(40).parent, "the people who use this PC")):  # 40: C:\Users\somebody
+            if folder.is_relative_to(theirs):
+                return f"{theirs} belongs to {whose}."
+        return "That folder's address is too long for Windows." if len(str(folder)) > 100 else ""
+
+    def remember(self, where: Places) -> None:
+        """Write down which folders are used, for the service, the updates and whoever removes it one day."""
+        import winreg
+
+        with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, PLACES_KEY) as key:
+            winreg.SetValueEx(key, "Program", 0, winreg.REG_SZ, str(where.program))
+            winreg.SetValueEx(key, "Data", 0, winreg.REG_SZ, str(where.yours))
+
+    def forget(self, yours_too: bool) -> None:
+        """Forget where the program was. Where the settings and history are is only forgotten if they're gone too."""
+        import winreg
+
+        try:
+            if yours_too:
+                winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, PLACES_KEY)
+            else:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, PLACES_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.DeleteValue(key, "Program")
+        except FileNotFoundError:
+            pass
 
     # -------------------------------------------------------------- the service
     def service_state(self) -> int | None:
@@ -192,13 +256,19 @@ class Windows:
             win32serviceutil.RemoveService(SERVICE)
 
     # -------------------------------------------------------------- who can read what
+    def protect_program(self, where: Places) -> None:
+        """Anybody can read the program, and only administrators can change it. Program Files is like that, but a new folder on D: isn't."""
+        run("icacls", str(where.program), "/setowner", ADMINISTRATORS)
+        run("icacls", str(where.program), "/reset")
+        run("icacls", str(where.program), "/inheritance:r", "/grant:r", f"{SYSTEM}:(OI)(CI)F", f"{ADMINISTRATORS}:(OI)(CI)F", f"{EVERYBODY}:(OI)(CI)RX")
+
     def protect(self, where: Places) -> None:
         """Only administrators and Box Beacon itself can open the settings and the history, and Box Beacon can only change the history."""
         said = run("sc", "showsid", SERVICE)
         found = re.search(r"S-1-5-80-[\d-]+", said)
         if not found:
             raise OSError(f"sc showsid {SERVICE}: {said.strip()[-300:]}")
-        us = f"*{found[0]}"  # the number of the service's account, which it has even before it's made
+        us = f"*{found[0]}"  # the number of the service's own account. Windows only knows it once the service has been made
         run("icacls", str(where.yours), "/setowner", ADMINISTRATORS)
         run("icacls", str(where.yours), "/reset")  # nothing that was let in before
         run("icacls", str(where.yours), "/inheritance:r", "/grant:r", f"{SYSTEM}:(OI)(CI)F", f"{ADMINISTRATORS}:(OI)(CI)F", f"{us}:(OI)(CI)RX")
