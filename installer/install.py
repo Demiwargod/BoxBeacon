@@ -18,6 +18,7 @@ What it does:
     password, a setting or any data.
 
 What uses it: the line above. The website hands out the copy from the newest release.
+              The Windows installer (installer/windows) borrows its choice of ports, password and first settings.
 What it needs: Python 3 (built into Raspberry Pi OS, Debian and Ubuntu), and the
 internet. Only the Python standard library is used, so there is nothing to install first.
 """
@@ -210,7 +211,10 @@ def download() -> None:
 def is_free(port: int) -> bool:
     """True if nothing on this computer is using a port."""
     with socket.socket() as trying:
-        trying.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "nt":  # on Windows, two programs can share a port unless one of them asks to have it alone
+            trying.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            trying.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             trying.bind(("0.0.0.0", port))
             return True
@@ -282,11 +286,11 @@ def answers(address: str, port: int) -> bool:
         return False
 
 
-def make_config(router: str, dns_servers: list[str]) -> str:
+def make_config(router: str, dns_servers: list[str], restart: str = "sudo docker compose restart boxbeacon") -> str:
     """The first config.yaml: the router and any DNS servers. It watches the internet anyway, and the rest is added in the browser."""
     lines = ["# Box Beacon's settings. Nearly everything is added on the dashboard, so you may never need this file.",
              "# Everything that can go here is in config.example.yaml, next to it.",
-             "# After a change:  sudo docker compose restart boxbeacon", "",
+             f"# After a change:  {restart}", "",
              "general:", "  title: Box Beacon", "",
              "agents:", "  token: ${AGENT_TOKEN}", "",
              "ping:", "  interval: 60"]

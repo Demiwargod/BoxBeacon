@@ -23,7 +23,9 @@ What it does:
     rather than overwrite your changes.
 
 What uses it:
-    A systemd timer, set up once with:
+    On Windows there's no Docker, so installer/windows/program.py uses the same
+    run() with its own way of finding and installing a version.
+    Everywhere else, a systemd timer, set up once with:
         sudo python3 updater/boxbeacon_update.py install
     You can also run it by hand:  python3 updater/boxbeacon_update.py run
 
@@ -309,9 +311,17 @@ def update_to(tag: str, port: str, progress=lambda step, note: None, current: st
 
 
 # ------------------------------------------------------------------ one visit
-def run() -> int:
-    """Do one visit: ask, check, maybe update, report. Returns 0 if all went to plan."""
-    env = read_env(FOLDER / ".env")
+def run(env_file: Path | None = None, state_file: Path | None = None, newest=None, update=None, steps: tuple[str, ...] = UPDATE_STEPS,
+        guess: float = FIRST_BUILD_GUESS_SECONDS) -> int:
+    """Do one visit: ask, check, maybe update, report. Returns 0 if all went to plan.
+
+    With nothing given, that's for Box Beacon in Docker, in this folder. The
+    rest is for a computer that does it differently: where its files are, how
+    it finds the newest version and installs it, what its steps are called and
+    how many seconds the second one usually takes.
+    """
+    env = read_env(env_file or FOLDER / ".env")
+    state_file, newest, update = state_file or STATE_FILE, newest or newest_release, update or update_to
     port = env.get("BOXBEACON_PORT", "8080") or "8080"
     token = env.get("AGENT_TOKEN", "")
     if not token:
@@ -324,19 +334,19 @@ def run() -> int:
         print(f"[updater] the dashboard did not answer ({err}); will try again next time")
         return 1
 
-    state = read_state()
+    state = read_state(state_file)
     now = time.time()
     report: dict = {}
     if time_to_check_github(state.get("last_check", 0), now, plan.get("check_now", False)):
         try:
-            latest, url = newest_release()
+            latest, url = newest()
             state.update(latest=latest, latest_url=url, last_check=now)
-            STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+            state_file.write_text(json.dumps(state), encoding="utf-8")
             report.update(checked_at=now)
         except urllib.error.HTTPError as err:
             if err.code == 404:  # GitHub answers 404 until the first release is published
                 state.update(last_check=now)
-                STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+                state_file.write_text(json.dumps(state), encoding="utf-8")
                 report.update(checked_at=now)
             else:
                 report.update(state="error", message=f"GitHub said HTTP {err.code} when checking for updates.")
@@ -348,14 +358,14 @@ def run() -> int:
     current = plan.get("version", "")
     if should_update(current, latest, plan.get("auto_update", True), plan.get("update_now", False), state.get("failed", "")):
         started_at = time.time()
-        estimate = state.get("last_build_seconds") or FIRST_BUILD_GUESS_SECONDS
+        estimate = state.get("last_build_seconds") or guess
 
         def progress(step: int, note: str) -> None:
             """Tell Settings which step the update is on (it may be restarting, so failures are fine)."""
-            print(f"[updater] step {step} of {len(UPDATE_STEPS)}: {note}")
+            print(f"[updater] step {step} of {len(steps)}: {note}")
             note_for_settings = {
-                **report, "state": "updating", "message": note, "step": step, "steps": len(UPDATE_STEPS),
-                "step_name": UPDATE_STEPS[step - 1], "started_at": started_at, "step_started_at": time.time(),
+                **report, "state": "updating", "message": note, "step": step, "steps": len(steps),
+                "step_name": steps[step - 1], "started_at": started_at, "step_started_at": time.time(),
                 "build_estimate": estimate,
             }
             try:
@@ -364,7 +374,7 @@ def run() -> int:
                 pass  # only a progress note; carry on with the update
 
         try:
-            result, message, build_seconds = update_to(latest, port, progress, current)
+            result, message, build_seconds = update(latest, port, progress, current)
         except Exception as err:
             # It never got as far as changing anything: no internet halfway through, usually. Not "failed",
             # because that version is fine and the next visit, in a few minutes, should have another go.
@@ -372,7 +382,7 @@ def run() -> int:
         if result == "updated" and build_seconds:
             state["last_build_seconds"] = round(build_seconds)  # a better guess next time
         state["failed"] = latest if result == "failed" else ""
-        STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+        state_file.write_text(json.dumps(state), encoding="utf-8")
         report.update(state=result, message=message)
     elif "state" not in report:
         if latest and version_tuple(latest) > version_tuple(current):
@@ -405,10 +415,10 @@ def tell_dashboard(port: str, token: str, report: dict, attempts: int = 12, paus
     return False
 
 
-def read_state() -> dict:
+def read_state(state_file: Path | None = None) -> dict:
     """Read the updater's own small memory file (when it last checked, what it found)."""
     try:
-        value = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        value = json.loads((state_file or STATE_FILE).read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}

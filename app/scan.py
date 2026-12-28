@@ -32,7 +32,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
-import shutil
 import socket
 import sqlite3
 import time
@@ -45,6 +44,7 @@ import httpx
 
 from . import ipp
 from .catalogue import look_up, maker_in
+from .this_computer import neighbours, ping
 
 MAX_ADDRESSES = 4096       # sixteen networks ending in /24: a few minutes' work
 AT_ONCE = 64               # addresses looked at together
@@ -277,14 +277,9 @@ def check_networks(given) -> list[str]:
 # ------------------------------------------------------------------ knocking
 async def _ping(address: str) -> bool:
     """True if it answers a ping."""
-    if not shutil.which("ping"):
-        return False
-    process = await asyncio.create_subprocess_exec("ping", "-c", "1", "-W", "1", address,
-                                                   stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try:
-        return await asyncio.wait_for(process.wait(), timeout=3) == 0
-    except asyncio.TimeoutError:
-        process.kill()
+        return (await ping(address, 1))[0]
+    except RuntimeError:  # there's no ping command here
         return False
 
 
@@ -330,15 +325,6 @@ def _look_up(address: str) -> str:
     except OSError:
         return ""
     return "" if name == address else name[:80]
-
-
-def arp_table(path: str = "/proc/net/arp") -> list[dict]:
-    """The hardware addresses this machine has seen (Linux only; inside Docker it's nearly empty)."""
-    try:
-        lines = Path(path).read_text(encoding="ascii", errors="ignore").splitlines()[1:]
-    except OSError:
-        return []
-    return [{"ip": parts[0], "mac": parts[3]} for parts in (line.split() for line in lines) if len(parts) >= 6 and parts[2] != "0x0"]
 
 
 # ------------------------------------------------------------------ the list
@@ -404,7 +390,7 @@ class NetworkScan:
                 names = await asyncio.gather(*(loop.run_in_executor(self.helpers, self.namer, address) for address, _ in here))
                 everyone += [(address, ports, name) for (address, ports), name in zip(here, names)]
                 self.progress = (min(start + AT_ONCE, len(addresses)), len(addresses))
-            self.learn(arp_table())
+            self.learn(neighbours())
             self.last_scan = now or time.time()
             self.problem = "" if everyone else "Nothing answered. Check the network is right for where Box Beacon runs."
             # Some firewalls answer on behalf of every address, used or not. Then most of the network

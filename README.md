@@ -3,14 +3,14 @@
 <h1 align="center">Box Beacon</h1>
 
 <p align="center"><strong>See the health of every device on your network at a glance.</strong><br>
-A traffic-light dashboard for home offices, small offices and small MSPs, running on a Raspberry Pi.<br>
+A traffic-light dashboard for home offices, small offices and small MSPs, running on a Windows PC or a Raspberry Pi.<br>
 Produced by Demi War Gods Software.</p>
 
 <p align="center"><a href="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml"><img src="https://github.com/Demiwargod/BoxBeacon/actions/workflows/tests.yml/badge.svg" alt="Tests"></a></p>
 
 ![Box Beacon overview: a circle of every device, what needs attention, and the last 24 hours for each area](docs/overview.png)
 
-Box Beacon watches your switches, access points, Raspberry Pis, Docker containers, QNAP storage, Home Assistant, Windows PCs, Macs, printers, cameras, smart plugs, and what you keep in Azure and AWS. It finds what's on your network and works out what each thing is by itself. Every device is sorted into an area (Network, Hardware, CCTV, IoT…) and a type (switches, printers, smart plugs…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs in Docker on a Pi, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
+Box Beacon watches your switches, access points, Raspberry Pis, Docker containers, QNAP storage, Home Assistant, Windows PCs, Macs, printers, cameras, smart plugs, and what you keep in Azure and AWS. It finds what's on your network and works out what each thing is by itself. Every device is sorted into an area (Network, Hardware, CCTV, IoT…) and a type (switches, printers, smart plugs…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs on a Windows PC, or in Docker on a Pi or Linux, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
 
 | One device, with its graph | On a phone |
 |---|---|
@@ -77,12 +77,28 @@ When something stops answering, or stops reporting for 5 minutes, what happens d
 
 | | |
 |---|---|
-| **Hardware** | Raspberry Pi 4 or 5 (64-bit), or any computer that runs Docker |
-| **Software** | Nothing: it installs what it needs, which is Docker and git |
-| **Network** | The Pi needs to reach the devices you want to watch |
+| **Computer** | One that's always on: Windows 10 or 11, Windows Server 2016 or newer, a Raspberry Pi 4 or 5, or 64-bit Linux |
+| **Software** | Nothing. Windows needs nothing else, and on a Pi or Linux it installs Docker and git itself |
+| **Network** | It needs to reach the devices you want to watch |
 | **Optional** | A Cloudflare account and domain, for viewing it from anywhere |
 
 ## Install
+
+### On a Windows PC
+
+Download [BoxBeacon-Setup.exe](https://github.com/Demiwargod/BoxBeacon/releases/latest/download/BoxBeacon-Setup.exe), double-click it and press **Install**. It takes about two minutes, and asks you nothing. At the end it shows an address, a name and a password: open the address, and sign in.
+
+If Windows says it protected your PC, that's because the file is new to it: press **More info**, then **Run anyway**.
+
+- It runs as a Windows service, under an account of its own, so it starts with the PC and carries on when nobody's signed in. Use a PC that's always on, because it can't watch while the PC is off or asleep.
+- Settings are in `C:\ProgramData\BoxBeacon\config`, which only administrators can open. After a change, run `Restart-Service BoxBeacon` in PowerShell, opened as administrator.
+- It updates itself, with a task called **Box Beacon Updates**. To remove it, use **Settings → Apps**: it asks whether to keep your settings and history.
+- It doesn't watch its own PC until you add it under **New devices**, the same as [any other PC](#windows-pcs).
+- With no window: `BoxBeacon-Setup.exe /quiet` installs or updates, and `/remove /quiet` removes. Both end with 0 if all went well, and `C:\Program Files\Box Beacon\setup.log` says what they did.
+
+The program is in [`installer/windows`](installer/windows), if you'd like to read it first.
+
+### On a Raspberry Pi or Linux
 
 Paste this into the Pi, or into any 64-bit Linux computer, and press Enter:
 
@@ -96,7 +112,7 @@ If it stops halfway, paste the same line again. It carries on from there, and ne
 
 ### By hand
 
-If you'd rather do each step yourself, or put it somewhere else, you need Docker with the Docker Compose plugin, and git.
+If you'd rather do each step yourself on a Pi or Linux, or put it somewhere else, you need Docker with the Docker Compose plugin, and git.
 
 ```bash
 git clone https://github.com/Demiwargod/BoxBeacon.git
@@ -1069,7 +1085,9 @@ After changing that file, restart with `docker compose restart boxbeacon`.
 
 ### Automatic updates
 
-Run this once in the Box Beacon folder:
+If you installed Box Beacon with the file for Windows or the one line for a Raspberry Pi, automatic updates are on already. On Windows, a task called **Box Beacon Updates** fetches the new installer, checks that it's exactly the file that was published, and runs it; what it did is in `C:\Program Files\Box Beacon\updater.log`.
+
+On a Pi or Linux that was set up by hand, run this once in the Box Beacon folder:
 
 ```bash
 sudo python3 updater/boxbeacon_update.py install

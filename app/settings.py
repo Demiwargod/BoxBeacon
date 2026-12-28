@@ -41,6 +41,7 @@ from urllib.parse import urlsplit
 from .files import read_json, write_private
 from .mailer import EMAIL, GETS, HOST, MAX_RECIPIENTS
 from .local_tls import check_addresses, https_link
+from .this_computer import how_to
 from .wall import check_frame_hosts
 
 # If the updater has not been in touch for this long, the Settings window
@@ -277,6 +278,7 @@ class Settings:
             "auto_update": self.values["auto_update"],
             "check_requested": self.values["check_requested"],
             "update_requested": self.values["update_requested"],
+            "computer": how_to(),  # which system it runs on, for the pages that say what to do there
             "updater_running": bool(last_seen) and now - last_seen < UPDATER_SILENT_AFTER_SECONDS,
             "update_available": bool(latest) and version_tuple(latest) > version_tuple(current_version),
             "updater": report,

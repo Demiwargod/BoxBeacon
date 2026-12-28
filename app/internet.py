@@ -181,7 +181,8 @@ class InternetRecord:
     def view(self, now: float | None = None, days: int = ON_THIS_PAGE) -> dict:
         """The page: how it is now, the last month in numbers, day by day, and every dropout and test."""
         now = now or time.time()
-        start = time.mktime((*time.localtime(now - (days - 1) * DAY)[:3], 0, 0, 0, 0, 0, -1))  # whole days, from midnight
+        year, month, day = time.localtime(now)[:3]
+        start = time.mktime((year, month, day - (days - 1), 0, 0, 0, 0, 0, -1))  # whole days, from midnight, counted as days because one is 23 or 25 hours when the clocks change
         gone, by_day = self.dropouts(start, now), []
         midnight = start
         while midnight < now:

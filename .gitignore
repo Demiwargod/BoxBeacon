@@ -7,3 +7,6 @@ __pycache__/
 .venv/
 venv/
 .updater-state.json
+dist/
+installer/windows/build/
+pictures/
