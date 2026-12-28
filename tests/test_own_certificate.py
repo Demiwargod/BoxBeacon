@@ -154,7 +154,7 @@ def closed(port: int) -> bool:
     """True when nothing answers there."""
     try:
         socket.create_connection(("127.0.0.1", port), timeout=2).close()
-    except ConnectionRefusedError:
+    except (ConnectionRefusedError, TimeoutError):  # Windows asks a closed port three times before it takes no for an answer
         return True
     return False
 

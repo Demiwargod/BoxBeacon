@@ -13,7 +13,7 @@ import json
 import pytest
 
 from app.settings import Settings, version_tuple
-from tests.conftest import TOKEN_HEADER
+from tests.conftest import TOKEN_HEADER, only_us
 
 
 @pytest.fixture(autouse=True)
@@ -192,11 +192,9 @@ def test_first_save_needs_a_password(client, auth):
 
 
 def test_settings_file_is_private(tmp_path):
-    import stat
-
     settings = Settings(tmp_path)
     settings.set_qnaps("boxbeacon", "secret", [{"address": "192.168.1.20"}])
-    assert stat.S_IMODE((tmp_path / "settings.json").stat().st_mode) == 0o600
+    assert only_us(tmp_path / "settings.json")
 
 
 # ------------------------------------------------------------------ UniFi and Home Assistant in Settings

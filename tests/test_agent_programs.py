@@ -21,6 +21,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import not_on_windows
+
+pytestmark = not_on_windows  # the whole file
+
 AGENTS = Path(__file__).parent.parent / "agents"
 
 

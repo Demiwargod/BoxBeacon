@@ -20,7 +20,7 @@ import pytest
 from app import cloud_common, files, thresholds
 from app.config import DEFAULTS, load_config
 from app.models import Check, Device, Gauge, Status, natural_key
-from tests.conftest import TOKEN_HEADER
+from tests.conftest import TOKEN_HEADER, not_on_windows
 
 NOW = 1_800_000_000.0
 
@@ -164,6 +164,7 @@ def test_a_file_cut_short_is_kept_aside_and_everything_starts(tmp_path, capsys):
     assert (tmp_path / "settings.json.damaged").read_text() == '{"auto_update": fal' and "can't be read" in capsys.readouterr().out
 
 
+@not_on_windows  # where it's up to the folder, and that's closed before anything is in it
 def test_secrets_are_never_readable_by_others_even_for_a_moment(tmp_path, monkeypatch):
     seen = []
     real = files.os.fsync

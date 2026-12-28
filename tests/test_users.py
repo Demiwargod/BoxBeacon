@@ -12,6 +12,7 @@ import pytest
 
 from app.passwords import check_password, make_hash, matches
 from app.users import SavedSessions, Users, may
+from tests.conftest import only_us
 
 GOOD = "three-random-words"
 
@@ -149,7 +150,7 @@ def test_passwords_never_leave(client, auth, people):
     shown = client.get("/api/users", headers=auth).text
     assert "scrypt" not in shown and GOOD not in shown
     kept = users.path.read_text()
-    assert GOOD not in kept and "scrypt" in kept and users.path.stat().st_mode & 0o777 == 0o600
+    assert GOOD not in kept and "scrypt" in kept and only_us(users.path)
 
 
 @pytest.mark.parametrize("details", [

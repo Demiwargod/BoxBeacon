@@ -484,7 +484,7 @@ def test_the_updates_task_is_proper_xml():
     text = task_xml(Path("C:/Program Files/Box & Beacon/2.5.0/BoxBeacon.exe"))
     task = xml.fromstring(text.partition("?>")[2])
     space = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
-    assert task.find(f".//{space}Command").text.endswith("Box & Beacon/2.5.0/BoxBeacon.exe") and task.find(f".//{space}Arguments").text == "update"
+    assert Path(task.find(f".//{space}Command").text) == Path("C:/Program Files/Box & Beacon/2.5.0/BoxBeacon.exe") and task.find(f".//{space}Arguments").text == "update"
     assert task.find(f".//{space}Interval").text == "PT5M" and task.find(f".//{space}DisallowStartIfOnBatteries").text == "false"
 
 

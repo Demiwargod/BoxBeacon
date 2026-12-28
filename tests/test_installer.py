@@ -18,6 +18,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.conftest import not_on_windows
+
+pytestmark = not_on_windows  # the whole file
+
 ROOT = Path(__file__).parent.parent
 
 
