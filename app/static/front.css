@@ -1,17 +1,17 @@
 /*
   Box Beacon - the look the dashboard and the wall screen share.
 
-  What it does: the colours, boxes, status labels, lists and the whole front
-  page: five boxes along the top, the circle on the left, and on the right
-  what needs attention, the last 24 hours and recent changes, with both sides
-  ending level. Status always has an icon and a word as well as its colour.
+  What it does: the colours, boxes, status labels, lists and 24-hour bars, and
+  the whole of the Overview: five boxes along the top, the circle on the left,
+  and on the right what needs attention, the last 24 hours and recent changes,
+  with both sides ending level. Status always has an icon and a word as well as
+  its colour.
 
   Sizes are in rem, a share of the page's own size. The dashboard sets that to
   the usual 16; the wall screen sets it from the height of the screen, so
   everything grows together and can be read from across a room.
   What uses it: app/static/index.html and app/static/wall.html, each before its
-  own styles. To change the front page, change it here and in front.js, and
-  both screens follow.
+  own styles. The wall screen's own layout is in wall.css.
   What it needs: nothing. Each page brings the Chakra Petch files itself.
 */
 :root {

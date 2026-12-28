@@ -192,7 +192,7 @@ def what_everyone_sees(main):
     main.network.changed()
     rows, reports = main.classified(), main.every_report()
     state = main.state_payload()
-    parts = [state, main.wall_view(state, main.store.events(20)), main.patches.view(rows, reports), main.containers.hosts_view(rows, reports), main.network.map_view(),
+    parts = [state, main.wall_payload(), main.wall_payload(tall=True), main.patches.view(rows, reports), main.containers.hosts_view(rows, reports), main.network.map_view(),
              main.scan_view(), main.device_types_view(), main.agents_view()]
     main.problems_now(time.time())
     return json.dumps(parts, allow_nan=False)

@@ -2,13 +2,14 @@
 <!--
   Box Beacon wall screen - the page a TV or spare screen shows.
 
-  What it does: holds the page's skeleton: a bar along the top, and the space
-  for the front page, which wall.js fills in and refreshes every few seconds.
-  It's the same front page as the dashboard's, from the same files. View only:
-  nothing on it can be pressed or changed.
+  What it does: holds the page's skeleton: a bar along the top, the circle on
+  the left and the network on the right, each with its last 24 hours under it,
+  and the current issues running along the bottom. wall.js fills it in and
+  refreshes it every few seconds. View only: nothing on it can be pressed or
+  changed.
   What uses it: app/wall.py serves it on the wall port, at the secret address.
-  What it needs: circle.js, front.js, wall.js, front.css and wall.css, served
-  next to it.
+  What it needs: circle.js, pictures.js, front.js, web.js, wall.js, front.css
+  and wall.css, served next to it.
 -->
 <html lang="en">
 <head>
@@ -26,18 +27,31 @@
   <header class="w-head">
     <img src="logo.svg" alt="" class="w-logo">
     <h1 id="title">Box Beacon</h1>
-    <span class="w-tag">Wall screen, view only</span>
+    <span id="updated" class="w-tag">Waiting for Box Beacon…</span>
     <span id="overall" class="pill unknown" role="status">Loading</span>
     <time id="clock" class="w-clock"></time>
   </header>
   <p id="banner" class="w-banner" role="alert" hidden></p>
-  <main id="wall" class="w-main"></main>
-  <footer class="w-foot">
-    <span id="updated">Waiting for Box Beacon…</span>
-    <span>Bigger bubbles have waited longer: amber first, then red, then purple. Down flashes in the middle.</span>
+  <main id="wall" class="w-main">
+    <section class="w-top w-devices" aria-labelledby="circle-title">
+      <div class="w-title"><h2 id="circle-title">Devices</h2><span>bigger is waiting longer</span></div>
+      <div class="w-both"><div id="counts" class="w-counts"></div><div id="circle" class="w-art"></div></div>
+    </section>
+    <section class="w-days" aria-labelledby="day-title"><h2 id="day-title">Last 24 hours</h2><div id="day"></div></section>
+    <section class="w-top w-network" aria-labelledby="web-title">
+      <div class="w-title"><h2 id="web-title">Network</h2><span id="key" class="w-key"></span></div>
+      <div id="web" class="w-art"></div>
+    </section>
+    <section class="w-days" aria-labelledby="network-title"><h2 id="network-title">Network, last 24 hours</h2><div id="network"></div></section>
+  </main>
+  <footer id="ticker" class="w-ticker" hidden>
+    <div id="number" class="w-number"></div>
+    <div class="w-feed"><div id="run" class="w-run"></div></div>
   </footer>
   <script src="circle.js"></script>
+  <script src="pictures.js"></script>
   <script src="front.js"></script>
+  <script src="web.js"></script>
   <script src="wall.js"></script>
 </body>
 </html>

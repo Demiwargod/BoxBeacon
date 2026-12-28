@@ -2,17 +2,15 @@
   Box Beacon - the front page: the five boxes along the top, the circle, what
   needs attention, the last 24 hours and recent changes.
 
-  What it does: draws the front page for both the Overview and the wall screen,
-  so the two always look the same. Things to press, and the words that say
-  what's wrong, are only there when the dashboard asks for them: the wall
-  screen has no login. It also has the small things every page uses, such as
-  status labels and their marks.
+  What it does: draws the Overview, and has the small things every page uses,
+  such as status labels and their marks. The wall screen is laid out in its own
+  way (wall.js), but its labels, its 24-hour bars and its words for a change
+  are the ones here, so they look the same on both.
 
   Nothing here writes a style into the page: the wall screen's safety rules
   don't allow it. Colours come from classes in front.css, or from drawings.
   What uses it: app/static/app.js (the Overview, and every other page) and
-  app/static/wall.js (the wall screen). To change the front page, change this
-  file and front.css, and both screens follow.
+  app/static/wall.js (the wall screen).
   What it needs: circle.js, loaded before it.
 */
 "use strict";
@@ -33,6 +31,13 @@ const pill = (stage, text) =>
 /** A small coloured square holding a status mark. */
 const dot = (stage) => `<span class="dot ${esc(stage)}${stage === "down" ? " flash" : ""}" aria-hidden="true">${mark(stage, 14)}</span>`;
 
+/** For fetch(): give up after 20 seconds. A machine that has lost its power doesn't say so, and a browser would wait for minutes, showing old news. */
+function soon() {
+  const waiting = new AbortController();
+  setTimeout(() => waiting.abort(new Error("it didn't answer")), 20000);
+  return waiting.signal;
+}
+
 const isProblem = (d) => RANK[d.stage] >= RANK.warn;
 const worstOf = (devices) => devices.reduce((w, d) => (RANK[d.stage] > RANK[w] ? d.stage : w), "ok");
 const byWorst = (a, b) => RANK[b.stage] - RANK[a.stage] || (a.since || 0) - (b.since || 0);
@@ -45,10 +50,12 @@ const oneOf = (label) => ONE_OF[label] || label.replace(/s$/, "");
 // Critical and over 8 hours share a box: one is just the other left longer.
 const TILE_STAGES = { down: ["down"], crit: ["crit", "purple"], warn: ["warn"], ok: ["ok", "unknown"], offline: ["offline"] };
 const TILE_NAMES = { down: "Down", crit: "Critical", warn: "Warnings", ok: "OK", offline: "Offline" };
+/** How many devices one of the boxes counts. `stages` is how many there are at each stage. */
+const howMany = (stages, key) => TILE_STAGES[key].reduce((sum, stage) => sum + (stages[stage] || 0), 0);
 
-/** Down, Critical, Warnings, OK and Offline, with how many of each. `pressed` is the one that's pressed in, or "". Without it they're only for looking at. */
+/** Down, Critical, Warnings, OK and Offline, with how many of each. `pressed` is the one that's pressed in, or "". */
 function tiles(view, pressed) {
-  const { stages, timing } = view, down = view.devices.filter((d) => d.stage === "down"), press = pressed !== undefined;
+  const { stages, timing } = view, down = view.devices.filter((d) => d.stage === "down");
   const notes = {
     down: down.length ? `Longest ${lasted(Math.min(...down.map((d) => d.since || Infinity))).replaceAll(" ", "\u00a0")}` : "Nothing is down", // spaces that don't split the time over two lines
     crit: stages.purple ? `${stages.purple} for over ${timing.purple_hours} h` : `None over ${timing.purple_hours} h`,
@@ -56,20 +63,18 @@ function tiles(view, pressed) {
     ok: stages.unknown ? `${stages.unknown} not known` : "No action needed",
     offline: "Switched off or away",
   };
-  return `<div class="tiles"${press ? ' role="group" aria-label="Show only"' : ""}>${Object.entries(TILE_NAMES).map(([key, name]) => {
-    const inside = `<span class="k"><i class="sq ${key}"></i>${name}</span><strong>${TILE_STAGES[key].reduce((sum, stage) => sum + (stages[stage] || 0), 0)}</strong><span class="s">${esc(notes[key])}</span>`;
-    return press ? `<button type="button" class="tile" data-tile="${key}" aria-pressed="${pressed === key}">${inside}</button>` : `<div class="tile">${inside}</div>`;
-  }).join("")}</div>`;
+  return `<div class="tiles" role="group" aria-label="Show only">${Object.entries(TILE_NAMES).map(([key, name]) =>
+    `<button type="button" class="tile" data-tile="${key}" aria-pressed="${pressed === key}"><span class="k"><i class="sq ${key}"></i>${name}</span><strong>${howMany(stages, key)}</strong><span class="s">${esc(notes[key])}</span></button>`).join("")}</div>`;
 }
 
 // ------------------------------------------------------------------ the boxes beside the circle
-/** Devices one under another, in the order they're given. `open` adds what's happening to each, and lets it be pressed: for the dashboard only. */
-function deviceList(devices, open = false) {
-  const line = (d) => `<tr class="${open ? "opens" : ""}${d.stage === "offline" ? " is-offline" : ""}"${open ? ` data-device="${esc(d.id)}"` : ""}>
-      <th scope="row" class="c-name">${open ? `<a href="#device/${encodeURIComponent(d.id)}">${esc(d.name)}</a>` : `<span>${esc(d.name)}</span>`}<span class="s">${esc(oneOf(d.type_label))}</span></th>
-      <td class="c-status">${pill(d.stage)}</td>${open ? `<td class="c-what">${esc(d.summary)}${d.quiet ? `<span class="s">Quiet until ${until(d.quiet.until)}</span>` : ""}</td>` : ""}
+/** Devices one under another, in the order they're given, with what's happening to each. Pressing one opens it. */
+function deviceList(devices) {
+  const line = (d) => `<tr class="opens${d.stage === "offline" ? " is-offline" : ""}" data-device="${esc(d.id)}">
+      <th scope="row" class="c-name"><a href="#device/${encodeURIComponent(d.id)}">${esc(d.name)}</a><span class="s">${esc(oneOf(d.type_label))}</span></th>
+      <td class="c-status">${pill(d.stage)}</td><td class="c-what">${esc(d.summary)}${d.quiet ? `<span class="s">Quiet until ${until(d.quiet.until)}</span>` : ""}</td>
       <td class="r nowrap c-for">${d.since ? lasted(d.since) : ""}</td></tr>`;
-  return `<div class="scroll"><table class="list-table"><thead><tr><th scope="col">Device</th><th scope="col">Status</th>${open ? '<th scope="col">What\'s happening</th>' : ""}<th scope="col" class="r">For</th></tr></thead><tbody>${devices.map(line).join("")}</tbody></table></div>`;
+  return `<div class="scroll"><table class="list-table"><thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">What's happening</th><th scope="col" class="r">For</th></tr></thead><tbody>${devices.map(line).join("")}</tbody></table></div>`;
 }
 
 const RANK_NAMES = Object.keys(RANK); // the stage for each number in the 24-hour bars
@@ -90,23 +95,21 @@ function dayBar(slots, label) {
   return `<span class="day" role="img" aria-label="${esc(words)}" title="${esc(words)}"><svg viewBox="0 0 ${colours.length} 1" preserveAspectRatio="none" aria-hidden="true">${parts}</svg></span>`;
 }
 
-/** One line for each area: its last 24 hours, and how much of that time nothing in it was critical. */
-const lastDay = (areas) => `<div class="areas">${areas.map((a) => `<div class="area"><span>${esc(a.label)}</span>${dayBar(a.history, a.label)}<b>${a.uptime === null ? "–" : `${a.uptime}%`}</b></div>`).join("")}</div>`;
+/** One line for each area: its last 24 hours, and how much of that time nothing in it was critical. `under` goes below them, for the wall screen's times. */
+const lastDay = (areas, under = "") => `<div class="areas">${areas.map((a) => `<div class="area"><span>${esc(a.label)}</span>${dayBar(a.history, a.label)}<b>${a.uptime === null ? "–" : `${a.uptime}%`}</b></div>`).join("")}${under}</div>`;
 
 /** A change in words, e.g. "went offline". */
 const changeWords = (stage) => ({ ok: "is OK again", offline: "went offline", warn: "has a warning", crit: "turned critical", unknown: "stopped giving data" }[stage] || esc(stage));
-/** What has changed lately, newest first: as many as there's room for. One with a number can be pressed, to say what it means: for the dashboard only. */
-const recentChanges = (changes) => (!changes.length ? `<p class="empty">No changes yet.</p>` : `<ul class="changes">${changes.map((c) => {
-  const words = `<b>${esc(c.name)}</b> ${changeWords(c.stage)}`;
-  return `<li><span class="muted">${clock(c.ts)}</span><i class="sq ${esc(c.stage)}"></i>${c.id ? `<button type="button" class="change" data-event="${c.id}" title="${esc(c.summary)}">${words}</button>` : `<span class="change">${words}</span>`}</li>`;
-}).join("")}</ul>`);
+/** What has changed lately, newest first: as many as there's room for. Pressing one says what it means. */
+const recentChanges = (changes) => (!changes.length ? `<p class="empty">No changes yet.</p>` : `<ul class="changes">${changes.map((c) =>
+  `<li><span class="muted">${clock(c.ts)}</span><i class="sq ${esc(c.stage)}"></i><button type="button" class="change" data-event="${c.id}" title="${esc(c.summary)}"><b>${esc(c.name)}</b> ${changeWords(c.stage)}</button></li>`).join("")}</ul>`);
 
 /**
- * The whole front page.
+ * The whole of the Overview.
  *   view      devices, stages, areas, timing, changes, and how many problems are muted
  *   circle    the circle, already drawn
  *   needs     { title, side, list }: the box of devices that need attention, and what goes at the end of its title
- *   pressed   the box along the top that's pressed in, or undefined when there's nothing to press
+ *   pressed   the box along the top that's pressed in, or ""
  */
 function frontPage(view, { circle, needs, pressed }) {
   return `${tiles(view, pressed)}<div class="over">

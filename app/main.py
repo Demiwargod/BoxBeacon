@@ -116,6 +116,7 @@ from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, a
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
+from .wall_web import WallWeb
 from .agents import ID_PATTERN, build_device
 from .arrivals import Arrivals
 from .collectors import REGISTRY, build_collectors
@@ -158,7 +159,7 @@ from .scan import KINDS, NetworkScan, group_of, made_up, maker_of, tidy_mac
 from .models import CATEGORIES, Check, Device, Status, natural_key
 from .secure_agents import AgentError, SecureAgents
 from .settings import Settings
-from .timing import DOWN_CHECKS, STAGE_RANK, is_down, scale, stage
+from .timing import DOWN_CHECKS, STAGE_RANK, good_share, is_down, scale, stage
 from .too_old import TooOld, end_of, system_of
 from .two_step import StartAgain, TooManyCodes, TwoStep
 from .passwords import matches
@@ -266,7 +267,21 @@ listener = AgentListener(secure, build_app(secure, take_pc_report),
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
 # port screens use on your network, which docker-compose.yml maps to it.
 screens = Screens()
-wall_app = build_wall_app(lambda: settings.wall_secret(), lambda: wall_view(state_payload(), store.events(CHANGES_SHOWN)), screens,
+wall_web = WallWeb()
+
+
+def wall_payload(tall: bool = False) -> dict:
+    """What the wall screen shows. If something odd on the network stops its web being drawn, everything else on the screen still is."""
+    shown = state_payload()
+    try:
+        web = wall_web.view(*network.picture(), {d["id"]: d["stage"] for d in shown["devices"]}, tall)
+    except Exception as problem:
+        trouble("wall screen", problem)
+        web = None
+    return wall_view(shown, store.events(CHANGES_SHOWN), web)
+
+
+wall_app = build_wall_app(lambda: settings.wall_secret(), wall_payload, screens,
                           lambda: settings.values["wall"]["frame_from"], lambda name: notice(wall_name_in_use, name))
 wall_listener = WallListener(wall_app, port=int(os.environ.get("BOXBEACON_WALL_LISTEN_PORT") or 8082))
 # The same wall screen over HTTPS (8445 inside Docker), for pages opened at an https://
@@ -1461,11 +1476,9 @@ def areas_view(rows: list[tuple], now: float) -> list[dict]:
                 types.append({"key": type_key, "label": type_label, "icon": type_icon, "count": len(inside),
                               "worst": max((r[3] for r in inside), key=order.get)})
         slots = history.get(area_key, [])
-        recorded = [rank for rank in slots if rank is not None]
-        uptime = round(100 * sum(rank < STAGE_RANK["crit"] for rank in recorded) / len(recorded), 1) if recorded else None
         out.append({"key": area_key, "label": area_label, "icon": area_icon, "count": len(members),
                     "worst": max((r[3] for r in members), key=order.get), "types": types,
-                    "history": slots, "uptime": uptime})
+                    "history": slots, "uptime": good_share(slots)})
     return out
 
 
