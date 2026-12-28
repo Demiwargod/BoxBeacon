@@ -5,6 +5,11 @@ Covers the most important promise first: nothing is visible without logging
 in. Then agent reports, the dashboard data and forgetting a device.
 """
 
+import re
+
+import pytest
+
+from app import __version__
 from tests.conftest import TOKEN_HEADER
 
 
@@ -25,6 +30,30 @@ def test_dashboard_opens_with_login(client, auth):
     page = client.get("/", headers=auth)
     assert page.status_code == 200
     assert "Box Beacon" in page.text
+
+
+def test_an_update_never_mixes_old_files_with_new_ones(client, auth, monkeypatch):
+    """A browser that had the last version open kept some of its scripts, and used them with the new page, which came up blank."""
+    page = client.get("/", headers=auth)
+    asked_for = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)[^"]*)"', page.text)
+    assert len(asked_for) > 20 and all(address.endswith(f"?v={__version__}") for address in asked_for)
+    assert page.headers["cache-control"] == "no-store"
+    monkeypatch.setattr("app.main.__version__", "99.0.0")
+    assert not set(asked_for) & set(re.findall(r'"(/static/[^"]+)"', client.get("/", headers=auth).text))
+
+
+def test_a_browser_asks_before_it_uses_a_file_again(client, auth):
+    first = client.get(f"/static/app.js?v={__version__}", headers=auth)
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-cache"
+    again = client.get("/static/app.js", headers={**auth, "If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304 and again.headers["cache-control"] == "no-cache" and not again.content
+
+
+@pytest.mark.parametrize("file, kind", [("app.js", "text/javascript"), ("style.css", "text/css"), ("logo.svg", "image/svg+xml"), ("fonts/chakra-petch-400.woff2", "font/woff2")])
+def test_a_script_is_a_script_whatever_the_computer_says(client, auth, monkeypatch, file, kind):
+    """On Windows, another program can say that .js files are plain text. No browser would run them, and the dashboard would be blank."""
+    monkeypatch.setattr("starlette.responses.guess_type", lambda *_: ("text/plain", None))
+    assert client.get(f"/static/{file}", headers=auth).headers["content-type"].startswith(kind)
 
 
 def test_health_check_needs_no_login(client):

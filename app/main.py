@@ -96,6 +96,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -107,7 +108,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import psutil
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -2219,12 +2220,36 @@ async def enrol_pc(request: Request):
 
 
 # ------------------------------------------------------------------ the web page
+# What a browser is told each file is. Windows keeps a list of its own, but any program can change that,
+# and a browser won't run a script that's called plain text.
+WHAT_FILES_ARE = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+
+
+class FreshFiles(StaticFiles):
+    """The page's scripts, styles and pictures. A browser may keep them, but has to ask if they've changed before it uses them again."""
+
+    def file_response(self, full_path, *args, **kwargs):
+        """One file, or "you've already got it"."""
+        reply = super().file_response(full_path, *args, **kwargs)
+        reply.headers["Cache-Control"] = "no-cache"
+        if reply.status_code == 200 and (kind := WHAT_FILES_ARE.get(Path(full_path).suffix)):
+            reply.headers["Content-Type"] = kind
+        return reply
+
+
 @app.get("/")
 async def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    """The dashboard's page, with the version on the end of the address of each script and style sheet.
+
+    A browser that kept some of the last version's files would mix them with
+    this one's after an update, and the page could come up blank. A new version
+    has new addresses, so there's nothing to mix.
+    """
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(re.sub(r'"(/static/[\w-]+\.(?:js|css))"', rf'"\1?v={__version__}"', page), headers={"Cache-Control": "no-store"})
 
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", FreshFiles(directory=STATIC), name="static")
 
 
 @app.exception_handler(OverflowError)  # a number too big to look up: there's no issue 99999999999999999999
