@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.3] - 2026-12-28
+
 Box Beacon runs on a Windows PC, from one file you double-click.
 
 ### Added
