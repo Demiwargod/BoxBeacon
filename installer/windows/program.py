@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.request
@@ -35,32 +36,48 @@ UPDATE_STEPS = ("Downloading", "Installing", "Checking")
 INSTALL_GUESS = 60              # seconds it usually takes, until there's one to go by
 INSTALL_LIMIT = 30 * 60         # and the longest it may
 LOG_LIMIT = 5 * 1024 ** 2       # bytes in a log before a new one is started. One old one is kept
+LEAVE_ALONE = 60 * 60           # seconds a version's folder is left alone when it's new, as someone may be installing it by hand
 PORTS = {"BOXBEACON_AGENT_PORT": 8443, "BOXBEACON_WALL_PORT": 8082, "BOXBEACON_HTTPS_PORT": 8444, "BOXBEACON_WALL_HTTPS_PORT": 8445}
 
 
 class LogFile:
-    """Somewhere for print() to go when there's no window: a file that starts again before it gets too big."""
+    """Somewhere for print() to go when there's no window: a file that starts again before it gets too big.
+
+    It never complains. When it can't be written, because the disk is full or a
+    backup has it open, what matters is that Box Beacon carries on watching.
+    """
 
     encoding = "utf-8"
 
     def __init__(self, path: Path) -> None:
         """Carry on at the end of the log that's there."""
-        self.path = path
+        self.path, self.new_line = path, True
+        self.turn = threading.RLock()  # several things can have something to say at once
         path.parent.mkdir(parents=True, exist_ok=True)
         self.file = path.open("a", encoding="utf-8", errors="replace")
-        self.new_line = True
 
     def write(self, text: str) -> int:
         """Add some words, with the time in front of each line."""
-        if self.file.tell() > LOG_LIMIT:
-            self.file.close()
-            os.replace(self.path, self.path.with_name(self.path.name + ".old"))
-            self.file = self.path.open("a", encoding="utf-8", errors="replace")
-        for line in text.splitlines(keepends=True):
-            self.file.write(time.strftime("%Y-%m-%d %H:%M:%S  ") + line if self.new_line else line)
-            self.new_line = line.endswith("\n")
-        self.file.flush()
+        with self.turn:
+            try:
+                if self.file.closed or self.file.tell() > LOG_LIMIT:
+                    self.start_again()
+                for line in text.splitlines(keepends=True):
+                    self.file.write(time.strftime("%Y-%m-%d %H:%M:%S  ") + line if self.new_line else line)
+                    self.new_line = line.endswith("\n")
+                self.file.flush()
+            except OSError:
+                pass  # there's nowhere left to say so
         return len(text)
+
+    def start_again(self) -> None:
+        """Put this log aside and begin a new one. If Windows won't let go of it just then, carry on with this one."""
+        self.file.close()
+        try:
+            os.replace(self.path, self.path.with_name(self.path.name + ".old"))
+        except OSError:
+            pass
+        self.file = self.path.open("a", encoding="utf-8", errors="replace")
 
     def flush(self) -> None:
         """Nothing is kept back, so there's nothing to do."""
@@ -207,7 +224,7 @@ def install_version(places: Places, tag: str, _port: str, progress, _current: st
 
 def update(places: Places) -> int:
     """One visit of the updater: clear away what the last one left, then ask, check, and maybe update."""
-    clear_old(places)
+    clear_old(places, older_than=LEAVE_ALONE)
     return updater.run(env_file=places.env, state_file=places.program / "updater.json", newest=newest_release, steps=UPDATE_STEPS, guess=INSTALL_GUESS,
                        update=lambda *given: install_version(places, *given))
 

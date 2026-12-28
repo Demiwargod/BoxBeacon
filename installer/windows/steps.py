@@ -235,13 +235,19 @@ def start(windows, places: Places, folder: str, before: str, wait: float) -> Non
 
 
 # ------------------------------------------------------------------ 5: the end
-def clear_old(places: Places, *keep: str) -> None:
-    """Delete the versions that aren't used any more. One that's still running, such as the updater that started all this, waits until next time."""
+def clear_old(places: Places, *keep: str, older_than: float = 0) -> None:
+    """Delete the versions that aren't used any more. One that's still running, such as the updater that started all this, waits until next time.
+
+    With `older_than`, so does one that was put there less than that many
+    seconds ago: an installer may be about to start it.
+    """
     for folder in places.folders():
         if folder.name in (places.in_use(), *keep):
             continue
         going = folder.with_name(folder.name.removesuffix(".going").removesuffix(".coming") + ".going")
         try:
+            if older_than and time.time() - folder.stat().st_mtime < older_than:
+                continue
             if folder != going:
                 folder.rename(going)  # Windows refuses if anything in it is in use, so there's never half of one left
             shutil.rmtree(going)
