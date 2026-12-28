@@ -307,4 +307,5 @@ def every_device(password: str) -> list[dict]:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # or an arrow in a sentence stops the whole test
     main()
