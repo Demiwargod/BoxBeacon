@@ -9,6 +9,39 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.4] - 2026-12-29
+
+Smart plugs, lights and heating by the names you gave them, with whether they're on, and a
+plan of your building with everything in its room.
+
+### Added
+
+- **Names, and what's on.** Box Beacon reads the names of smart things and whether they're on,
+  what they're using, and when they were last switched. If you have Home Assistant connected, it
+  takes everything from there, rooms included. If you don't, it asks the things themselves:
+  Shelly and older Kasa plugs tell it straight away, a Philips Hue Bridge wants its button
+  pressed once, and Meross, Tapo and newer Kasa want you to sign in once. **IoT → Makes** has all
+  of them. It only looks: to switch something, use its maker's app.
+- **The Building page**: a plan of each floor, with your smart things, computers, switches,
+  cameras and printers in their rooms. A room with a light on is yellow. Press anything to see how
+  it has been, or a room to see what's in it.
+- **The plan makes itself**, from the rooms in Home Assistant or the Hue app, and from names like
+  "Kitchen radio". **Shape** is where you draw it the way it is: start from an oblong, an L, a T or a
+  U, drag the rooms about, or put a photo of your fire plan underneath and draw over it.
+- **Not placed yet** lists what Box Beacon couldn't put in a room, with its best guess where it has
+  one, such as the label on the port it's plugged into. What you say always wins.
+- **The wall screen can take turns with the building**: a minute of the usual picture, then a
+  minute of each floor. It's off until you switch it on, in **Settings → Wall screen**.
+- **Left on?** When something has been on for much longer than it ever is, like a fan heater after
+  everyone has gone, it turns amber.
+
+### Changed
+
+- **The IoT pages** list everything with whether it's on, which room it's in, what it's using now,
+  and a bar of the last 24 hours that's dark while it was on. **Spreadsheet** downloads the list.
+- A smart plug or light goes by the name it has in its app, everywhere in Box Beacon. You can
+  still rename it.
+
 ## [2.4.3] - 2026-12-28
 
 Box Beacon runs on a Windows PC, from one file you double-click, and the wall screen shows

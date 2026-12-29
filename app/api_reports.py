@@ -5,7 +5,7 @@ What it does:
     GET    /api/reports/week            last week in plain words, and what needs doing
     POST   /api/reports/week/send       {"to"}: email it to one person now
     GET    /api/reports/power           every power cut, and what came back
-    GET    /api/export/{what}           a list as a spreadsheet: devices, issues, events, updates, ports, internet,
+    GET    /api/export/{what}           a list as a spreadsheet: devices, smart, issues, events, updates, ports, internet,
                                         or readings (?device=...&label=...&span=...)
 
     Everyone signed in may look, and download what they can see anyway.

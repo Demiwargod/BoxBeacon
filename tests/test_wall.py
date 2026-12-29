@@ -83,7 +83,7 @@ def test_everything_the_wall_page_asks_for_is_there_and_nothing_else_is():
     with wall_client() as wall:
         page, style = wall.get("/wall/s3cret-part/").text, wall.get("/wall/s3cret-part/wall.css").text
         wanted = set(re.findall(r'(?:src|href)="([^"]+)"', page)) | set(re.findall(r'url\("([^"]+)"\)', style))
-        assert {"wall.js", "web.js", "front.js", "pictures.js", "circle.js", "front.css", "wall.css", "logo.svg", *(f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))} == wanted
+        assert {"wall.js", "web.js", "plan.js", "front.js", "pictures.js", "circle.js", "front.css", "plan.css", "wall.css", "logo.svg", *(f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))} == wanted
         for name in wanted:
             assert wall.get(f"/wall/s3cret-part/{name}").status_code == 200, name
             assert wall.get(f"/wall/wrong/{name}").status_code == 404, name

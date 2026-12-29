@@ -116,8 +116,8 @@ def make_server(places: Places):
     from app.main import app  # not before now: it reads those settings as it's loaded
 
     # Only this PC may say who a visitor really is, which a Cloudflare tunnel on it does. Pages that stay open, such as
-    # the wall screen, get five seconds to finish when Box Beacon stops.
-    return uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=int(os.environ["BOXBEACON_PORT"]), proxy_headers=True, forwarded_allow_ips="127.0.0.1",
+    # the wall screen, get five seconds to finish when Box Beacon stops. No page uses web sockets, so none can be opened.
+    return uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=int(os.environ["BOXBEACON_PORT"]), proxy_headers=True, forwarded_allow_ips="127.0.0.1", ws="none",
                                          access_log=False, use_colors=False, timeout_graceful_shutdown=5))
 
 

@@ -121,7 +121,7 @@ def test_a_name_that_looks_like_a_formula_is_only_text():
     assert data.startswith(b"\xef\xbb\xbf") and data.decode("utf-8-sig") == "Name\r\nCafé\r\n"
 
 
-@pytest.mark.parametrize("what", ["devices", "issues", "events", "updates", "ports", "internet", "readings?device=agent:printserver&label=CPU&span=day"])
+@pytest.mark.parametrize("what", ["devices", "smart", "issues", "events", "updates", "ports", "internet", "readings?device=agent:printserver&label=CPU&span=day"])
 def test_every_list_can_be_downloaded(client, auth, office, what):
     answer = client.get(f"/api/export/{what}", headers=auth)
     assert answer.status_code == 200 and answer.headers["content-type"].startswith("text/csv") and "attachment; filename=\"box-beacon-" in answer.headers["content-disposition"]

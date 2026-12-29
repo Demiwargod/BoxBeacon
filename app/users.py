@@ -55,9 +55,9 @@ EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$")
 # The dashboard's data that anyone signed in may read. Anything not listed here is for
 # admins only, so a new page is private until it is added on purpose.
 READABLE = ("/api/state", "/api/events", "/api/history/", "/api/issues", "/api/maintenance",
-            "/api/certificates", "/api/scan", "/api/cloud/", "/api/network/", "/api/containers", "/api/patches", "/api/internet", "/api/reports/", "/api/export/", "/api/v1/", "/api/too-old", "/api/reported/", "/api/me")
+            "/api/certificates", "/api/scan", "/api/cloud/", "/api/network/", "/api/containers", "/api/patches", "/api/internet", "/api/reports/", "/api/export/", "/api/v1/", "/api/too-old", "/api/reported/", "/api/building", "/api/me")
 # What a power user may also change.
-POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance", "/api/patches", "/api/arrivals", "/api/internet/test", "/api/too-old/", "/api/notes/")
+POWER_CHANGES = ("/api/issues", "/api/mutes", "/api/maintenance", "/api/patches", "/api/arrivals", "/api/internet/test", "/api/too-old/", "/api/notes/", "/api/building/places", "/api/building/names")
 
 
 def may(role: str, method: str, path: str) -> bool:

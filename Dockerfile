@@ -34,4 +34,5 @@ EXPOSE 8080 8443 8082 8444 8445
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# No page uses web sockets, so none can be opened. Only the Home Assistant reader does, and that calls out.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--ws", "none", "--proxy-headers", "--forwarded-allow-ips", "*"]

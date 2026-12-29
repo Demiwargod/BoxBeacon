@@ -83,6 +83,8 @@ class Network:
         the ports of its switches, and every machine with its containers."""
         self.store, self.settings, self.book, self.scan, self.wired_to = store, settings, book, scan, wired_to
         self.classified, self.neighbours, self.fronts, self.hosts = classified, neighbours, fronts, hosts
+        self.names_from_makers = dict  # {hardware address: what its owner calls it in its maker's app}. app/main.py puts the real one here
+        self._from_makers: dict[str, str] = {}
         self._kept: tuple[float, Joined, dict[str, Thing], dict[str, dict]] | None = None
 
     def changed(self) -> None:
@@ -92,6 +94,7 @@ class Network:
     # ------------------------------------------------------------------ everything on the network
     def gather(self, now: float) -> tuple[dict[str, Thing], dict[str, dict]]:
         """Everything there is, as app/joins.py wants it, and what the pages say about each: {id: {name, address, stage...}}."""
+        self._from_makers = self.names_from_makers()
         things: dict[str, Thing] = {}
         facts: dict[str, dict] = {INTERNET: {"name": "Internet", "stage": "ok", "type": "connection", "device": ""}}
         rows = [r for r in self.classified(now) if not r[0].id.endswith((":site", ":collector"))]
@@ -168,7 +171,7 @@ class Network:
 
         `names` is what others call it, best first. UniFi gives things without a name their hardware address, which isn't one.
         """
-        called = next(filter(None, (real_name(name, mac) for name in (*names, self.scan.names.get(address)))), "")
+        called = next(filter(None, (real_name(name, mac) for name in (self._from_makers.get(mac), *names, self.scan.names.get(address)))), "")
         one, known = f"mac:{mac}", about(called, mac, address, model=self.scan.models.get(address, ""))
         things[one] = Thing(one, known["name"], "device", {mac}, *self.wired_to.get(mac, ("", "")), known["maker"], watched=False)
         facts[one] = {"name": known["name"], "address": address, "stage": "ok" if on else "offline", "type": known["suggested"], "device": "", "mac": mac, "model": known["maker"],
@@ -288,6 +291,10 @@ class Network:
         if not join:
             return {"to": "", "to_name": "", "port": "", "how": "", "link": ""}
         return {"to": join.to, "to_name": facts.get(join.to, {}).get("name", ""), "port": join.port, "own_port": join.own_port, "how": join.how, "link": join.link}
+
+    def port_label(self, switch_id: str, port: str) -> str:
+        """What somebody called a port, on the switch itself."""
+        return next((p.name for p in self.book.ports(switch_id) if p.number == port), "")
 
     def on_ports(self, switch_id: str, joined: Joined, facts: dict) -> dict[str, dict]:
         """What's on each port of a switch: its name and address, or how many things are there."""

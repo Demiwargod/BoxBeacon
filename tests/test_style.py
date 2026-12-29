@@ -16,7 +16,7 @@ import pytest
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("pictures.js", "front.js", "web.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
+SCRIPTS = ("pictures.js", "front.js", "web.js", "plan.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "building.js", "shape.js", "smart.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "changes.js", "signin.js", "cloud.js")
 
 
 def read(name: str) -> str:
@@ -88,7 +88,7 @@ def test_the_typeface_comes_with_box_beacon_and_with_its_licence():
 
 def test_every_entry_in_the_menu_opens_a_page():
     pages = set(re.findall(r"^PAGES\.(\w+) = ", "\n".join(read(name) for name in SCRIPTS), re.M))
-    inside = dict(re.findall(r'"([a-z]+/[a-z]*)": "(\w+)"', re.search(r"const INSIDE = \{.*\}", read("app.js"))[0]))
+    inside = dict(re.findall(r'"([a-z]+/[a-z]*)": "(\w+)"', re.search(r"const INSIDE = \{.*?\};", read("app.js"), re.S)[0]))
     assert set(inside.values()) <= pages, "an address that leads to a page that isn't there"
     pages |= set(AREAS) | {address[:-1] for address in inside if address.endswith("/")}
     linked = {link.split("/")[0] for name in SCRIPTS for link in re.findall(r'href="#([a-z]+(?:/[a-z]+)?)"', read(name))}
@@ -251,3 +251,9 @@ def test_dates_are_written_in_a_way_windows_knows_too():
     code = [file for folder in ("app", "updater", "installer") for file in (STATIC.parent.parent / folder).rglob("*.py")]
     assert len(code) > 50
     assert [file.name for file in code if re.search(r"strftime\([^)]*%-[a-zA-Z]", file.read_text(encoding="utf-8"))] == []
+
+
+def test_a_floor_is_drawn_without_styles_of_its_own():
+    """The wall screen's safety rules throw them away, and everything would be in a heap in the corner."""
+    drawing = read("plan.js")
+    assert 'style="' not in drawing and "data-at=" in drawing and 'querySelectorAll("[data-at]")' in drawing

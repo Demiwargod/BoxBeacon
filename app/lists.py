@@ -2,9 +2,9 @@
 What goes in each spreadsheet: its headings, and a row for each thing.
 
 What it does:
-    Gathers the same facts the pages show, as plain rows: every device, issue,
-    event, waiting update, switch port, dropout and speed test, or one graph's
-    readings. Nothing here is worked out afresh, so a spreadsheet never says
+    Gathers the same facts the pages show, as plain rows: every device, smart
+    thing, issue, event, waiting update, switch port, dropout and speed test, or
+    one graph's readings. Nothing here is worked out afresh, so a spreadsheet never says
     anything different from the page it came from.
 
 What uses it: app/api_reports.py, which makes the files.
@@ -26,14 +26,14 @@ WHY = {"security": "Security update", "restart": "Restart waiting", "update": "U
 class Lists:
     """One function for each spreadsheet. Each gives (headings, rows)."""
 
-    def __init__(self, classified, issues, store, patches, network, internet, history, made_by, mac_of):
+    def __init__(self, classified, issues, store, patches, network, building, internet, history, made_by, mac_of):
         """`classified()` is every device with its type, `patches()` the Updates page, and the last two are from app/main.py."""
         self.classified, self.issues, self.store, self.patches = classified, issues, store, patches
-        self.network, self.internet, self.history, self.made_by, self.mac_of = network, internet, history, made_by, mac_of
+        self.network, self.building, self.internet, self.history, self.made_by, self.mac_of = network, building, internet, history, made_by, mac_of
 
     def all(self) -> dict:
         """Every list by the name in its address."""
-        return {"devices": self.devices, "issues": self.issue_list, "events": self.events, "updates": self.updates, "ports": self.ports, "internet": self.internet_list, "readings": self.readings}
+        return {"devices": self.devices, "smart": self.smart, "issues": self.issue_list, "events": self.events, "updates": self.updates, "ports": self.ports, "internet": self.internet_list, "readings": self.readings}
 
     def devices(self) -> tuple[list[str], list]:
         """Every device that's watched."""
@@ -44,6 +44,17 @@ class Lists:
             rows.append([device.name, AREAS[area][0], TYPES[kind.type][0], made["maker"], made["model"], address_of(device), self.mac_of(device), WORDS[stage], "" if stage == "ok" else device.summary, when(since),
                          place["to_name"], place["port"], when(device.last_seen)])
         return ["Name", "Heading", "Type", "Make", "Model", "Address", "MAC address", "Status", "Problem", "Since", "Connected to", "Port", "Last heard from"], rows
+
+    def smart(self) -> tuple[list[str], list]:
+        """Every smart thing, with the room it's in and what it's using."""
+        view = self.building.view()
+        rooms = {room["id"]: (floor["name"], room["name"]) for floor in view["floors"] for room in floor["rooms"]}
+        rows = []
+        for thing in view["things"]:
+            if thing["group"] == "smart":
+                state = "Not answering" if thing["stage"] in ("down", "offline") else "On" if thing["on"] else "Off" if thing["on"] is False else WORDS[thing["stage"]]
+                rows.append([thing["name"], thing["kind"], thing["maker"], thing["model"], *rooms.get(thing["at"], ("", "")), state, when(thing["since"]), thing.get("watts"), thing.get("today_wh"), thing["address"]])
+        return ["Name", "Type", "Make", "Model", "Floor", "Room", "State", "Since", "Using now, W", "Used today, Wh", "Address"], rows
 
     def issue_list(self) -> tuple[list[str], list]:
         """Every open issue, and those resolved in the last month."""

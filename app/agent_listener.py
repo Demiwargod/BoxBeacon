@@ -160,7 +160,7 @@ class AgentListener:
             return
         try:
             context = make_ssl_context(self.secure)
-            config = uvicorn.Config(self.app, http=CertificateProtocol, lifespan="off", log_level="warning",
+            config = uvicorn.Config(self.app, http=CertificateProtocol, ws="none", lifespan="off", log_level="warning",
                                     proxy_headers=False, server_header=False)
             config.load()
             loop = asyncio.get_running_loop()

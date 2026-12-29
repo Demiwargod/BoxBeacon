@@ -69,6 +69,16 @@ WORDS = {
     ("DELETE", "/api/switches/{switch_id}/ports/{name_id}"): "Took a name off a port",
     ("PUT", "/api/switch-finder/names"): "Changed the read-only name for switches",
     ("POST", "/api/switch-finder/ignore"): "Ignored a switch that was found, or brought it back",
+    ("PUT", "/api/building/places"): "Said where something is in the building",
+    ("PUT", "/api/building/names"): "Changed what something is called",
+    ("PUT", "/api/building/floors"): "Changed the plan of the building",
+    ("DELETE", "/api/building/floors"): "Went back to the plan made from names",
+    ("POST", "/api/building/rooms"): "Added a room to the plan of the building",
+    ("PUT", "/api/makes"): "Switched reading smart things on or off",
+    ("POST", "/api/makes/meross"): "Fetched the names of Meross things",
+    ("POST", "/api/makes/tplink"): "Signed in to read Tapo and Kasa things",
+    ("POST", "/api/makes/hue"): "Connected a Hue Bridge",
+    ("DELETE", "/api/makes/{key}"): "Forgot what was kept to read a make of smart thing",
     ("PUT", "/api/maintenance"): "Planned or changed downtime",
     ("DELETE", "/api/maintenance/{window_id}"): "Removed planned downtime",
     ("POST", "/api/mutes"): "Muted alerts",
@@ -80,6 +90,7 @@ WORDS = {
     ("PUT", "/api/handover"): "Changed the notes in the handover pack",
     ("PUT", "/api/wall"): "Switched the wall screen on or off",
     ("PUT", "/api/wall/name"): "Changed the wall screen's name",
+    ("PUT", "/api/wall/building"): "Changed whether the wall screen shows the building",
     ("PUT", "/api/wall/frames"): "Changed which pages can show the wall screen",
     ("POST", "/api/wall/new-address"): "Gave the wall screen a new address",
     ("PUT", "/api/signin/https"): "Changed the local HTTPS address",
@@ -107,7 +118,7 @@ WORDS = {
 # These look, test or report. They change nothing worth a line, or have a story of their own, like issues.
 QUIET = {("POST", path) for path in (
     "/api/updates/check", "/api/settings/alerts/channels/{ident}/test", "/api/settings/email/test", "/api/reports/week/send", "/api/cloud/check", "/api/certificates/check", "/api/scan/start",
-    "/api/internet/test", "/api/switch-finder/look", "/api/switch-finder/try", "/api/agents/check-code", "/api/agents/updates/again", "/api/issues/{issue_id}/{what}", "/api/reported", "/api/me/two-step/start")}
+    "/api/internet/test", "/api/switch-finder/look", "/api/switch-finder/try", "/api/agents/check-code", "/api/agents/updates/again", "/api/issues/{issue_id}/{what}", "/api/reported", "/api/me/two-step/start", "/api/building/shape", "/api/makes/look")}
 
 
 class ChangeLog:

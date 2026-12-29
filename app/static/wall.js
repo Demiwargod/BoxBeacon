@@ -10,11 +10,14 @@
   address is replaced, it says how to get the new address. Nothing can be
   pressed.
 
+  When it's been set to take turns with the building, the middle shows that for
+  a minute, then each floor for a minute, and round again.
+
   A screen stays on for months, so only what has changed is drawn again, and
   what's running along the bottom carries on from where it was.
   What uses it: app/static/wall.html.
-  What it needs: circle.js, pictures.js, front.js and web.js, loaded first, and
-  the "state" address next to the page (app/wall.py).
+  What it needs: circle.js, pictures.js, front.js, web.js and plan.js, loaded
+  first, and the "state" address next to the page (app/wall.py).
 */
 "use strict";
 
@@ -22,6 +25,7 @@ const MOST_ISSUES = 12;   // along the bottom, worst first. The circle shows eve
 const PACE = 4;           // how fast that runs: this many times the size of the page's writing, each second
 const TURN_EVERY = 6000;  // milliseconds between steps, on a screen that's set to show less movement
 const SLOT = 1800;        // seconds in each block of a 24-hour bar
+const TURN = 60000;       // milliseconds each picture is shown for, when it takes turns with the building
 const calm = matchMedia("(prefers-reduced-motion: reduce)"); // a screen that's set to show less movement
 
 let last = null; // the last answer from Box Beacon, kept on screen if it goes quiet
@@ -29,6 +33,7 @@ let lastHeard = 0; // when that answer arrived (seconds since 1970)
 let timer = null;
 let wallVersion = null; // the version this page came from
 let askedAgain = false; // whether the web was just asked for a second time, in its other shape
+let wasTall = false; // the shape the web's space was when it was last on the screen
 const drawn = {}; // what's in each part of the page now, so it's only drawn again when it's different
 
 const part = (id) => document.getElementById(id);
@@ -67,7 +72,10 @@ function days(rows, now) {
 }
 
 /** Whether the web's space is higher than it's wide, so it's laid out to suit. Until there's something on the page, that's a guess. */
-const isTall = () => (last ? part("web").clientHeight > part("web").clientWidth * .95 : window.innerWidth <= 500);
+function isTall() {
+  if (!part("wall").hidden) wasTall = last ? part("web").clientHeight > part("web").clientWidth * .95 : window.innerWidth <= 500; // while a floor is shown it has no size
+  return wasTall;
+}
 
 /** Redraw everything from the last answer. */
 function draw() {
@@ -84,6 +92,32 @@ function draw() {
   put("day", days(last.areas, last.generated));
   put("network", days(last.network, last.generated));
   drawTicker(last);
+  turn(); // last, because the line along the bottom takes some of its space
+}
+
+// ------------------------------------------------------------------ taking turns with the building
+/** Show the picture whose turn it is: the usual one, or a floor. It goes by the clock, so every screen turns at the same moment. */
+function turn() {
+  const floors = last?.building || [], now = Math.floor(Date.now() / TURN) % (floors.length + 1), floor = floors[now - 1];
+  part("wall").hidden = Boolean(floor);
+  part("floor").hidden = !floor;
+  if (floor) drawFloor(floor);
+}
+/** One floor, as big as there's space for. */
+function drawFloor(floor) {
+  const count = [plural(floor.count, "thing"), floor.on ? `${floor.on} on` : "", floor.attention ? `${floor.attention} need${floor.attention === 1 ? "s" : ""} attention` : ""];
+  const square = part("plan").clientWidth / spaceOf(floor)[2], small = square / parseFloat(getComputedStyle(document.documentElement).fontSize) < LEAST_SQUARE; // on a very small screen
+  part("floor-title").textContent = floor.name;
+  part("floor-about").textContent = count.filter(Boolean).join(", ");
+  put("floor-key", planKey(small));
+  put("plan", drawPlan(floor, { thingOf: (spot) => (spot.name ? spot : null), inside: (room) => floor.spots.filter((spot) => spot.name && spot.room === room.id), missing: (room) => room.more, small, square }));
+  settlePlan(part("floor"), true);
+}
+/** Turn at the end of every minute. */
+function keepTurning() {
+  if (!part("wall")) return; // it's been switched off
+  turn();
+  setTimeout(keepTurning, TURN - (Date.now() % TURN) + 20);
 }
 
 // ------------------------------------------------------------------ along the bottom
@@ -150,7 +184,7 @@ function measureAgain() {
 function gone() {
   clearTimeout(timer);
   clearInterval(turning);
-  for (const id of ["wall", "ticker", "banner"]) part(id).remove();
+  for (const id of ["wall", "floor", "ticker", "banner"]) part(id).remove();
   part("overall").className = "pill unknown";
   part("overall").innerHTML = `${mark("unknown")}Not connected`;
   part("updated").textContent = "Produced by Demi War Gods Software";
@@ -189,6 +223,7 @@ async function refresh() {
       ? `Can't reach Box Beacon. This is what it showed at ${clock(lastHeard)}. Check the Box Beacon machine is switched on and this screen is on your local network.`
       : "Can't reach Box Beacon. Check the Box Beacon machine is switched on and this screen is on your local network.";
     document.body.classList.add("stale");
+    turn(); // the note takes some space too
   }
   // Once everything is on the page, the web's space may turn out to be the other shape: ask for that one, but only once.
   timer = setTimeout(refresh, wrongShape ? 0 : (last?.refresh_seconds || 15) * 1000);
@@ -199,7 +234,8 @@ setInterval(tick, 5000);
 setInterval(() => document.body.classList.toggle("blink", !calm.matches && !document.body.classList.contains("blink")), 500);
 part("run").addEventListener("animationiteration", (ev) => { if (ev.target === part("run")) cameRound(); });
 let resizing = null;
-window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { measureAgain(); if (part("web")) refresh(); }, 200); });
+window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { measureAgain(); if (part("web")) { turn(); refresh(); } }, 200); });
 document.fonts.addEventListener("loadingdone", measureAgain);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();
+keepTurning();
