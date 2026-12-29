@@ -63,7 +63,7 @@ class PortListener:
         """The opening itself."""
         try:
             # Each visitor's own address must be used: never take one from a header.
-            config = uvicorn.Config(self.app, lifespan="off", log_level="warning", proxy_headers=False,
+            config = uvicorn.Config(self.app, ws="none", lifespan="off", log_level="warning", proxy_headers=False,
                                     server_header=False)
             config.load()
             loop = asyncio.get_running_loop()

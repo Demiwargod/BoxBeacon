@@ -1,0 +1,60 @@
+/*
+  Box Beacon - how a floor of the building looks.
+
+  What it does: walls, rooms with their lights on, and the round pictures for
+  what's in them: dark for on, white for off, a green ring for something that's
+  fine, amber and red for trouble. There's always a word as well as the colour.
+
+  Sizes on the plan follow the size of its writing, so the wall screen can make
+  the whole of a floor bigger by changing that one thing.
+  What uses it: app/static/index.html and app/static/wall.html, each after
+  front.css. plan.js draws the floors.
+  What it needs: the colours in front.css.
+*/
+.plan { position: relative; margin: 0 auto; font-size: 1rem; isolation: isolate; } /* what's on it is above its rooms, but not above anything else on the page */
+.p-room, .p-thing, .p-more { appearance: none; position: absolute; font: inherit; color: inherit; margin: 0; }
+/* The wall is drawn half inside the room and half outside, so where two rooms meet there's one wall and not two. */
+.p-room { border: 0; border-radius: 0; background: #f7f9fc; outline: .1875em solid #33415c; outline-offset: -.09375em; padding: .5em .6em; text-align: left; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: .125em; }
+.p-room.lit { background: #fff9e3; }
+.p-room > b { font-size: .8125em; font-weight: 600; line-height: 1.25; color: #46536a; }
+.p-room.picked { background: #eaf0fb; z-index: 1; outline-color: var(--link); }
+button.p-room:hover > b { color: var(--link); }
+
+/* The middle of its picture is the spot it's at, whatever is written under it. */
+.p-thing { border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.3; transform: translate(-50%, -1.25em); z-index: 2; }
+.p-thing > i { flex: none; width: 2.5em; height: 2.5em; margin-bottom: .1875em; }
+.p-thing > b { max-width: 100%; font-size: .8125em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-thing > span { max-width: 100%; font-size: .78125em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* With less space the name goes beside the picture. In a crowded room there are only the pictures. */
+.p-thing.p-beside { display: grid; grid-template: auto auto / 1.875em minmax(0, 1fr); column-gap: .5em; text-align: left; transform: translate(-50%, -50%); }
+.p-thing.p-beside > i { grid-row: 1 / 3; align-self: center; margin: 0; } .p-thing.p-beside > i, .p-thing.p-small > i { width: 1.875em; height: 1.875em; }
+.p-thing.p-small { transform: translate(-50%, -50%); } .p-thing.p-small > i { margin: 0; } .p-thing.p-small > b, .p-thing.p-small > span { display: none; }
+.p-thing.p-beside svg, .p-thing.p-small svg { width: 1em; height: 1em; }
+.p-more { border: 0; background: none; padding: .25em; transform: translate(-50%, -50%); font-size: .8125em; font-weight: 600; color: var(--muted); z-index: 2; }
+button.p-more:hover { color: var(--link); }
+.p-thing.dim { opacity: .16; }
+
+/* The round picture, on the plan and in lists. */
+.p-thing > i, .p-icon { border-radius: 50%; border: .125rem solid; display: grid; place-items: center; background: #fff; font-style: normal; }
+.p-thing svg { width: 1.25em; height: 1.25em; }
+.p-thing.on > i, .p-icon.on { background: #14202f; border-color: #14202f; color: #fff; }
+.p-thing.off > i, .p-icon.off { border-color: #97a4b6; color: var(--muted); }
+.p-thing.ok > i, .p-icon.ok { border-color: var(--ok); color: var(--ok); }
+.p-thing.away > i, .p-icon.away { border-color: #b8c2cf; border-style: dashed; color: #8592a5; }
+.p-thing.warn > i, .p-icon.warn { background: var(--warn); border-color: var(--warn); color: #14202f; }
+.p-thing.down > i, .p-icon.down { background: var(--crit); border-color: var(--crit); color: #fff; }
+.p-thing.purple > i, .p-icon.purple { background: var(--purple); border-color: var(--purple); color: #fff; }
+.p-thing.guess > i, .p-dot.guess { border: .125rem dashed var(--link); color: var(--link); }
+.p-thing.on > span { color: var(--text); } .p-thing.ok > span { color: #1d6439; }
+.p-thing.warn > span { color: #7a5300; font-weight: 600; } .p-thing.down > span { color: #a82722; font-weight: 600; } .p-thing.purple > span { color: #5230b0; font-weight: 600; }
+.p-thing.picked > i { box-shadow: 0 0 0 .1875rem #fff, 0 0 0 .375rem var(--link); }
+
+/* The same colours as small dots, for a phone and for what the colours mean. */
+.p-dot { display: inline-block; flex: none; width: .75rem; height: .75rem; border-radius: 50%; border: .125rem solid; background: #fff; }
+.p-dot.on { background: #14202f; border-color: #14202f; } .p-dot.off { border-color: #97a4b6; } .p-dot.ok { border-color: var(--ok); } .p-dot.away { border-color: #b8c2cf; border-style: dashed; }
+.p-dot.warn { background: var(--warn); border-color: var(--warn); } .p-dot.down { background: var(--crit); border-color: var(--crit); } .p-dot.purple { background: var(--purple); border-color: var(--purple); }
+.p-dots { display: flex; flex-wrap: wrap; align-items: center; gap: .1875rem; font-size: .75rem; line-height: 1; color: var(--muted); }
+.p-lit { display: inline-block; width: .8125rem; height: .8125rem; border-radius: .1875rem; background: #fdf0c0; border: .0625rem solid #dcc987; }
+.p-key { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .75rem; color: var(--muted); font-size: .8125rem; } .p-key span { display: inline-flex; align-items: center; gap: .4375rem; }
+.plan.small .p-room.low { flex-direction: row; justify-content: flex-start; align-items: center; gap: .5rem; } .plan.small .p-room.low > b { white-space: nowrap; }
+.plan.small .p-room { padding: .25rem .3125rem; outline-width: .125rem; outline-offset: -.0625rem; } .plan.small .p-room > b { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-size: .75em; line-height: 1.1; -webkit-hyphens: auto; hyphens: auto; overflow-wrap: anywhere; }

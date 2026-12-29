@@ -4,12 +4,13 @@
 
   What it does: holds the page's skeleton: a bar along the top, the circle on
   the left and the network on the right, each with its last 24 hours under it,
-  and the current issues running along the bottom. wall.js fills it in and
-  refreshes it every few seconds. View only: nothing on it can be pressed or
-  changed.
+  and the current issues running along the bottom. The middle can take turns
+  with the plan of the building, if that's been switched on. wall.js fills it
+  in and refreshes it every few seconds. View only: nothing on it can be
+  pressed or changed.
   What uses it: app/wall.py serves it on the wall port, at the secret address.
-  What it needs: circle.js, pictures.js, front.js, web.js, wall.js, front.css
-  and wall.css, served next to it.
+  What it needs: circle.js, pictures.js, front.js, web.js, plan.js, wall.js,
+  front.css, plan.css and wall.css, served next to it.
 -->
 <html lang="en">
 <head>
@@ -21,6 +22,7 @@
   <title>Box Beacon wall screen</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="front.css">
+  <link rel="stylesheet" href="plan.css">
   <link rel="stylesheet" href="wall.css">
 </head>
 <body>
@@ -44,6 +46,10 @@
     </section>
     <section class="w-days" aria-labelledby="network-title"><h2 id="network-title">Network, last 24 hours</h2><div id="network"></div></section>
   </main>
+  <section id="floor" class="w-floor" aria-labelledby="floor-title" hidden>
+    <div class="w-title"><h2 id="floor-title">Building</h2><span id="floor-about"></span><span id="floor-key" class="p-key"></span></div>
+    <div id="plan" class="w-plan"></div>
+  </section>
   <footer id="ticker" class="w-ticker" hidden>
     <div id="number" class="w-number"></div>
     <div class="w-feed"><div id="run" class="w-run"></div></div>
@@ -52,6 +58,7 @@
   <script src="pictures.js"></script>
   <script src="front.js"></script>
   <script src="web.js"></script>
+  <script src="plan.js"></script>
   <script src="wall.js"></script>
 </body>
 </html>

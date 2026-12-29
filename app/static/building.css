@@ -1,0 +1,88 @@
+/*
+  Box Beacon dashboard - the look of the Building and IoT pages.
+
+  What it does: the plan with what was picked beside it, the sheet of squares a
+  plan is drawn on, the list of what isn't placed yet, and the lines for each
+  make of smart things. On a phone everything is one under another.
+  What uses it: app/static/index.html.
+  What it needs: front.css, style.css and plan.css, loaded before it.
+*/
+/* A plan or a list, and a narrow column beside it. */
+.b-both { display: flex; gap: 16px; align-items: flex-start; }
+.b-both > :first-child { flex: 1; min-width: 0; }
+.b-both > aside { flex: 0 0 304px; min-width: 0; }
+.b-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+aside.b-stack > .note { padding: 0 4px; } .b-stack .b-stack { gap: 12px; }
+.b-side { position: sticky; top: 16px; }
+.b-both.b-ask-plan > :first-child { flex: 0 1 392px; position: static; } .b-both.b-ask-plan > .b-plan { flex: 1; min-width: 0; position: sticky; top: 16px; }
+
+.b-plan > .bar-row { border-bottom: 1px solid var(--hair); min-height: 59px; }
+.b-sheet { padding: 18px; overflow-x: auto; }
+.b-under { padding: 0 18px 14px; }
+.b-plan.moving > .bar-row { background: var(--pick); } .b-plan.moving .plan, .b-plan.moving .plan button { cursor: crosshair; } .b-plan.moving .p-thing { pointer-events: none; opacity: .4; }
+.b-move select { width: auto; max-width: 240px; min-height: 34px; padding: 4px 10px; }
+
+/* ---------- one thing */
+.b-thing { padding: 18px 16px 16px; display: flex; flex-direction: column; gap: 14px; } .b-window .b-thing { padding: 0; }
+.p-icon { flex: none; width: 34px; height: 34px; } .b-name { display: flex; align-items: center; gap: 12px; } .b-name .p-icon { width: 40px; height: 40px; }
+.b-name > div { min-width: 0; } .b-name h2 { font-size: 17px; padding: 0; overflow-wrap: anywhere; } .b-name .s { font-size: 13px; }
+.b-state { margin: 0; font-size: 25px; font-weight: 600; line-height: 1.2; } .b-state + .s { margin: 3px 0 0; font-size: 13.5px; }
+.b-state.warn { color: #7a5300; } .b-state.down { color: #a82722; } .b-state.purple { color: #5230b0; } .b-state.ok { color: #1d6439; } .b-state.away, .b-state.off { color: var(--muted); }
+.b-ends { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+.b-thing .day svg { height: 14px; } .b-thing dl.facts { padding: 0; } .b-thing dl.facts > div:first-child { border-top: 0; } .b-thing dl.facts > div { padding: 7px 0; }
+.b-thing .buttons .btn { flex: 1; }
+.b-close { justify-content: flex-end; border-top: 1px solid var(--hair); padding-top: 14px; }
+.b-own { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 2px 16px 14px; } .b-day { flex: 1 1 240px; }
+
+/* A line for each thing, beside the plan. */
+.b-line { appearance: none; border: 0; border-top: 1px solid var(--hair); background: none; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 16px; text-align: left; }
+button.b-line:hover { background: var(--sub); } .b-line b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.b-says { font-size: 13px; font-weight: 600; color: var(--muted); text-align: right; } .b-says.on { color: var(--text); } .b-says.ok { color: #1d6439; } .b-says.warn { color: #7a5300; } .b-says.down { color: #a82722; } .b-says.purple { color: #5230b0; }
+.b-line:focus-visible { outline-offset: -2px; }
+
+/* ---------- not placed yet */
+.b-ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 12px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--hair); }
+.b-ask > div:first-child { grid-column: 1 / 3; } .b-ask > div { min-width: 0; overflow-wrap: anywhere; } .b-ask b { font-weight: 600; } .b-ask .pick { width: auto; min-height: 34px; padding: 4px 10px; max-width: 200px; }
+.b-ask-plan .b-ask.two { grid-template-columns: auto minmax(0, 1fr); } .b-ask-plan .b-ask .buttons { flex-wrap: nowrap; } .b-ask-plan .b-ask.two .buttons { grid-column: 1 / 3; } .b-ask-plan .b-ask:not(.two) .pick { width: 148px; flex: none; } .b-ask-plan .b-ask .btn, .b-ask-plan .b-ask .pick { flex: 1 1 0; min-width: 0; max-width: none; } .b-ask-plan .b-ask .btn { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; display: block; }
+.b-note { padding: 0 16px 14px; } p.hint.b-note { margin: 0 16px 14px; padding: 10px 12px; }
+
+/* ---------- drawing the plan */
+.btn.dashed { border-style: dashed; } label.btn { position: relative; cursor: pointer; } label.btn:focus-within { outline: 2px solid var(--gold); outline-offset: 2px; }
+.s-space { padding: 18px; }
+/* A square's worth of lines, repeated: how big a square is comes from the page, because the sheet can be any width. */
+.s-sheet { position: relative; background: #fff linear-gradient(to right, #e7edf4 1px, transparent 1px); outline: 1px solid #d5dde7; touch-action: pan-y; }
+.s-sheet::before { content: ""; position: absolute; inset: 0; background: inherit; background-image: linear-gradient(to bottom, #e7edf4 1px, transparent 1px); background-color: transparent; }
+.s-sheet img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: .42; pointer-events: none; }
+.s-room { appearance: none; position: absolute; margin: 0; border: 0; border-radius: 0; background: rgba(247, 249, 252, .72); outline: 3px solid #33415c; outline-offset: -1.5px; padding: 7px 10px; text-align: left; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; cursor: move; touch-action: none; user-select: none; }
+.s-sheet:has(img) .s-room:not(.picked) { background: rgba(247, 249, 252, .3); }
+.s-room b { font-size: 13px; font-weight: 600; line-height: 1.25; } .s-room span { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.s-room.picked { background: rgba(214, 226, 250, .82); outline-color: var(--link); z-index: 2; }
+.s-room:focus-visible { outline: 3px solid var(--link); outline-offset: -1.5px; border-radius: 0; box-shadow: 0 0 0 4px var(--gold); }
+.s-grip { position: absolute; z-index: 3; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--link); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(20, 32, 47, .35); cursor: nwse-resize; touch-action: none; }
+.s-grip::after { content: ""; position: absolute; inset: -12px; } /* a finger needs more to hold than a mouse does */
+
+/* ---------- the list of smart things */
+.hint button.text { color: inherit; font-weight: 600; text-decoration: underline; min-height: 0; }
+.smart-table .c-what { white-space: nowrap; } .smart-table .c-day { width: 26%; }
+@media (min-width: 761px) and (max-width: 1000px) { .smart-table :is(th, td):nth-child(4), .smart-table :is(th, td):nth-child(5) { display: none; } .smart-table .c-name { white-space: normal; } .smart-table :is(th, td) { padding-left: 10px; padding-right: 10px; } } /* what's left is what fits. The rest is one press away */
+.pill.is-on { background: var(--text); color: #fff; } .pill.is-off { background: #edf1f6; color: #46536a; }
+
+/* ---------- the makes */
+.m-home { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; background: var(--navy); color: #fff; border-radius: 8px; padding: 14px 18px; } .m-home p { margin: 0; flex: 1 1 340px; line-height: 1.55; } .m-home b { font-weight: 600; }
+.m-title { justify-content: flex-start; background: var(--sub); border-bottom: 1px solid var(--hair); border-radius: 8px 8px 0 0; }
+.m-row { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: 8px 18px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--hair); } .m-title + .m-row { border-top: 0; }
+.m-row p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); } .m-name b { font-size: 15px; font-weight: 600; } .m-does { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.m-wait { font-size: 13px; font-weight: 600; color: #7a5300; }
+.m-form { margin: 0 16px 16px; padding: 16px; border-radius: 8px; background: var(--page); } .m-form .pair > :last-child:nth-child(3) { flex: 0 1 190px; }
+.m-locked { list-style: none; margin: 0 16px 16px; padding: 10px 14px; border-radius: 8px; background: #fdf3d9; color: #7a5300; font-size: 13px; line-height: 1.5; } .m-locked li + li { margin-top: 6px; } .m-locked b { color: var(--text); font-weight: 600; }
+
+@media (max-width: 1240px) {
+  .b-both { flex-direction: column; } .b-both > aside, .b-both > :first-child, .b-both.b-ask-plan > * { flex: none; width: 100%; } .b-side, .b-both.b-ask-plan > .b-plan { position: static; }
+}
+@media (max-width: 760px) {
+  .b-plan > .bar-row { min-height: 0; } .b-sheet { padding: 10px; } .b-under { padding: 0 12px 12px; } .s-space { padding: 8px; }
+  .b-ask { grid-template-columns: auto minmax(0, 1fr); } .b-ask .buttons { grid-column: 1 / 3; } .b-ask .buttons > * { flex: 1 1 auto; max-width: none; min-height: 40px; }
+  .m-row { grid-template-columns: minmax(0, 1fr) auto; } .m-row p { grid-column: 1 / -1; grid-row: 2; } .m-does { max-width: 210px; }
+  .s-room { padding: 3px 5px; } .s-room b { font-size: 11.5px; line-height: 1.15; } .s-room span { display: none; }
+  .p-key { gap: 5px 12px; } .smart-table .c-day { width: auto; } .smart-table .c-what .s { display: inline; margin-left: 6px; }
+}

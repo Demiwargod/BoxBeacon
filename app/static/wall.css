@@ -10,8 +10,8 @@
   room: a screen 1080 high shows everything about a third larger than the
   dashboard does.
   What uses it: app/static/wall.html.
-  What it needs: front.css, loaded before it, and the Chakra Petch files, which
-  app/wall.py serves next to it.
+  What it needs: front.css and plan.css, loaded before it, and the Chakra Petch
+  files, which app/wall.py serves next to it.
 */
 @font-face { font-family: "Chakra Petch"; src: url("chakra-petch-400.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 104%; }
 @font-face { font-family: "Chakra Petch"; src: url("chakra-petch-500.woff2") format("woff2"); font-weight: 500; font-display: swap; size-adjust: 104%; }
@@ -26,8 +26,8 @@ html, body { margin: 0; height: 100%; background: var(--page); color: var(--text
 body { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; cursor: none; font-size: .875rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
 
 /* Each has its own row, or the two halves would move up into the note's while that's hidden. */
-.w-head { grid-row: 1; } .w-banner { grid-row: 2; } .w-main { grid-row: 3; } .w-ticker { grid-row: 4; }
-.stale .w-main, .stale .w-ticker { opacity: .55; }
+.w-head { grid-row: 1; } .w-banner { grid-row: 2; } .w-main, .w-floor { grid-row: 3; } .w-ticker { grid-row: 4; }
+.stale .w-main, .stale .w-floor, .stale .w-ticker { opacity: .55; }
 
 /* The bar has the same purple as the dashboard's menu. */
 .w-head { display: flex; align-items: center; gap: .85rem; padding: .55rem 1.5rem; color: #fff; background: linear-gradient(to bottom right, var(--menu-dark), var(--menu-light)); }
@@ -44,7 +44,7 @@ body { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1
 .w-top { display: flex; flex-direction: column; border-bottom: 0; border-radius: .55rem .55rem 0 0; }
 .w-days { border-top: 0; border-radius: 0 0 .55rem .55rem; }
 .w-title { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding-top: .6rem; color: var(--muted); }
-.w-main h2 { margin: 0; font-size: 1.1rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+.w-main h2, .w-floor h2 { margin: 0; font-size: 1.1rem; font-weight: 600; color: var(--text); white-space: nowrap; }
 .w-days h2 { padding: .5rem 0 .3rem; border-top: 1px solid var(--hair); font-size: 1rem; }
 .w-key { display: flex; gap: 1rem; } .w-key span { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; } .w-key svg { width: 1.6rem; height: auto; }
 
@@ -58,7 +58,7 @@ body { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1
 /* Movement that's easy on a small computer, as this is on all day. wall.js dims what's down twice a second, everything together, instead of an animation:
    while one of those runs, a browser draws everything 60 times a second. The rings open in ten steps for the same reason. */
 .flash, .pill.flash { animation: none; }
-.blink .w-main .flash { opacity: .4; } .blink .pill.flash { background: #f3bcb9; }
+.blink .w-main .flash, .blink .w-floor .flash { opacity: .4; } .blink .pill.flash { background: #f3bcb9; }
 .w-main .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.6s steps(10) infinite; }
 
 .w-counts { flex: none; display: grid; grid-template-columns: .75rem minmax(2.1rem, auto) auto; gap: .4rem .5rem; align-items: center; color: var(--muted); font-size: .95rem; } .w-counts div { display: contents; }
@@ -70,6 +70,11 @@ body { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1
 /* Four quarters of the day, each time where it falls on the bars above. */
 .w-times { grid-column: 2; display: grid; grid-template-columns: repeat(4, 1fr); position: relative; font-size: .78rem; color: var(--muted); white-space: nowrap; }
 .w-times span:last-child { position: absolute; right: 0; }
+
+/* ---------- a floor of the building, when it takes turns with that */
+.w-floor { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: .95rem 1.5rem; padding: 0 1.15rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: .55rem; }
+.w-floor .w-title { justify-content: flex-start; padding-bottom: .7rem; } .w-floor h2 { font-size: 1.35rem; } .w-floor .w-title > span { font-size: 1rem; } .w-floor .p-key { margin-left: auto; }
+.w-plan { flex: 1 1 0; min-height: 0; display: grid; place-items: center; } .w-plan .plan { margin: 0; }
 
 /* ---------- current issues, along the bottom */
 .w-ticker { display: flex; align-items: stretch; height: 4.55rem; background: var(--navy); color: #fff; }
@@ -98,6 +103,7 @@ body { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1
   body { overflow: auto; cursor: auto; height: auto; min-height: 100vh; }
   .w-main { grid-template: minmax(17rem, 1fr) auto minmax(17rem, 1fr) auto / minmax(0, 1fr); grid-auto-flow: row; padding: .8rem; }
   .w-network { margin-top: .8rem; }
+  .w-floor { margin: .8rem; } .w-floor .w-title { flex-wrap: wrap; gap: .2rem 1rem; } .w-plan { min-height: 62vw; place-items: start center; }
   .w-ticker { position: sticky; bottom: 0; }
 }
 @media (max-width: 760px) {

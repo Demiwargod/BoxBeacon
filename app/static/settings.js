@@ -957,12 +957,20 @@ async function loadWall() {
   }
 }
 
+/** The switch that lets it take turns with the plan of the building. */
+function wallBuildingPart() {
+  const words = !wall.floors ? 'The screen shows its usual picture for a minute, then each floor for a minute. There\'s nothing on the plan yet: see <a href="#building">Building</a>.'
+    : `The screen shows its usual picture for a minute, then ${wall.floors === 1 ? "the plan" : `each of the ${wall.floors} floors`} for a minute, and round again. It shows what things are called and what's on to anyone who can see the screen.`;
+  return `<div class="with-switch"><button type="button" class="switch" role="switch" id="wall-building" aria-checked="${wall.building}" aria-label="Take turns with the building"><i></i></button>
+    <div><b>Take turns with the building</b><p class="note">${words}</p></div></div>`;
+}
+
 /** Off: what it is and a button to switch it on. On: its address, the screens using it, and how to cut them off. */
 function drawWall(message) {
   const section = document.getElementById("settings-wall");
   if (!section || !wall) return;
   const safety = `<ul class="note wall-safe">
-      <li>No login is needed to look at it, so it only shows <strong>names, colours and what's joined to what</strong>: no addresses, no details, nothing to press or change.</li>
+      <li>No login is needed to look at it, so it only shows <strong>names, colours${wall.building ? ", what's on" : ""} and what's joined to what</strong>: no addresses, no details, nothing to press or change.</li>
       <li>It only opens on screens connected to your <strong>local network</strong>. Anything from the internet or through Cloudflare is refused.</li>
       <li>It has its own port, ${esc(wall.port)}. <strong>Never point a Cloudflare tunnel or a router port-forward at it.</strong></li>
     </ul>`;
@@ -992,6 +1000,7 @@ function drawWall(message) {
       ${yours ? secureBox + plainBox : plainBox + secureBox}
       <p class="note">${local || yours ? "Tap the box to select it." : `You opened this dashboard from outside your network, so use your Box Beacon's address on your local network in place of <code>BOX-BEACON-ADDRESS</code> (for example 192.168.1.10).`}
         Keep the address to yourself: anyone on your network who has it can look.</p>
+      ${wallBuildingPart()}
       ${wallNamePart()}
       <b class="wall-sub">Screens seen in the last day</b>${screens}
       ${wallFramesPart()}
@@ -1291,6 +1300,7 @@ document.getElementById("main").addEventListener("click", (ev) => {
   if (ev.target.classList?.contains("copy")) ev.target.select();
   const wallPressed = ev.target.closest("[data-wall]");
   if (wallPressed) wallButton(wallPressed);
+  if (ev.target.closest("#wall-building")) tryTo("PUT", "/api/wall/building", { on: !wall.building }, wall.building ? "It stays on the usual picture" : "It takes turns with the building").then((answer) => { if (answer) { wall = answer; drawWall(); document.getElementById("wall-building")?.focus(); } });
   const framesSave = ev.target.closest("[data-wall-frames]");
   if (framesSave) saveWallFrames();
   const frameAdd = ev.target.closest("[data-wall-frame-add]");

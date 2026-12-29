@@ -14,8 +14,9 @@ What it does:
          that arrived through Cloudflare, even from inside.
       4. Its address has a long secret part, which can be replaced in
          Settings to cut off every screen at once.
-      5. It shows names, types, colours, times and how things are joined up
-         only: no addresses, no details, no settings and nothing to press.
+      5. It shows names, types, colours, times, how things are joined up and,
+         if that's switched on, which room they're in and whether they're on:
+         no addresses, no details, no settings and nothing to press.
       6. Other pages can't show it inside themselves, except the ones named
          in Settings → Wall screen (for example a Home Assistant dashboard).
 
@@ -33,7 +34,8 @@ What it does:
                                     the page's own files, and its typeface: see FILES
 
 What uses it: app/main.py starts and stops it, and gives it what to show.
-What it needs: app/port_listener.py to open its port, and app/wall_web.py for the network's half of the screen.
+What it needs: app/port_listener.py to open its port, app/wall_web.py for the network's half of the screen, and
+app/building.py for the floors.
 """
 
 from __future__ import annotations
@@ -56,8 +58,8 @@ from .wall_web import PROBLEMS, network_day
 STATIC = Path(__file__).parent / "static"
 # The only files this port ever serves: the name asked for, where it is, and what kind of file it is.
 FILES = {
-    **{name: (name, "text/javascript") for name in ("circle.js", "pictures.js", "front.js", "web.js", "wall.js")},
-    **{name: (name, "text/css") for name in ("front.css", "wall.css")},
+    **{name: (name, "text/javascript") for name in ("circle.js", "pictures.js", "front.js", "web.js", "plan.js", "wall.js")},
+    **{name: (name, "text/css") for name in ("front.css", "plan.css", "wall.css")},
     "logo.svg": ("logo.svg", "image/svg+xml"),
     **{name: (f"fonts/{name}", "font/woff2") for name in (f"chakra-petch-{weight}.woff2" for weight in (400, 500, 600, 700))},
 }
@@ -182,13 +184,14 @@ def short_key(device_id: str) -> str:
     return hashlib.sha256(device_id.encode()).hexdigest()[:12]
 
 
-def wall_view(state: dict, events: list[dict] = (), web: dict | None = None) -> dict:
+def wall_view(state: dict, events: list[dict] = (), web: dict | None = None, building: list[dict] = ()) -> dict:
     """What the wall screen may show, taken from the dashboard's state and its latest changes.
 
     Only the fields listed here are copied, so anything added to the dashboard
     later stays off the wall unless it is added here on purpose. A change is
-    when, what and which colour: never what was wrong. `web` is the network,
-    already cut down in the same way by app/wall_web.py.
+    when, what and which colour: never what was wrong. `web` is the network and
+    `building` the floors it takes turns with, already cut down in the same way
+    by app/wall_web.py and app/building.py.
     """
     devices = [
         {"key": d.get("key") or short_key(d["id"]), "name": d["name"], "short": d["short"], "type": d["type"], "type_label": d["type_label"],
@@ -202,7 +205,7 @@ def wall_view(state: dict, events: list[dict] = (), web: dict | None = None) -> 
     ]
     return {"title": state["title"], "version": state["version"], "generated": state["generated"],
             "refresh_seconds": state["refresh_seconds"], "timing": state["timing"], "stages": state["stages"],
-            "areas": areas, "devices": devices, "web": web, "network": network_day(state["devices"], len(areas)),
+            "areas": areas, "devices": devices, "web": web, "building": list(building), "network": network_day(state["devices"], len(areas)),
             "changes": [{"ts": e["ts"], "name": e["device_name"], "stage": e["new_status"]} for e in events[:CHANGES_SHOWN]]}
 
 

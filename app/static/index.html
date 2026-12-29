@@ -4,16 +4,16 @@
 
   What it does: holds the menu down the side, the space for the open page, and
   one window for forms. pictures.js has the line pictures, web.js the web behind
-  the Map, front.js draws the front page, app.js the menu and the
+  the Map, plan.js a floor of the building, front.js draws the front page, app.js the menu and the
   everyday pages, events.js the box that explains an event, connected.js what's
   connected to a device and the containers on it, pages.js the pages for dealing with problems, new-devices.js the New
-  devices page, network.js the Switches and Map pages, patches.js the Updates
+  devices page, building.js, shape.js and smart.js the Building and IoT pages, network.js the Switches and Map pages, patches.js the Updates
   page, too-old.js the page beside it, reports.js, office.js and labels.js the
   Reports, report.js what a sticker opens, settings.js the Settings pages, signin.js the window for how you sign
   in yourself, and cloud.js the Cloud pages.
   What uses it: the web server sends it for "/" (app/main.py).
-  What it needs: /static/front.css, /static/style.css, /static/network.css,
-  /static/logo.svg, and the scripts at the end, in this order.
+  What it needs: the .css files, /static/logo.svg, and the scripts at the end,
+  in this order.
 -->
 <html lang="en">
 <head>
@@ -31,6 +31,8 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/network.css">
   <link rel="stylesheet" href="/static/reports.css">
+  <link rel="stylesheet" href="/static/plan.css">
+  <link rel="stylesheet" href="/static/building.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to the page</a>
@@ -52,12 +54,16 @@
   <script src="/static/pictures.js"></script>
   <script src="/static/front.js"></script>
   <script src="/static/web.js"></script>
+  <script src="/static/plan.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/events.js"></script>
   <script src="/static/connected.js"></script>
   <script src="/static/pages.js"></script>
   <script src="/static/reports.js"></script>
   <script src="/static/new-devices.js"></script>
+  <script src="/static/building.js"></script>
+  <script src="/static/shape.js"></script>
+  <script src="/static/smart.js"></script>
   <script src="/static/network.js"></script>
   <script src="/static/patches.js"></script>
   <script src="/static/too-old.js"></script>

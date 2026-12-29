@@ -9,8 +9,9 @@ What it does:
     (the local HTTPS address and Microsoft Entra), how much history to keep,
     alerts by email, phone and chat, maintenance windows, websites whose certificates are checked,
     the network scan, things watched by a simple check, switches and what's
-    plugged into what, updates to leave out, and the Azure and AWS
-    accounts whose storage and costs are read. Anything set up
+    plugged into what, updates to leave out, the Azure and AWS
+    accounts whose storage and costs are read, what the makers of smart things
+    need, and the plan of the building. Anything set up
     here takes the place of the same kind of entry in config.yaml. Also what
     the updater last reported, and the "check now" / "update now" requests
     waiting for it. Everything is saved to settings.json in the data folder,
@@ -69,7 +70,8 @@ DEFAULTS = {
     "device_types": {"assign": {}, "rules": [], "short": {}, "model": {}, "looked_again": False},
     # Settings → Wall screen: off until switched on; the secret part of its address (see app/wall.py). "name" is what screens
     # call it, if a person typed one, and "seen_as" the name that was noticed. "https" has a "seen_as" for the dashboard.
-    "wall": {"enabled": False, "secret": "", "frame_from": [], "name": "", "seen_as": ""},
+    # "building" is whether it takes turns with the plan of the building.
+    "wall": {"enabled": False, "secret": "", "frame_from": [], "name": "", "seen_as": "", "building": False},
     # Settings → Sign-in on site: the local HTTPS address (app/local_tls.py) and Microsoft Entra (app/entra.py).
     # "own" is true once somebody's own certificate has been used (app/own_certificate.py): from then on it's the only one.
     "https": {"enabled": False, "addresses": [], "own": False, "seen_as": ""},
@@ -103,6 +105,11 @@ DEFAULTS = {
     # The Internet page (app/internet.py). The speeds are what the provider promised, in Mb/s, or None.
     "internet": {"on": True, "tests_a_day": 0, "provider": "", "promised_down": None, "promised_up": None},
     "cloud": {"connections": []},  # Settings → Cloud: Azure and AWS, read by app/cloud.py
+    # IoT → Makes (app/smart_things.py): whether to read smart things, names a person has given them, and what each make needs:
+    # Meross's key with the names from the account, a key for each Hue Bridge, and the two mixtures made from a TP-Link sign-in.
+    "smart": {"on": True, "names": {}, "meross": {}, "hue": {}, "tplink": {}},
+    # The plan of the building (app/building.py). Empty until somebody draws it or says where something is.
+    "building": {"floors": [], "places": {}},
 }
 MAX_CHECKS = 500
 MAX_SWITCHES = 100
@@ -459,6 +466,11 @@ class Settings:
         self.values["wall"]["frame_from"] = tidy
         self.save()
         return tidy
+
+    def set_wall_building(self, on: bool) -> None:
+        """Let the wall screen take turns with the plan of the building, or not."""
+        self.values["wall"]["building"] = bool(on)
+        self.save()
 
     def set_wall_name(self, name) -> None:
         """Save the name screens use for the wall screen, or "" to go by the one they're seen using."""
@@ -858,6 +870,35 @@ class Settings:
         if gone:
             self.save()
         return gone
+
+    def rename_checks(self, by_maker: dict[str, str], chosen: dict[str, str]) -> list[str]:
+        """Call things by the name in their maker's app, both {hardware address: name}. Returns the new names.
+
+        A name somebody typed is kept. One Box Beacon made up ends in the last part of the hardware address, "Meross smart
+        plug 1f:61", so those are changed. `chosen` are names given on the plan of the building, which count for anything.
+        """
+        checks, changed = self.values["watch"]["checks"], []
+        for check in checks:
+            mac = check.get("mac", "")
+            name = chosen.get(mac) or (by_maker.get(mac, "") if mac and check["name"].endswith(mac[-5:]) else "")
+            taken = {other["name"].casefold() for other in checks if other is not check}
+            if name and name != check["name"] and name.casefold() not in taken:
+                check["name"] = name
+                changed.append(name)
+        if changed:
+            self.save()
+        return changed
+
+    # ------------------------------------------------------------ smart things
+    def set_smart(self, on: bool) -> None:
+        """Read smart things, or leave them alone."""
+        self.values["smart"]["on"] = bool(on)
+        self.save()
+
+    def save_make(self, key: str, needs: dict) -> None:
+        """Keep what a make needs to be read. {} forgets it."""
+        self.values["smart"][key] = needs
+        self.save()
 
     # ------------------------------------------------------------ what's plugged into what
     def set_behind(self, device_id: str, parent: str, known: set[str], port: str = "") -> None:
@@ -1261,6 +1302,7 @@ class Settings:
                   f"- Wall screen: **{'on' if self.values['wall']['enabled'] else 'off'}**",
                   f"- Its name: {cell(self.values['wall']['name'] or 'the one screens use')}",
                   f"- Pages allowed to show the wall screen: {cell(', '.join(self.values['wall']['frame_from']) or 'none')}",
+                  f"- Take turns with the building: **{'on' if self.values['wall']['building'] else 'off'}**",
                   "- Its secret address is not in this file: after a rebuild, switch it on and use the new address."]
         https, entra = self.values["https"], self.values["entra"]
         lines += ["", "## Sign-in on site", "",
@@ -1289,7 +1331,7 @@ class Settings:
         return "\n".join(lines) + "\n"
 
     def _backup_newer(self, cell, saved, names: dict) -> list[str]:
-        """The backup file's parts for history, email, maintenance, certificates, the scan, simple checks and cloud."""
+        """The backup file's parts for history, email, maintenance, certificates, the scan, simple checks, cloud, switches and the building."""
         from .maintenance import in_words
 
         history, email, certs = self.values["history"], self.values["email"], self.values["certificates"]
@@ -1349,6 +1391,12 @@ class Settings:
         if behind:
             lines += ["", "## Connected through", ""]
             lines += [f"- {cell(names.get(d, d))}: {cell(names.get(p, p))}" + (f", port {cell(ports[d])}" if d in ports else "") for d, p in behind.items()]
+        smart, floors = self.values["smart"], self.values["building"]["floors"]
+        lines += ["", "## Smart things", "", f"- Read their names and what's on: **{'on' if smart['on'] else 'off'}**"]
+        lines += [f"- {name}: {saved(True)}" for name, has in (("Meross key", smart["meross"].get("key")), ("Philips Hue key", smart["hue"].get("bridges")), ("TP-Link sign-in, scrambled", smart["tplink"])) if has]
+        if floors:
+            lines += ["", "## Building", "", "Where each room starts, across and down, and its size, in squares:", ""]
+            lines += [f"- {cell(f['name'])}, {f['scale']} m to a square: " + (", ".join(f"{cell(r['name'])} ({r['x']:g}, {r['y']:g}, {r['w']:g} by {r['h']:g})" for r in f["rooms"]) or "no rooms") for f in floors]
         return lines
 
     def connection_entries(self) -> list[tuple[str, dict]]:

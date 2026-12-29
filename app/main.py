@@ -44,6 +44,7 @@ Endpoints:
     GET    /api/wall                  what Settings → Wall screen shows
     PUT    /api/wall                  switch it on or off: {"enabled": true}
     PUT    /api/wall/name             what screens call it: {"name": "wall.example.com"}, or "" to go by what they use
+    PUT    /api/wall/building         take turns with the plan of the building, or not: {"on": true}
     PUT    /api/wall/frames           pages allowed to show it inside themselves: {"allowed": ["192.168.1.101:8123"]}
     POST   /api/wall/new-address      replace its secret address, cutting off every screen
 
@@ -61,6 +62,7 @@ Endpoints:
     app/api_keys.py         keys for other programs, and who changed what
     app/api_outside.py      /api/v1/, the API for other programs
     app/api_office.py       what's too old, Cyber Essentials, stickers, and the pages an office prints
+    app/api_building.py     the plan of the building, and the makes of smart things
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -95,6 +97,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import os
 import re
 import secrets
@@ -112,13 +115,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
+from . import __version__, api_alerts, api_building, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
 from .wall_web import WallWeb
 from .agents import ID_PATTERN, build_device
 from .arrivals import Arrivals
+from .building import Building
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
 from .collectors.internet import InternetCollector
@@ -135,7 +139,7 @@ from .cyber import readiness
 from .incoming import json_object, read_body
 from .episodes import episode
 from .entra import COOKIE, PENDING_SECONDS, SESSION_SECONDS, STARTED_COOKIE, EntraSignIn, Sessions, SignInRefused
-from .catalogue import CATALOGUE
+from .catalogue import CATALOGUE, maker_in
 from .device_types import AREAS, MAX_RULES, RULE_FIELDS, TYPES, address_of, Sorted, area_of, comes_and_goes, host_in, maker_and_model, on_your_network, short_name, sort_device
 from .forecast import WARN_WITHIN, Forecasts, in_words as full_in_words
 from .hardware import build_pc_device
@@ -154,6 +158,7 @@ from .patches import Patches
 from .pi_installer import PiCodes, program
 from .port_listener import PortListener
 from .power import PowerCuts, Seen, news as power_news
+from .readers import READERS, Nearby
 from .reports import RECEIPT, fit_in, is_changes, may_be_quiet_for, with_receipt
 from .scan import KINDS, NetworkScan, group_of, made_up, maker_of, tidy_mac
 from .models import CATEGORIES, Check, Device, Status, natural_key
@@ -164,6 +169,7 @@ from .too_old import TooOld, end_of, system_of
 from .two_step import StartAgain, TooManyCodes, TwoStep
 from .passwords import matches
 from .users import MAIN_ADMIN, SavedSessions, SlowDown, TooManyTries, Users, may
+from .smart_things import EVERY as SMART_EVERY, SmartThings
 from .sso import ACCESS_HEADER, CloudflareAccess
 from .snmp import Snmp
 from .store import Store
@@ -215,6 +221,19 @@ network = Network(store, settings, book, scan, wired_to, classified=lambda now: 
                   hosts=lambda rows: containers.hosts_view(rows, every_report()))
 issues.behind = network.connected_through
 finder = SwitchFinder(settings, scan)
+
+
+def home_assistant() -> dict:
+    """Home Assistant's address and token, from Settings or else from config.yaml. {} when there isn't one."""
+    entries = [entry for kind, entry in settings.connection_entries() if kind == "homeassistant"] or cfg.get("homeassistant") or [{}]
+    return entries[0]
+
+
+# Smart things: a reader for each make, given what's saved for it, and the plan of the building they're on.
+smart = SmartThings(store.db, [make(home_assistant if make.key == "homeassistant" else lambda key=make.key: settings.values["smart"][key]) for make in READERS], lambda: settings.values["smart"]["on"])
+network.names_from_makers = smart.names
+building = Building(settings, smart, network, classified=lambda now: classified(now), mac_of=lambda device: mac_of(device), made_by=lambda device, kind: made_by(device, kind),
+                    place_written=lambda device_id: written.about(device_id)["place"])
 patches = Patches(store.db, settings, network)
 internet_record = InternetRecord(store.db, lambda: settings.values["internet"], router=lambda: own_router())
 internet_collector = InternetCollector(internet_record, cfg)
@@ -271,14 +290,19 @@ wall_web = WallWeb()
 
 
 def wall_payload(tall: bool = False) -> dict:
-    """What the wall screen shows. If something odd on the network stops its web being drawn, everything else on the screen still is."""
+    """What the wall screen shows. If something odd stops its web or the building being drawn, everything else on the screen still is."""
     shown = state_payload()
     try:
         web = wall_web.view(*network.picture(), {d["id"]: d["stage"] for d in shown["devices"]}, tall)
     except Exception as problem:
         trouble("wall screen", problem)
         web = None
-    return wall_view(shown, store.events(CHANGES_SHOWN), web)
+    try:
+        floors = building.for_the_wall(short_key) if settings.values["wall"]["building"] else []
+    except Exception as problem:
+        trouble("wall screen", problem)
+        floors = []
+    return wall_view(shown, store.events(CHANGES_SHOWN), web, floors)
 
 
 wall_app = build_wall_app(lambda: settings.wall_secret(), wall_payload, screens,
@@ -409,6 +433,7 @@ async def housekeeping() -> None:
                 internet_record.prune(keep)
                 power_cuts.prune(keep)
                 changes.prune(keep)
+                smart.prune()
                 await asyncio.to_thread(history.tidy)
                 await asyncio.to_thread(forecasts.look)
             else:
@@ -474,6 +499,55 @@ async def check_certificates_and_scan() -> None:
         except Exception as problem:
             trouble("checks", problem)
         await asyncio.sleep(60)
+
+
+def things_nearby() -> list[Nearby]:
+    """Everything on the network that could be asked what it's called, for the readers of smart things."""
+    near: dict[str, Nearby] = {}
+    _, things, facts = network.picture()
+    for one, thing in things.items():
+        fact = facts[one]
+        if fact.get("address") and thing.kind not in ("container", "outside") and not thing.on:
+            mac = scan.macs.get(fact["address"], "") or min(thing.macs, default="")
+            near[fact["address"]] = Nearby(fact["address"], mac, fact["name"], thing.maker or maker_in(fact["name"]), fact["type"], fact["device"])
+    found = scan.view(set(), set())
+    for item in (*found["new"], *found["ignored"]):
+        if item["last_seen"] >= (scan.last_scan or 0):
+            near.setdefault(item["address"], Nearby(item["address"], item["mac"], item["name"], item["maker"], item["suggested"]))
+    here = {one.mac for one in near.values()}
+    for thing in smart.things.values():  # one that was off when the network was last scanned is still asked, so it's noticed as soon as it's back
+        if thing.address and thing.mac not in here:
+            near.setdefault(thing.address, Nearby(thing.address, thing.mac, thing.name, thing.maker, thing.type))
+    return [one for one in near.values() if is_private(one.address)]
+
+
+def is_private(address: str) -> bool:
+    """True for the address of something on this network. A name isn't one."""
+    try:
+        return ipaddress.ip_address(address).is_private
+    except ValueError:
+        return False
+
+
+async def look_at_smart_things() -> None:
+    """Read every smart thing once, and call the watched ones what their owner calls them."""
+    await smart.read(things_nearby())
+    building.changed()
+    chosen = {key.removeprefix("at:"): name for key, name in settings.values["smart"]["names"].items() if key.startswith("at:")}
+    if renamed := settings.rename_checks(smart.names(), chosen):
+        print(f"[smart things] now called what their owner calls them: {', '.join(renamed)}")
+        await apply_settings()
+
+
+async def read_smart_things() -> None:
+    """Every half a minute: what each plug, light and heater is called, and whether it's on."""
+    await asyncio.sleep(5)
+    while True:
+        try:
+            await look_at_smart_things()
+        except Exception as problem:
+            trouble("smart things", problem)
+        await asyncio.sleep(SMART_EVERY)
 
 
 async def test_speed() -> None:
@@ -666,8 +740,11 @@ def look_for_arrivals(now: float | None = None) -> None:
     tell_news(*who_is_that.news(joined, settings.link(), now), now)
 
 
+SIGNED_IN = ("homeassistant", "meross", "hue", "tplink")  # what can only be read with its owner's sign-in or button. A Shelly tells anyone, so it could be anyone's
+
+
 def arrivals_view() -> list[dict]:
-    """What has joined lately and hasn't been claimed, with everything that's known about each now. Watching something, or ignoring it, claims it."""
+    """What has joined lately and hasn't been claimed, with everything that's known about each now. Watching something, ignoring it, or having it in the maker's app, claims it."""
     waiting = arrivals.waiting()
     if not waiting:
         return []
@@ -675,8 +752,9 @@ def arrivals_view() -> list[dict]:
     here = {item["mac"]: item for item in network.unwatched_now()}
     watched = {mac for one, thing in things.items() if not one.startswith("mac:") for mac in thing.macs}
     rows = []
+    known_by_owner = {thing.mac for thing in smart.things.values() if thing.source in SIGNED_IN} | set(smart.where())
     for row in waiting:
-        if row["mac"] and (row["mac"] in watched or scan.is_ignored(row["mac"])):
+        if row["mac"] and (row["mac"] in watched or row["mac"] in known_by_owner or scan.is_ignored(row["mac"])):
             arrivals.answer(row["key"], True, "")
             continue
         known = here.get(row["mac"]) or {**facts.get(f"mac:{row['mac']}", {}), "where": ""}
@@ -807,7 +885,7 @@ async def lifespan(_app: FastAPI):
     await listener.start()
     await start_https()  # also opens the wall screen's ports, when it's switched on
     background = [asyncio.create_task(loop()) for loop in
-                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds, test_speed)]
+                  (watchdog, https_watch, housekeeping, send_messages, check_certificates_and_scan, read_clouds, test_speed, read_smart_things)]
     yield
     for task in background:
         task.cancel()
@@ -822,8 +900,8 @@ async def lifespan(_app: FastAPI):
     await https_listener.stop()
     for task in collector_tasks.values():
         task.cancel()
-    for collector in set(collectors + running):
-        await collector.close()
+    for connected in {*collectors, *running, *smart.readers}:
+        await connected.close()
 
 
 app = FastAPI(title="Box Beacon", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -1568,7 +1646,7 @@ def found_in_menu(items: list[dict]) -> list[dict]:
 
 
 def menu_counts(now: float) -> dict:
-    """The numbers beside Map, Cloud, Issues, New devices and Certificates in the menu."""
+    """The numbers beside Building, IoT, Map, Cloud, Issues, New devices and Certificates in the menu."""
     bad = [row["level"] for row in site_certificates.rows(now) if row["level"] in ("warn", "crit")]
     try:
         security, old = patches.view(classified(now), every_report(), now)["counts"]["security"], too_old.count(too_old.rows(classified(now), made_by, now))
@@ -1576,7 +1654,12 @@ def menu_counts(now: float) -> dict:
         trouble("updates", problem)
         security, old = 0, 0
     found = scan_view()
-    return {"issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]), "found": found_in_menu(found["new"]),
+    try:
+        plan = building.menu(now)
+    except Exception as problem:
+        trouble("building", problem)
+        plan = {"floors": [], "loose": 0, "things": 0, "down": False, "smart": []}
+    return {"building": plan, "issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]), "found": found_in_menu(found["new"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
             "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
             "security": security, "old": old}
@@ -1678,6 +1761,9 @@ def scan_view() -> dict:
     for check in settings.values["watch"]["checks"]:  # one that was only just added has no card yet
         addresses.add(check.get("host") or urlsplit(check["url"]).hostname or "")
         macs.add(check.get("mac", ""))
+    if settings.values["smart"]["on"]:  # a smart thing that can be read is on the IoT page already
+        addresses |= {thing.address for thing in smart.things.values()}
+        macs |= {thing.mac for thing in smart.things.values()}
     names = {d.name.casefold() for d in store.devices.values()} | {check["name"].casefold() for check in settings.values["watch"]["checks"]}
     view = {**scan.view(addresses - {""}, macs - {""}, names), "arrivals": arrivals_view()}
     for item in (*view["new"], *view["ignored"]):
@@ -2317,7 +2403,7 @@ def wall_settings_view(request: Request) -> dict:
             "https_addresses": good_addresses(request), "own": own_certificate_view(),
             "path": f"/wall/{settings.wall_secret()}/" if on else "",
             "name": settings.values["wall"]["name"], "seen_as": settings.values["wall"]["seen_as"], "use": settings.wall_name(),
-            "frame_from": settings.values["wall"]["frame_from"],
+            "frame_from": settings.values["wall"]["frame_from"], "building": settings.values["wall"]["building"], "floors": sum(bool(floor["count"]) for floor in building.menu()["floors"]),
             "home_assistant": home_assistant_host(),
             "screens": screens.recent() if on else []}
 
@@ -2352,6 +2438,16 @@ async def name_wall(request: Request):
         raise HTTPException(400, str(problem)) from None
     if not using_own_certificate():
         await start_https()  # the certificate Box Beacon makes has to be for this name too
+    return wall_settings_view(request)
+
+
+@app.put("/api/wall/building")
+async def wall_building(request: Request):
+    """Let the wall screen take turns with the plan of the building."""
+    on = (await json_object(request)).get("on")
+    if not isinstance(on, bool):
+        raise HTTPException(400, 'Send {"on": true} or {"on": false}.')
+    settings.set_wall_building(on)
     return wall_settings_view(request)
 
 
@@ -2469,8 +2565,9 @@ app.include_router(api_network.routes(
     settings, network, finder, watch_changed=apply_settings, forget_device=forget_everything, read_json=json_object,
     unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""},
     hosts=lambda: containers.hosts_view(classified(), every_report())))
+app.include_router(api_building.routes(settings, building, smart, read_now=look_at_smart_things, read_json=json_object))
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
-lists = Lists(classified, issues, store, lambda: patches.view(classified(), every_report()), network, internet_record, history, made_by, mac_of)
+lists = Lists(classified, issues, store, lambda: patches.view(classified(), every_report()), network, building, internet_record, history, made_by, mac_of)
 app.include_router(api_reports.routes(settings, week=lambda: write_weekly_report(), power_cuts=power_cuts.view, lists=lists.all(), read_json=json_object))
 app.include_router(api_office.routes(settings, issues, too_old, written, OfficeFacts, read_json=json_object))
 app.include_router(api_keys.routes(keys, changes, read_json=json_object))

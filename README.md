@@ -10,7 +10,7 @@ Produced by Demi War Gods Software.</p>
 
 ![Box Beacon overview: a circle of every device, what needs attention, and the last 24 hours for each area](docs/overview.png)
 
-Box Beacon watches your switches, access points, Raspberry Pis, Docker containers, QNAP storage, Home Assistant, Windows PCs, Macs, printers, cameras, smart plugs, and what you keep in Azure and AWS. It finds what's on your network and works out what each thing is by itself. Every device is sorted into an area (Network, Hardware, CCTV, IoT…) and a type (switches, printers, smart plugs…). The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs on a Windows PC, or in Docker on a Pi or Linux, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
+Box Beacon watches your switches, access points, Raspberry Pis, Docker containers, QNAP storage, Home Assistant, Windows PCs, Macs, printers, cameras, smart plugs, and what you keep in Azure and AWS. It finds what's on your network and works out what each thing is by itself. Every device is sorted into an area (Network, Hardware, CCTV, IoT…) and a type (switches, printers, smart plugs…), and a plan of your building shows which room everything is in and what's switched on. The Overview shows what needs attention first, with a circle of every device that grows the longer a problem lasts. Press anything for its graphs and details. Problems become issues you can comment on, mute or resolve, and email tells you once when something fails and once when it's back. It runs on a Windows PC, or in Docker on a Pi or Linux, needs a login for every page, and can be reached securely from anywhere through Cloudflare.
 
 | One device, with its graph | On a phone |
 |---|---|
@@ -24,6 +24,7 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 - [Connect your devices](#connect-your-devices)
 - [Using the dashboard](#using-the-dashboard)
 - [The Map and your switches](#the-map-and-your-switches)
+- [The building and your smart things](#the-building-and-your-smart-things)
 - [Issues and mutes](#issues-and-mutes)
 - [Updates and downtime](#updates-and-downtime)
 - [Alerts](#alerts)
@@ -51,11 +52,12 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 | **Docker containers** | The Raspberry Pi and Linux agent | Every container on each machine: running, stopped, unhealthy or stuck restarting, since when, and how it's reached |
 | **QNAP** | QNAP's own web interface (nothing to install) | System health, CPU, memory, temperature, free space on each volume, disk health and temperature, fan alerts, firmware updates |
 | **Home Assistant** | Home Assistant API | Errors in the log (with the messages), unavailable devices, waiting updates for Core, OS and add-ons |
+| **Smart plugs, lights and heating** | Home Assistant if you have it. If not, it asks them itself: Shelly, Philips Hue, Meross, Tapo and Kasa | What you called each one, whether it's on, how much power it's using, and whether it's been left on |
 | **Windows** | Secure Windows agent, added in Settings (encrypted, a certificate for each PC) | CPU load and temperature, memory, graphics card load, disk space, drive health, wear and temperature, battery health, network adapters, updates and restarts waiting |
 | **Mac** | Mac agent, added in New devices (encrypted, a certificate for each Mac) | CPU, memory, disk space and health, battery health, network, updates waiting, time since start-up |
 | **Linux** | Box Beacon agent | The same as a Pi, without the Pi-only power checks |
 | **Printers** | Built in, nothing to set up | Ready, printing or stopped, paper jams and empty trays, and how full each toner or ink is |
-| **Anything else** | Built in | Ping, port or web-page checks: cameras, recorders, 3D printers, smart plugs, doorbells, alarms, iPads, DNS, web apps |
+| **Anything else** | Built in | Ping, port or web-page checks: cameras, recorders, 3D printers, other makes of smart plug, doorbells, alarms, iPads, DNS, web apps |
 | **Websites** | Built in | When each website's certificate runs out |
 | **The internet** | Built in | Every dropout, whether your own router was still there, how quickly it answers, and its speed if you switch tests on |
 | **Battery backups (UPS)** | Found by themselves, through the NAS or computer they're plugged into, or their own network card | On the mains or the battery, how full it is, how long it would last, and how much is plugged in |
@@ -195,6 +197,8 @@ Under **What counts as a problem** you can set:
 - **Errors in its log (last hour): amber at / red at.**
 - **Show pending updates as a warning** – untick to list updates without turning it amber.
 - **Ignore these entities** – one pattern per line, where `*` matches anything: `sensor.*_battery`, `media_player.*`, or a single entity such as `switch.garden_lights`. Good for things that are often off on purpose. To clear out entities left behind by removed devices, see **Settings → Devices & services → Entities** in Home Assistant, filtered by status.
+
+**Names, rooms and what's on** come from Home Assistant too: every plug, light and heater it has goes under **IoT** and on the [plan of your building](#the-building-and-your-smart-things), by the name you gave it. There's nothing more to set up.
 
 **Or in `config.yaml`:** put the token in `.env` as `HA_TOKEN`, then:
 
@@ -360,7 +364,7 @@ Agents updating themselves is part of the free edition.
 ![New devices: printers, phones, cameras and smart plugs in groups, each with Add all and Ignore all](docs/new-devices.png)
 
 1. Check the networks to look at. The first time, they're filled in with the ones UniFi knows, or a guess. For several, put a comma between them: `192.168.1.0/24, 192.168.2.0/24`. Press **Save and scan**. Each network takes a minute or two. Leave **Look again every hour** ticked to be shown anything new.
-2. Press **Add all** to watch a whole group, or **Add** for just one. They keep the name, type and address in the list. A PC, Mac or Pi has to be added one at a time, because it needs a line pasted on it.
+2. Press **Add all** to watch a whole group, or **Add** for just one. They keep the name, type and address in the list. A PC, Mac or Pi has to be added one at a time, because it needs a line pasted on it. A smart plug or light that says [what it's called](#names-and-whats-on) isn't in the list, because it's under **IoT** already.
 3. Press **Ignore** or **Ignore all** for things you don't want to watch.
 
 If UniFi knows about a network that isn't being looked at, there's a line at the top with a **Look there too** button.
@@ -425,7 +429,7 @@ DNS checks are part of the free edition.
 
 ## Using the dashboard
 
-The menu down the left has the **Overview**, the [**Map**](#the-map-and-your-switches), a page for each area, **Cloud**, and the pages for dealing with problems. Press an area and the types you have slide open under it, with **All** at the top. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
+The menu down the left has the **Overview**, the [**Map**](#the-map-and-your-switches), the [**Building**](#the-building-and-your-smart-things), a page for each area, **Cloud**, and the pages for dealing with problems. Press an area and the types you have slide open under it, with **All** at the top. A number beside a page shows how many things there need attention. On a phone the menu is a strip along the top that slides sideways.
 
 | Area | Types inside it |
 |---|---|
@@ -450,11 +454,9 @@ Only the ones you have are shown. Smart devices, phones and cameras are there as
 
 For a TV or a spare screen, the [wall screen](#wall-screen) shows the same circle beside your network.
 
-**An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem. Under **IoT**, things of the same sort that are all fine share one line, which you press to open. An admin can stop watching a whole group from there.
+**An area** is one list, worst first: everything in it, or just the type you choose in the menu. **Problems only** and **Offline only** cut it down, and the search box finds a name, address or problem. **IoT** has a list of its own, with [what's on](#the-building-and-your-smart-things).
 
-**The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page, or under **IoT**, everything from one maker. A number such as **5 +4** there means 5 are watched and 4 more have been found. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
-
-![IoT in the menu: smart plugs, then Meross in gold, with five watched and four more found](docs/iot.png)
+**The menu** goes three deep and never more. Pressing a heading such as **Network** slides open its types, and pressing a type such as **Switches** lists each one by name, in gold. A gold name opens that device's own page, or under **IoT**, everything from one maker. A number such as **5 +4** there means it has 5, and 4 more have been found that you aren't watching yet. With more than ten of the same type, the menu shows ten, always with the ones that need a look, and **Show all** has the rest.
 
 **A device's page** has its readings, a graph of any of them over 24 hours, 7 days, 30 days or a year, its checks, its errors and events, and what's known about it. **Mute** holds back its alerts. **Write it down** is for what Box Beacon can't know: where the device is, and what someone should know about it. Its address can be bookmarked or sent to someone. The page also has:
 
@@ -552,6 +554,73 @@ Alerts use the map too: when a switch fails you get one email that lists what we
 ![A switch added by hand, with dashed cables for the things whose port isn't known](docs/switch-by-hand.png)
 
 The Map and Switches are part of the free edition.
+
+## The building and your smart things
+
+**Building** is a plan of each floor, with everything in its room: smart plugs, lights and heating, and your computers, switches, cameras and printers as well.
+
+![A plan of the ground floor. The rooms with a light on are yellow, and a fan heater has been picked: it's been on for 16 hours](docs/building.png)
+
+- **Dark** is on and **white** is off. A **green ring** is something that's working but isn't switched on and off, such as a camera. Amber and red need a look, as they do everywhere else, and the word is always there too.
+- **A room with a light on is yellow.**
+- **Press anything** to see how long it's been on, its last 24 hours, how much power it's using, and why it's in that room. **Move it** puts it in another one: press where it goes, or choose the room. **Rename** calls it something else.
+- **Press a room** to see what's in it.
+- **On a phone** there's a dot for each thing, and a list of them under the plan.
+
+**IoT** has the same things as a list: whether each is on, which room it's in, what it's using now, and a bar of its last 24 hours that's dark while it was on.
+
+![Smart plugs: which are on, where they are, what they're using, and when they were on in the last day](docs/iot.png)
+
+**Left on?** When something has been on for much longer than it has ever been in the last two weeks, such as a fan heater after everyone has gone, it turns amber. Box Beacon needs a week with something to learn what's usual. What's always on, such as a fridge, never counts.
+
+Something that stops answering is red for a week, and then grey. A light goes grey straight away, because it may only be switched off at the wall. Box Beacon doesn't send alerts about what's on or left on.
+
+### Names, and what's on
+
+Every half a minute, Box Beacon asks your smart things whether they're on. **It only looks.** To switch something, use its maker's app.
+
+**If you have Home Assistant**, [connect it](#home-assistant) and there's nothing else to do.
+
+**If you don't**, or there's something it doesn't have, open **IoT → Makes**:
+
+| Make | What you do, once |
+|---|---|
+| **Shelly**, and older **Kasa** | Nothing. They tell anyone on your network. |
+| **Philips Hue** | Press **Connect**, then the round button on the Hue Bridge. |
+| **Meross** | Sign in with your Meross email and password. They're sent to Meross once, to fetch the names and a key for the plugs. Box Beacon keeps the key and forgets the password, and from then on asks the plugs directly. |
+| **Tapo**, and newer **Kasa** | Sign in with your TP-Link email and password, and turn on **Third-Party Compatibility** (below). The sign-in isn't sent anywhere. The plugs want proof of it every time, so Box Beacon keeps a scrambled copy that works for them, but not for signing in to TP-Link. |
+
+![Makes: Shelly is being read, Philips Hue has a Connect button, and Meross asks for a sign-in](docs/makes.png)
+
+**Third-Party Compatibility** is in the Tapo app under **Me → Third-Party Services**, and in the Kasa app under **Me → Settings**. Until it's on, the newest Tapo and Kasa plugs only talk to TP-Link's own apps. TP-Link says that having it on can make them a little less secure, so it's up to you.
+
+Anything you'd rather not sign in for is still watched like everything else. You just don't get its name, or whether it's on. The switch at the bottom of **Makes** stops all of this.
+
+### The plan makes itself
+
+If Home Assistant or the Hue app knows your rooms, or your things have names like *Kitchen radio*, there's a plan as soon as Box Beacon knows two rooms. It's only roughly right until you draw it the way it is.
+
+**Building → Shape** is where you do that. Near enough is good enough:
+
+1. **Start with** an oblong, an L, a T, a U, or long and thin. Your rooms are laid out in it.
+2. Drag a room to move it, and its corner to make it bigger. With a keyboard, use the arrow keys, and hold Shift to change its size.
+3. Press a name under **Rooms it knows about** to add that room, or **Another room** for one of your own. **Add a floor** adds one, and it can be **Outside** too.
+4. **Draw over a photo** puts a picture of your fire plan faintly underneath. The photo stays in your browser, and isn't sent anywhere.
+5. Press **Save the plan**. Until then, nobody else sees a difference.
+
+![Shape: the rooms on squares of a metre, ready shapes along the top, and more rooms to add](docs/shape.png)
+
+### Not placed yet
+
+What Box Beacon couldn't put in a room by itself is in **Building → Not placed yet**, with its best guess when it has one, and why: the label on the port it's plugged into, for example, or which access point it's on. Press **Yes**, choose another room, or leave it off the plan.
+
+![Not placed yet: three best guesses to say yes to, shown with dashed rings on the plan](docs/not-placed.png)
+
+What you say always wins. **Let Box Beacon decide**, after **Move it**, takes it back.
+
+The [wall screen](#wall-screen) can show the building too.
+
+The building, and names and what's on, are part of the free edition for up to 20 smart devices.
 
 ## Issues and mutes
 
@@ -802,7 +871,7 @@ A sticker on a printer or an access point lets anyone say it's broken. They scan
 
 ### Spreadsheets
 
-**Spreadsheet** downloads what you're looking at as a file for Excel, Google Sheets or Numbers. It's on every list of devices, and on Issues, Updates, Switches, the internet record and each graph.
+**Spreadsheet** downloads what you're looking at as a file for Excel, Google Sheets or Numbers. It's on every list of devices, and on IoT, Issues, Updates, Switches, the internet record and each graph.
 
 Power cuts, battery backups, disk warnings, If it breaks, port labels and spreadsheets are part of the free edition. The weekly report, Cyber Essentials, the handover pack and stickers are part of the paid edition.
 
@@ -859,8 +928,10 @@ Until you add someone, everyone who can sign in is an admin. Add the first perso
 | See every page, graph and issue | ✓ | ✓ | ✓ |
 | Comment on issues, take them and resolve them | ✓ | ✓ | ✕ |
 | Mute alerts, plan downtime and skip updates | ✓ | ✓ | ✕ |
+| Say which room things are in, and rename smart things | ✓ | ✓ | ✕ |
 | Add or remove devices and websites | ✓ | ✕ | ✕ |
 | Find switches, and move things on the Map | ✓ | ✕ | ✕ |
+| Draw the plan of the building, and connect makes of smart things | ✓ | ✕ | ✕ |
 | Settings | ✓ | ✕ | ✕ |
 
 Give someone a password, an email for signing in with Microsoft or Cloudflare, or both. Passwords are at least 12 characters, and are kept only as a scrambled fingerprint that can't be turned back. Someone let in by Microsoft or Cloudflare who isn't on the list is a Reader, or refused: your choice.
@@ -930,6 +1001,12 @@ If you're watching 12 things or fewer, not counting switches and access points, 
 
 On a tall screen or a phone, one half goes above the other.
 
+**It can take turns with your building.** Switch on **Take turns with the building** in **Settings → Wall screen**, and it shows that picture for a minute, then each floor for a minute, and so on. Current issues stay along the bottom all the time.
+
+![The wall screen showing the ground floor, with current issues along the bottom](docs/wall-building.png)
+
+This is off until you switch it on, because anyone who can see the screen can then see what's on and what isn't.
+
 **To set it up:**
 
 1. Open **Settings → Wall screen** and press **Switch on the wall screen**.
@@ -943,7 +1020,7 @@ No login is needed to look at it, because a TV can't sign in. To keep it safe, i
 - **Its own port**, 8082 (change `BOXBEACON_WALL_PORT` in `.env` if something else uses it, then run `docker compose up -d`). The dashboard's port never shows it.
 - **Local network only.** It refuses anything from the internet, and anything that comes through Cloudflare, even from inside your own network. **Never point a Cloudflare tunnel or a router port-forward at port 8082.**
 - **A secret address.** Keep it to yourself: anyone on your network who has it can look. **New address** in Settings cuts off every screen using the old one; open the new one on the screens you want.
-- **Names, colours and what's joined to what.** No addresses, no details of what's wrong, no settings. It says that something has a warning, but not what the warning is.
+- **Names, colours and what's joined to what**, and if you've switched the building on, which room things are in and whether they're on. No addresses, no details of what's wrong, no settings. It says that something has a warning, but not what the warning is.
 
 Settings lists the screens that opened it in the last day, so you can see if one you don't recognise has. **Switch off** closes its port; screens showing it then say it has been switched off.
 
@@ -1143,7 +1220,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 
 ## Security
 
-- **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only.
+- **Every page needs a login**, and what each person may do is checked on the server for every request, not just hidden. Until a username and password are set, Box Beacon shows a setup page instead of the dashboard. People can also sign in with Cloudflare Access, or with Microsoft on the local HTTPS address; the Microsoft client secret is kept on the Box Beacon machine and never shown again or put in the settings backup. The one exception is the [wall screen](#wall-screen): it is off unless you switch it on, has its own port, only answers your local network, never through Cloudflare, and shows names and colours only, with which rooms things are in and what's on if you ask it to.
 - **Guessing passwords gets nowhere.** Every wrong one takes longer to be answered, up to 5 seconds, wherever it comes from, and only 20 can be tried at the same moment. Nobody is ever locked out by it.
 - **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once. Five wrong ones send whoever it is back to the password, and after twenty in an hour only a recovery code gets into that account.
 - **Keys for other programs can only look.** Box Beacon keeps a fingerprint of each one, never the key, and none of them opens anything but the addresses made for programs.
@@ -1154,6 +1231,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 - **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.
 - **Host access is read-only.** The built-in agent can see the Pi's system information but cannot change it. It can also list your Docker containers and check their health, but never sends their settings; remove the `docker.sock` line from `docker-compose.yml` if you'd rather it didn't.
 - **Switches are only looked at.** The questions go out over SNMP version 2c with a name made up for you, which only admins can see. That version isn't encrypted, so someone already listening on your network could learn the name, but all it's good for is looking. Give it to switches as *read-only*, and remove the `public` name they come with.
+- **Smart things are only looked at.** Box Beacon never switches anything. Your Meross password is used once and forgotten. Your TP-Link one is never sent anywhere, and only a scrambled copy is kept, which can't be used to sign in to TP-Link.
 - **Cloud keys can only look.** The roles and the policy Box Beacon asks for can read names, sizes and costs, and nothing else.
 - **Your secrets stay on the Box Beacon machine**, in `.env` and its data folder, readable only by Box Beacon. They're never shown again and never uploaded. Each is only used to sign in to the service it belongs to, at the address it was saved for: change the address, and Box Beacon asks you for it again.
 - **Every update brings security fixes for everything inside.** Box Beacon is built again each time, on the newest Python and libraries there are.
