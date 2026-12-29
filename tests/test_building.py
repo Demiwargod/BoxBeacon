@@ -160,6 +160,8 @@ def plan(client, auth):
 
     others = dict(main.store.devices)  # other tests leave things behind, whose names have rooms in them
     main.store.devices.clear()
+    for reader in smart.readers:
+        reader.found, reader.locked = [], {}
     one = Plan()
     one.look()
     yield one

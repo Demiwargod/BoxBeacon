@@ -75,6 +75,10 @@ def client():
         """Nor does any test look at the real internet."""
         return None
 
+    async def nobody_asks():
+        """And no real plug is asked whether it's on, every half a minute, while the tests run. They bring pretend ones."""
+
+    main.read_smart_things = nobody_asks
     main.channels.sender, main.internet_record.knocker = nothing_leaves, no_way_out
     main.internet_record.tester = lambda told: (100.0, 20.0)
     with TestClient(main.app) as test_client:
