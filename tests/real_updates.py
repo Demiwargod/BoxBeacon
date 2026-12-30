@@ -87,11 +87,15 @@ def make_site() -> Site:
     return site
 
 
+def kept(name: str) -> str:
+    """One of the helper's files, or what the system says about it not being there. On Linux only root can look in its folder."""
+    return run("cmd", "/c", "type", str(FOLDER / name), wrong_is_fine=True) if SYSTEM == "windows" else run("sudo", "cat", str(FOLDER / name), wrong_is_fine=True)
+
+
 def show_logs() -> None:
     """Everything the helper wrote down, for when something has gone wrong."""
     for name in ("agent.log", "state.json", "applied.json", "apply.log", "question.json", "update-problem.json"):
-        if (FOLDER / name).exists():
-            print(f"--- {name}\n{run('cmd', '/c', 'type', str(FOLDER / name), wrong_is_fine=True)[-3000:] if SYSTEM == 'windows' else run('sudo', 'cat', str(FOLDER / name), wrong_is_fine=True)[-3000:]}")
+        print(f"--- {name}\n{kept(name)[-3000:]}")
     if SYSTEM == "windows":
         print(powershell("Get-ScheduledTask 'Box Beacon Update Helper*' | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; \"$($_.TaskName): $($_.State), last $($i.LastTaskResult) at $($i.LastRunTime)\" }", wrong_is_fine=True))
     else:
@@ -225,7 +229,7 @@ def one_goes_in(site: Site) -> None:
 def a_newer_helper(site: Site) -> None:
     """The helper keeps itself up to date."""
     site.comes_with(site.newer("9.0.1"))
-    until("the helper is on 9.0.1, all by itself", lambda: b"9.0.1" in (FOLDER / ("boxbeacon-updates.ps1" if SYSTEM == "windows" else "updates.py")).read_bytes(), 400)
+    until("the helper is on 9.0.1, all by itself", lambda: "9.0.1" in kept("boxbeacon-updates.ps1" if SYSTEM == "windows" else "updates.py"), 400)
 
 
 def take_it_back(site: Site) -> None:
