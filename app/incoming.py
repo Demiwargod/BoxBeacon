@@ -6,7 +6,8 @@ What it does:
     that look like numbers and aren't. read_body() stops as soon as there's too
     much, whatever the request said about its size. json_object() turns it into
     a dictionary, and refuses "NaN" and "Infinity": Python accepts those as
-    numbers, but a browser can't read a page that has one in it.
+    numbers, but a browser can't read a page that has one in it. Half a
+    character becomes a question mark, because nothing could keep it.
 
 What uses it: app/main.py and app/agent_listener.py, for everything they receive.
 What it needs: FastAPI.
@@ -36,10 +37,24 @@ def _not_a_number(word: str) -> None:
     raise ValueError(f"{word} isn't a number")
 
 
+def _whole_letters(body):
+    """What was sent, with "?" where there was only half a character.
+
+    An emoji is sent as two halves. One half by itself is allowed in JSON and
+    means nothing, and the database can't keep it.
+    """
+    text = json.dumps(body, ensure_ascii=False)
+    try:
+        text.encode()
+        return body
+    except UnicodeEncodeError:
+        return json.loads(text.encode(errors="replace"))
+
+
 async def json_object(request: Request, most: int = MOST) -> dict:
     """The JSON object that was sent, or a clear refusal."""
     try:
-        body = json.loads(await read_body(request, most), parse_constant=_not_a_number)
+        body = _whole_letters(json.loads(await read_body(request, most), parse_constant=_not_a_number))
     except (ValueError, RecursionError) as problem:
         raise HTTPException(400, f"That isn't JSON Box Beacon can read: {problem}") from None
     if not isinstance(body, dict):

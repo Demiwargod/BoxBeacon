@@ -31,6 +31,10 @@ Beacon and its agents on it.
   them in Settings.
 - Box Beacon only reads from your devices. It never sends them commands. The one
   thing it can tell its own agents is that a newer version of the agent is out.
+- An AI assistant sees nothing until an admin signs in and says yes, or gives it
+  a key, and nothing once its time is up or someone presses Stop. It can only ask
+  questions. No question changes anything, and none of the answers has a password
+  or a key in it.
 - Agents only ever run versions of themselves from Box Beacon's official
   releases. The address is built into the agent, and the file is only used if
   its fingerprint is the one your Box Beacon expects. Someone who took over your

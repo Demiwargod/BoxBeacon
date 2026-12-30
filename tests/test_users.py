@@ -83,8 +83,20 @@ def test_every_route_was_found():
 
 
 def test_nothing_works_without_signing_in(client):
-    for method, path in every_route():
-        assert client.request(method, path).status_code == 401, (method, path)
+    from app.assistant_sign_in import NO_LOGIN
+    for method, path in every_route():  # where an AI assistant introduces itself isn't there at all on plain http
+        assert client.request(method, path).status_code == (404 if path in NO_LOGIN else 401), (method, path)
+
+
+def test_over_https_only_introducing_an_assistant_works_without_signing_in():
+    """Anything new in this list has to be somebody's decision, and not an accident."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    with TestClient(app, base_url="https://office.example", follow_redirects=False) as away:
+        open_to_all = {path for method, path in every_route() if away.request(method, path).status_code != 401}
+    assert open_to_all == {"/mcp/register", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server",
+                           "/mcp/token"}  # the last gives nothing without a code, which only an admin can have made
 
 
 def test_readers_and_power_users_can_only_do_what_they_should(client, people):
@@ -92,6 +104,9 @@ def test_readers_and_power_users_can_only_do_what_they_should(client, people):
         real = path.replace("{issue_id}", "999999").replace("{event_id}", "999999").replace("{mute_id}", "999999").replace("{device_id:path}", "x").replace("{what}", "comment")
         for role, allowed in (("reader", READERS_MAY), ("power", POWER_MAY)):
             code = client.request(method, real, headers=people[role], json={} if method != "GET" else None).status_code
+            if path.startswith(("/mcp", "/.well-known/")):  # for AI assistants: nobody's password opens these, whatever their role
+                assert code == (401 if path == "/mcp" else 404), (role, path, code)
+                continue
             assert (code != 403) == ((method, path) in allowed), (role, method, path, code)
 
 

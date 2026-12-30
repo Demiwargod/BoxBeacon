@@ -4,7 +4,8 @@
   What it does: one page for each part of Settings, chosen from a list down the
   side: connections (UniFi, Home Assistant, QNAP), agents, device types,
   alerts (drawn by alerts.js), users and roles, history, the wall screen,
-  sign-in, other programs (programs.js), the change log (changes.js), and
+  sign-in, other programs (programs.js), AI assistants (assistants.js), the
+  change log (changes.js), and
   updates with the settings backup.
   What uses it: app/static/index.html, after app.js and pages.js.
   What it needs: app.js for the shared helpers. Passwords, keys and tokens are
@@ -23,6 +24,7 @@ const SETTINGS = [
   ["wall", "Wall screen", "A view-only screen for a TV, with no sign-in.", ["wall"], () => loadWall()],
   ["signin", "Sign-in", "Signing in with Microsoft, at an https address on your own network.", ["signin"], () => loadSignin()],
   ["programs", "Other programs", "Let a dashboard, a help desk or a script read what Box Beacon knows.", ["keys"], () => loadKeys()],
+  ["assistants", "AI assistants", "Connect an AI assistant when you want one to work something out for you, such as why it was slow on Tuesday.", ["assistants"], () => loadAssistants()],
   ["changes", "Change log", "Who changed what, and who signed in.", ["changes"], () => { changeLog.search = ""; loadChanges(); }],
   ["updates", "Updates and backup", "Keep Box Beacon up to date, and keep a copy of your settings.", ["updates", "backup"], () => loadUpdates()],
 ];

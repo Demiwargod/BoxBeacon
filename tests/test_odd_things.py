@@ -104,6 +104,14 @@ def test_too_much_is_refused_even_when_it_does_not_say_how_much():
 
 
 # ------------------------------------------------------------------ the background jobs
+def test_half_a_character_is_kept_as_a_question_mark():
+    """An emoji is sent as two halves, and one half can come by itself. The database couldn't keep it, so the change was lost."""
+    from app.incoming import _whole_letters
+    assert _whole_letters({"name": "Desk \ud83d", "list": ["\ud800", 1, None]}) == {"name": "Desk ?", "list": ["?", 1, None]}
+    fine = {"name": "Désk 🖥️ 桌", "n": 1.5}
+    assert _whole_letters(fine) is fine
+
+
 def run_for(seconds: float, forever) -> None:
     """Let one of the never-ending background jobs run for a moment."""
     async def moment():
@@ -129,7 +137,7 @@ def test_nothing_can_stop_the_alerts(monkeypatch):
     monkeypatch.setattr(main, "record_areas", falls_over)
     monkeypatch.setattr(main, "look_for_issues", lambda: ran.append("issues"))
     run_for(0.1, main.watchdog())
-    assert ran == ["issues"]
+    assert "issues" in ran  # and not "once": the server another test has running does this too, and may do it in the same moment
 
 
 def test_a_saved_report_that_makes_no_sense_does_not_stop_box_beacon_starting(monkeypatch, capsys):

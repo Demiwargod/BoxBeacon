@@ -129,4 +129,5 @@ button.text.danger { color: #a82722; margin-left: auto; }
   .question { grid-template-columns: 26px minmax(0, 1fr); } .question .buttons { grid-column: 1 / -1; } .form .two { grid-template-columns: 1fr; } .name-box .line-of-code { flex-direction: row; }
   .cards-on-phone, .cards-on-phone tbody { display: block; } .cards-on-phone thead { display: none; } .cards-on-phone tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 11px 14px; border-top: 1px solid var(--hair); }
   .cards-on-phone th, .cards-on-phone td { display: block; border: 0; padding: 0 !important; text-align: left; } .cards-on-phone td:nth-child(4) { grid-area: 1 / 2; } .cards-on-phone td.end { text-align: right; } .cards-on-phone td[data-label] { font-size: 12.5px; color: var(--muted); }
+  .cards-on-phone.stacked tr { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }

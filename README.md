@@ -34,6 +34,7 @@ Box Beacon watches your switches, access points, Raspberry Pis, Docker container
 - [Cloud storage and costs](#cloud-storage-and-costs)
 - [Users and roles](#users-and-roles)
 - [Reading it from another program](#reading-it-from-another-program)
+- [Asking an AI assistant](#asking-an-ai-assistant)
 - [History](#history)
 - [Wall screen](#wall-screen)
 - [Remote access](#remote-access)
@@ -979,6 +980,31 @@ New parts may be added. Nothing here will be renamed or taken away without a new
 
 Keys for other programs are part of the paid edition.
 
+## Asking an AI assistant
+
+Connect an AI assistant when you want one to dig into something for you: "why was the file server slow on Tuesday?", "what changed before the phones stopped?", "is anything about to go wrong?". It reads the logs, readings and events itself, and works through them.
+
+![AI assistants, in Settings](docs/assistants.png)
+
+**Nothing is connected until you connect it, and you say for how long**: an hour, a day, a week, or until you stop it. Any that you've added stay on the list, so the next time is one press of **Connect**.
+
+1. In **Settings → AI assistants**, press **Add an assistant** and copy the address.
+2. In your assistant's settings, look for **Add custom connector** or **Add MCP server**, and paste it in. If it asks how to sign in, choose **OAuth**.
+3. It brings you back to Box Beacon. Sign in as an admin, choose how long it may look, and press **Allow it to look**.
+4. Ask it something.
+
+**If it would rather have a key**, press **It wants a key** instead, and give it the address and the key. The key is only shown once.
+
+Any assistant that can use an MCP server will do. One that runs on the internet, such as an app on your phone, needs the https address you open Box Beacon with when you're out: see [Remote access](#remote-access). Signing in only works at an address that starts with `https`. A program on your own network can use `http://<address>:8080/mcp` with a key.
+
+**It can only look.** There's nothing in what it's given that changes, switches, restarts or deletes anything, here or on your devices, whatever it's told to do.
+
+**What it reads goes to the company that runs the assistant**: the names of your devices, their addresses on your own network, readings, events, and lines from logs. It's never told passwords or keys, the wall screen's address, hardware addresses, your address on the internet, who uses Box Beacon, or the notes you've written about a device. Anything in a log line that looks like a password, a key or an email address is taken out first. The same page lists what it has looked at.
+
+**If you use Cloudflare Access**, it stops an assistant before it gets to Box Beacon, whatever key it has. Let the assistants' own addresses through: in Zero Trust, go to **Access controls → Applications**, choose **Edit** on your Box Beacon application, then **Destinations → Manage public paths**. Add `/mcp`, `/mcp/*` and `/.well-known/*`, press **Apply**, then **Save**. Everything else still needs you to sign in, the page where you say yes included. `/mcp` answers nobody that isn't connected at that moment, and the other two only tell an assistant how to ask.
+
+AI assistants are part of the free edition.
+
 ## History
 
 Box Beacon keeps every reading for 30 days, then one average a day for a year, so a device's page can show roughly how it has run. Errors, events, issues and comments are kept in full for a year.
@@ -1224,6 +1250,7 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 - **Guessing passwords gets nowhere.** Every wrong one takes longer to be answered, up to 5 seconds, wherever it comes from, and only 20 can be tried at the same moment. Nobody is ever locked out by it.
 - **A second step when you want it.** [Two-step sign-in](#two-step-sign-in) works with any authenticator app. Each code works once. Five wrong ones send whoever it is back to the password, and after twenty in an hour only a recovery code gets into that account.
 - **Keys for other programs can only look.** Box Beacon keeps a fingerprint of each one, never the key, and none of them opens anything but the addresses made for programs.
+- **AI assistants can only look, and only while you've connected them.** None is connected until an admin signs in and says yes, or gives it a key, and each stops by itself when its time is up. What it's given opens one address, `/mcp`, where there are questions and nothing that acts. The addresses an assistant uses to ask are the only others that work without signing in. They're only there over https, they give nothing away, and the page where you say yes shows whose assistant it is. What it may be told is a fixed list, and passwords, keys and email addresses are taken out of log lines on the way. Text from your network could have been written to mislead an assistant, so it's told to treat all of it as information; even if one were fooled, there's nothing here for it to press.
 - **Nothing on your network can run code in the dashboard.** Names come from whatever is plugged in, so each one is made safe before it's shown. As a second lock, the page tells your browser to run nothing but Box Beacon's own scripts.
 - **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
 - **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
