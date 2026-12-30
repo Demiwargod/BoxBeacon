@@ -1638,7 +1638,8 @@ async def state(request: Request):
     """Everything the dashboard shows, and who is signed in."""
     if request.url.scheme == "https" and not came_from_outside(request):
         notice(dashboard_name_in_use, (request.url.hostname or "").lower())
-    return {**state_payload(), "user": getattr(request.state, "user", None)}
+    user = getattr(request.state, "user", None)
+    return {**state_payload(), "user": user and {**user, "two_step": two_step.on(user["id"])}}   # some pages ask for the number from their phone
 
 
 def mac_of(device: Device) -> str:
@@ -1719,7 +1720,7 @@ def found_in_menu(items: list[dict]) -> list[dict]:
 
 
 def menu_counts(now: float) -> dict:
-    """The numbers beside Building, IoT, Map, Cloud, Issues, New devices and Certificates in the menu."""
+    """The numbers beside the menu's entries: Building, IoT, Map, Cloud, Issues, New devices, Certificates and the Update controller."""
     bad = [row["level"] for row in site_certificates.rows(now) if row["level"] in ("warn", "crit")]
     try:
         security, old = patches.view(classified(now), every_report(), now)["counts"]["security"], too_old.count(too_old.rows(classified(now), made_by, now))
@@ -1735,7 +1736,7 @@ def menu_counts(now: float) -> dict:
     return {"building": plan, "issues": issues.counts(now), "new_devices": len(found["new"]), "arrivals": sum(not row["unknown"] for row in found["arrivals"]), "found": found_in_menu(found["new"]),
             "certificates": len(bad), "certificates_worst": "crit" if "crit" in bad else "warn" if bad else "ok",
             "cloud": len(cloud.problems(now)[0]), "cloud_on": bool(settings.values["cloud"]["connections"]), "map": network.to_check(),
-            "security": security, "old": old}
+            "security": security, "old": old, "assist": {"stopped": 1 if update_controller.block else 0}}
 
 
 class OfficeFacts:

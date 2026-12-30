@@ -233,7 +233,7 @@ def still_well(before: dict, after: dict) -> dict:
     return {"ok": not wrong, "why": ". ".join(wrong) or "Everything that was running still is", "compare": compare}
 
 
-SECRET = re.compile(r"(?i)((?:pass(?:word|wd|phrase)?|secret|token|api[-_ ]?key|authorization|bearer)[\"']?\s*[:=\s]\s*[\"']?)[^\s\"',;]{3,}")
+SECRET = re.compile(r"(?i)((?:pass(?:word|wd|phrase)?|secret|token|api[-_ ]?key|authorization|bearer)[\"']?\s*[:=\s]\s*[\"']?(?:(?:bearer|basic)\s+)?)[^\s\"',;]{3,}")
 
 
 def clean(text: str) -> str:

@@ -38,6 +38,7 @@ from .thresholds import number
 from .update_controller import UpdateController
 from .update_helpers import UpdateHelpers
 
+LISTED = 40       # the names of the others, at most
 NAMED = 25        # security updates listed by name on each machine. The rest are counted
 DELAYS, TIMES = (1, 4, 8, 24), (0, 1, 2, 3, 5)
 
@@ -118,9 +119,10 @@ def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, r
                 key = (turn.start if turn else None, update["security"])
                 if key in others:
                     others[key]["count"] += 1
+                    others[key]["names"].append(line["name"])
                     others[key]["days"] = max(others[key]["days"], line["days"])
                 else:
-                    others[key] = {**line, "others": True}
+                    others[key] = {**line, "others": True, "names": [line["name"]]}
                     out.append(others[key])
         return out
 
@@ -148,12 +150,15 @@ def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, r
         for machine in rows:
             for line in machine["missing"]:
                 key = "" if line.get("others") else line["name"]
-                one = out.setdefault(key or f"others {line['security']}", {"name": line["name"] if key else "", "count": 0, "security": line["security"], "days": 0, "held": line["held"], "early": line["early"], "late": False, "machines": [], "goes": None})
-                one["count"] = max(one["count"], line["count"])
+                one = out.setdefault(key or f"others {line['security']}", {"name": line["name"] if key else "", "count": 0, "security": line["security"], "days": 0, "held": line["held"], "early": line["early"], "late": False, "machines": [], "names": set(), "goes": None})
+                one["names"] |= set(line.get("names") or [line["name"]])
                 one["days"], one["late"] = max(one["days"], line["days"]), one["late"] or line["late"]
-                one["machines"].append(machine["name"])
+                if machine["name"] not in one["machines"]:   # its others can go in on two different days
+                    one["machines"].append(machine["name"])
                 if line["goes"] and (not one["goes"] or line["goes"]["at"] < one["goes"]["at"]):
                     one["goes"] = {**line["goes"], "group": machine["group"]}
+        for one in out.values():
+            one.update(count=len(one["names"]), names=sorted(one["names"])[:LISTED])
         return sorted(out.values(), key=lambda u: (not u["name"], not u["security"], -u["days"], u["name"]))
 
     def view(now: float | None = None) -> dict:

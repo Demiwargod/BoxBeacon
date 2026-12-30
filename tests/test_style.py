@@ -16,7 +16,7 @@ import pytest
 from app.device_types import AREAS, TYPES
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
-SCRIPTS = ("pictures.js", "front.js", "web.js", "plan.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "building.js", "shape.js", "smart.js", "network.js", "patches.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "assistants.js", "changes.js", "signin.js", "cloud.js")
+SCRIPTS = ("pictures.js", "front.js", "web.js", "plan.js", "app.js", "events.js", "connected.js", "pages.js", "reports.js", "new-devices.js", "building.js", "shape.js", "smart.js", "network.js", "patches.js", "assist.js", "too-old.js", "office.js", "labels.js", "report.js", "internet.js", "settings.js", "alerts.js", "programs.js", "assistants.js", "changes.js", "signin.js", "cloud.js")
 
 
 def read(name: str) -> str:
