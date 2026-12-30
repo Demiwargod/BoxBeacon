@@ -186,7 +186,7 @@ def test_a_machine_says_yes_and_shows_up_with_a_date(client, auth, sign):
 
 
 def test_nonsense_from_a_machine_does_no_harm(client, auth, sign):
-    for said in ({"waiting": "lots"}, {"waiting": [None, 5, {"name": 7}, {"name": "x" * 9999, "new": []}]}, {"result": "done"}, {"result": {"turn": ["?"], "checks": 5}}, {"stage": {}, "looked": "soon"}, {"zone": "../../etc/passwd"}):
+    for said in ({"waiting": "lots"}, {"waiting": [None, 5, {"name": 7}, {"name": "x" * 9999, "new": []}]}, {"result": "done"}, {"result": {"turn": ["?"], "checks": 5}}, {"result": {"turn": "t", "checks": {"in": {"items": 5.5}, "well": {"compare": True}}, "log": 3}}, {"person": "somebody"}, {"person": {"there": 5, "said": ["start"]}}, {"update_problem": 7}, {"stage": {}, "looked": "soon"}, {"zone": "../../etc/passwd"}):
         assert sign(**said).status_code == 200, said
     assert client.get("/api/updates-plan", headers=auth).status_code == 200
 

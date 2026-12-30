@@ -356,7 +356,8 @@ class UpdateController:
     def _check(given) -> dict:
         """One of the checks, tidied. One that didn't come is a "no"."""
         given = given if isinstance(given, dict) else {"ok": False, "why": "It didn't say"}
-        items = [{k: (v if isinstance(v, bool) else str(v if v is not None else "")[:160]) for k, v in item.items() if k in ("name", "before", "wanted", "after", "what", "ok")} for item in (given.get("items") or given.get("compare") or [])[:MOST] if isinstance(item, dict)]
+        given_rows = next((given[k] for k in ("items", "compare") if isinstance(given.get(k), list) and given[k]), [])
+        items = [{k: (v if isinstance(v, bool) else str(v if v is not None else "")[:160]) for k, v in item.items() if k in ("name", "before", "wanted", "after", "what", "ok")} for item in given_rows[:MOST] if isinstance(item, dict)]
         return {"ok": given.get("ok") is True, "why": str(given.get("why") or "")[:400], "rows": items, **{k: number(given.get(k)) for k in ("restarted_at", "back_at") if given.get(k)}}
 
     @staticmethod
