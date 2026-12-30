@@ -96,6 +96,8 @@ DEFAULTS = {
     # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
     "patches": {"skipped": {}, "looked": {}},
     "keys": {"all": []},  # keys for other programs, as fingerprints (app/keys.py)
+    # AI assistants that may look (app/assistants.py). None until someone connects one.
+    "assistants": {"all": []},
     "too_old": {},  # what people found out about things whose maker may have stopped fixing them (app/too_old.py)
     # What people have written down: where things are, who to call and what the next person should know (app/written_down.py).
     "written": {"devices": {}, "people": [], "provider_phone": "", "first": "", "wall": False, "passwords": "", "handover": ""},

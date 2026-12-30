@@ -1,14 +1,17 @@
 """
-Keys for other programs: a way to read Box Beacon without anyone's password.
+Keys for other programs and for AI assistants: a way to read Box Beacon without anyone's password.
 
 What it does:
     Makes a long random key for each program that's allowed to read what Box
     Beacon knows: a dashboard, a help desk, a script. Only its fingerprint is
     kept, so the key is shown once and can't be read back. A key can only look,
-    never change anything, and only at the addresses under /api/v1/. Taking it
-    away works at once.
+    never change anything. Taking it away works at once.
 
-What uses it: app/main.py (the login check) and app/api_outside.py.
+    There are two lists, and a key from one is no use for the other: programs
+    read the addresses under /api/v1/, and assistants ask at /mcp
+    (app/assistants.py).
+
+What uses it: app/main.py (the login check), app/api_outside.py and app/assistants.py.
 What it needs: app/settings.py, where the fingerprints are saved.
 """
 
@@ -33,18 +36,18 @@ def fingerprint(key: str) -> str:
 class Keys:
     """The keys there are, and when each was last used."""
 
-    def __init__(self, settings):
-        """They're in settings.values["keys"]."""
-        self.settings = settings
+    def __init__(self, settings, place: str = "keys", start: str = START):
+        """They're in settings.values[place], and every key begins with `start`."""
+        self.settings, self.place, self.start = settings, place, start
         self.used: dict[str, float] = {}  # key id -> when it was last used, since Box Beacon started
 
     @property
     def all(self) -> list[dict]:
         """Every key as it's saved: {"id", "name", "print", "end", "made", "by"}."""
-        return self.settings.values["keys"]["all"]
+        return self.settings.values[self.place]["all"]
 
-    def make(self, name: str, by: str) -> tuple[dict, str]:
-        """A new key. Returns what's saved about it, and the key itself, which is never seen again."""
+    def make(self, name: str, by: str, **also) -> tuple[dict, str]:
+        """A new key. Returns what's saved about it, with anything in `also` beside it, and the key itself, which is never seen again."""
         name = " ".join(str(name or "").split())
         if not 1 <= len(name) <= 40 or re.search(r"[\x00-\x1f<>]", name):
             raise ValueError("Give it a name of 1 to 40 characters that says what will use it, e.g. Grafana.")
@@ -52,8 +55,8 @@ class Keys:
             raise ValueError(f"There's already a key called {name}. Remove that one first, or choose another name.")
         if len(self.all) >= MOST_KEYS:
             raise ValueError(f"You can have up to {MOST_KEYS} keys. Remove one that isn't used.")
-        key = START + secrets.token_urlsafe(24)
-        entry = {"id": "k-" + secrets.token_hex(4), "name": name, "print": fingerprint(key), "end": key[-4:], "made": time.time(), "by": by}
+        key = self.start + secrets.token_urlsafe(24)
+        entry = {"id": "k-" + secrets.token_hex(4), "name": name, "print": fingerprint(key), "end": key[-4:], "made": time.time(), "by": by, **also}
         self.all.append(entry)
         self.settings.save()
         return entry, key
@@ -73,7 +76,7 @@ class Keys:
         bearer = headers.get("authorization", "")
         if not given and bearer.lower().startswith("bearer "):
             given = bearer[7:].strip()
-        if not given.startswith(START):
+        if not given.startswith(self.start):
             return None
         wanted = fingerprint(given)
         entry = next((k for k in self.all if hmac.compare_digest(k["print"], wanted)), None)

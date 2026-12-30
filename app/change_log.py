@@ -43,6 +43,11 @@ WORDS = {
     ("PUT", "/api/cloud/budget/{connection_id}"): "Changed a cloud budget",
     ("POST", "/api/settings/keys"): "Made a key for another program",
     ("DELETE", "/api/settings/keys/{ident}"): "Removed a key for another program",
+    ("POST", "/api/settings/assistants"): "Connected an AI assistant with a key",
+    ("POST", "/assistant/allow"): "Let an AI assistant sign in",
+    ("POST", "/api/settings/assistants/{ident}/connect"): "Connected an AI assistant again",
+    ("POST", "/api/settings/assistants/{ident}/stop"): "Stopped an AI assistant from looking",
+    ("DELETE", "/api/settings/assistants/{ident}"): "Removed an AI assistant",
     ("PUT", "/api/internet"): "Changed the internet record's settings",
     ("PUT", "/api/device-types/devices/{dev_id:path}"): "Changed a device's type, name in its bubble or model",
     ("POST", "/api/device-types/rules"): "Added a rule for device types",
@@ -118,7 +123,8 @@ WORDS = {
 # These look, test or report. They change nothing worth a line, or have a story of their own, like issues.
 QUIET = {("POST", path) for path in (
     "/api/updates/check", "/api/settings/alerts/channels/{ident}/test", "/api/settings/email/test", "/api/reports/week/send", "/api/cloud/check", "/api/certificates/check", "/api/scan/start",
-    "/api/internet/test", "/api/switch-finder/look", "/api/switch-finder/try", "/api/agents/check-code", "/api/agents/updates/again", "/api/issues/{issue_id}/{what}", "/api/reported", "/api/me/two-step/start", "/api/building/shape", "/api/makes/look")}
+    "/api/internet/test", "/api/switch-finder/look", "/api/switch-finder/try", "/api/agents/check-code", "/api/agents/updates/again", "/api/issues/{issue_id}/{what}", "/api/reported", "/api/me/two-step/start", "/api/building/shape", "/api/makes/look",
+    "/mcp", "/mcp/register", "/mcp/token")}  # the last three are AI assistants, not people. Settings, AI assistants has a list of what they asked
 
 
 class ChangeLog:

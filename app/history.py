@@ -292,6 +292,35 @@ class History:
         found.update(self.db.execute(f"SELECT {LOCAL_DAY}, AVG(value) FROM readings WHERE series = ? AND ts >= ? GROUP BY 1", (number, int(since))))
         return [(round(day_start(day) / DAY), value) for day, value in sorted(found.items())]
 
+    def stretch(self, device_id: str, label: str, start: float, end: float, step: int) -> dict[int, tuple[float, float, float]]:
+        """Any stretch of time in equal steps: {step number: (average, lowest, highest)}. Steps with nothing in them are left out.
+
+        Days that are only kept as an average fill the one step their midday falls in.
+        """
+        number = self.series.get((device_id, label))
+        if number is None:
+            return {}
+        self._flush_if_possible()
+        start, end = int(start), int(end)
+        found = {}
+        for day, value in self.db.execute("SELECT day, average FROM daily WHERE series = ? AND day BETWEEN ? AND ?", (number, day_number(start), day_number(end))):
+            noon = day_start(day) + DAY / 2
+            if start <= noon < end:
+                found[int((noon - start) // step)] = (value, value, value)
+        for slot, *values in self.db.execute("SELECT (ts - ?) / ?, AVG(value), MIN(value), MAX(value) FROM readings WHERE series = ? AND ts >= ? AND ts < ? GROUP BY 1",
+                                             (start, step, number, start, end)):
+            found[slot] = tuple(values)
+        return found
+
+    def same_hours(self, device_id: str, label: str, start: float, end: float, days: int = 7) -> tuple[float | None, list[float]]:
+        """The average between two times, and between the same two times on each of the days before, where there was anything."""
+        number = self.series.get((device_id, label))
+        if number is None:
+            return None, []
+        ask = "SELECT AVG(value) FROM readings WHERE series = ? AND ts >= ? AND ts < ?"
+        now, *before = (self.db.execute(ask, (number, int(start - back * DAY), int(end - back * DAY))).fetchone()[0] for back in range(days + 1))
+        return now, [value for value in before if value is not None]
+
     def usage(self) -> dict:
         """What Settings → History shows: space used, the limit, free disk space, and how much is kept."""
         self._flush_if_possible()

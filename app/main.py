@@ -61,6 +61,9 @@ Endpoints:
     app/api_reports.py      the weekly report, power cuts, and lists as spreadsheets
     app/api_keys.py         keys for other programs, and who changed what
     app/api_outside.py      /api/v1/, the API for other programs
+    app/api_assistants.py   which AI assistants may look
+    app/assistant_talk.py   /mcp, where an AI assistant asks its questions
+    app/assistant_sign_in.py  how an assistant asks to be connected, and the page where an admin says yes
     app/api_office.py       what's too old, Cyber Essentials, stickers, and the pages an office prints
     app/api_building.py     the plan of the building, and the makes of smart things
 
@@ -89,6 +92,12 @@ role, checked here for every request (see app/users.py). The sign-in pages
 under /auth/ are the only pages shown before signing in.
 The one page without a login, the view-only wall screen, is not served here
 at all: it has its own port, local network only (app/wall.py).
+
+/mcp, where an AI assistant asks its questions, has a door of its own. A
+person's sign-in doesn't open it, and what does opens nothing else
+(app/assistants.py). It can only look. An assistant that asks to be connected
+uses the few addresses in NO_LOGIN in app/assistant_sign_in.py. They give
+nothing away, and an admin has to sign in here and say yes.
 """
 
 from __future__ import annotations
@@ -107,6 +116,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import psutil
@@ -115,13 +125,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_building, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, containers, printers_3d, weekly
+from . import __version__, api_alerts, api_assistants, api_building, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, assistant_sign_in, assistant_talk, containers, printers_3d, weekly
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
 from .wall_web import WallWeb
 from .agents import ID_PATTERN, build_device
 from .arrivals import Arrivals
+from .assistant_sign_in import ABOUT_ADDRESS, ALLOW as ASSISTANTS_ALLOWED_AT, NO_LOGIN as ASSISTANTS_INTRODUCE_AT, SignIns, own_address
+from .assistant_tools import Looks
+from .assistants import ADDRESS as ASSISTANTS_ASK_AT, NOT_ALLOWED as UNKNOWN_ASSISTANT, Assistants
 from .building import Building
 from .collectors import REGISTRY, build_collectors
 from .collectors.base import Collector, friendly_error
@@ -151,6 +164,7 @@ from .lists import Lists
 from .local_tls import LocalCertificates, https_link
 from .own_certificate import NameInUse, OwnCertificate
 from .mailer import GETS, Story, emails_for, letter, send as send_email
+from .meanings import explain
 from .messages import Channels
 from .network import Network, host_of
 from .outbox import Outbox
@@ -206,6 +220,8 @@ slow_down = SlowDown()
 two_step = TwoStep(users, off=os.environ.get("BOXBEACON_TWO_STEP", "").strip().lower() == "off")
 changes = ChangeLog(store.db)
 keys = Keys(settings)
+assistants = Assistants(settings)
+assistant_sign_ins = SignIns(assistants, cfg["general"]["data_dir"])
 too_old = TooOld(settings)
 written = WrittenDown(settings)
 password_helpers = ThreadPoolExecutor(2, thread_name_prefix="passwords")  # checking one is hard work on purpose: this keeps it away from everything else
@@ -1265,6 +1281,11 @@ async def require_login(request: Request, call_next):
         return await call_next(request)
     if not passwords_in_use() and SSO is None and entra is None:
         return HTMLResponse(SETUP_PAGE, status_code=503)
+    if path == ASSISTANTS_ASK_AT:
+        return await let_assistant_in(request, call_next)
+    if path in ASSISTANTS_INTRODUCE_AT or path.startswith("/.well-known/"):
+        # Signing in is only offered over https. A plain "no" tells an assistant to use a key; a sign-in page for people would only confuse it.
+        return await call_next(request) if path in ASSISTANTS_INTRODUCE_AT and request.url.scheme == "https" else JSONResponse({"detail": "Not Found"}, status_code=404)
     if path.startswith(OPEN_TO_KEYS) and request.method == "GET" and (key := keys.whose(request.headers)):
         request.state.user = {"id": key["id"], "name": key["name"], "email": "", "role": "reader", "via": "key"}
         return await call_next(request)
@@ -1277,6 +1298,8 @@ async def require_login(request: Request, call_next):
                            BUTTON.format(href="/auth/signout", text="Sign out"), status=403)
     if from_another_site(request):
         return JSONResponse({"detail": "Refused: that request came from another site."}, status_code=403)
+    if path == ASSISTANTS_ALLOWED_AT and (person["role"] != "admin" or request.url.scheme != "https"):
+        return signin_page("An admin has to do this", "<p>Only an admin can let an AI assistant look, and only at an address that starts with https. Ask whoever looks after Box Beacon.</p>", status=403)
     if not may(person["role"], request.method, path):
         return JSONResponse({"detail": "Your role can't do that. Ask a Box Beacon admin if you need to."}, status_code=403)
     request.state.user = person
@@ -1290,11 +1313,22 @@ async def require_login(request: Request, call_next):
     return response
 
 
+async def let_assistant_in(request: Request, call_next) -> Response:
+    """The way in for AI assistants, and only for them: nobody's password, cookie or role opens it, and what opens it opens nothing else."""
+    if from_another_site(request):
+        return JSONResponse({"detail": "Refused: that request came from another site."}, status_code=403)
+    request.state.assistant = assistants.who(request.headers)
+    if not request.state.assistant:
+        sign_in = f', resource_metadata="{own_address(request)}{ABOUT_ADDRESS}{ASSISTANTS_ASK_AT}", scope="look"' if request.url.scheme == "https" else ""
+        return JSONResponse({"detail": UNKNOWN_ASSISTANT}, status_code=401, headers={"WWW-Authenticate": f'Bearer realm="Box Beacon"{sign_in}'})
+    return await call_next(request)
+
+
 def names_now() -> dict[str, str]:
     """What everything with an id is called now, so the change log can say "Main NAS" and not "qnap:main-nas"."""
     names = {"unifi": "UniFi", "homeassistant": "Home Assistant", **{device.id: device.name for device in store.devices.values()}}
     names |= {pc_id: pc.get("name", "") for pc_id, pc in secure.pcs().items()} | {person_id: person["name"] for person_id, person in users.people.items()}
-    for things in (settings.values["alerts"]["channels"], settings.values["maintenance"]["windows"], settings.values["certificates"]["sites"], settings.values["cloud"]["connections"], keys.all):
+    for things in (settings.values["alerts"]["channels"], settings.values["maintenance"]["windows"], settings.values["certificates"]["sites"], settings.values["cloud"]["connections"], keys.all, assistants.keys.all):
         names |= {thing["id"]: thing["name"] for thing in things}
     return names
 
@@ -1348,8 +1382,8 @@ body{{font-family:"Chakra Petch",system-ui,"Segoe UI",sans-serif;background:#0E1
 main{{box-sizing:border-box;width:min(400px,calc(100vw - 32px));margin:24px 0;padding:30px 28px;background:#fff;border-radius:12px;border-top:4px solid #F5B400}}
 h1{{font-size:22px;font-weight:600;margin:14px 0 6px}}p{{font-size:15px;line-height:1.55;margin:10px 0;color:#3b4758}}
 form{{display:flex;flex-direction:column;gap:14px;margin:18px 0 6px}}label{{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}}
-input[type=text],input[type=password]{{font:inherit;font-weight:400;font-size:16px;padding:0 12px;min-height:46px;border:1px solid #c9d2de;border-radius:8px}}
-input:focus-visible,button:focus-visible,a:focus-visible{{outline:2px solid #F5B400;outline-offset:2px}}
+input[type=text],input[type=password],select{{font:inherit;color:inherit;background:#fff;font-weight:400;font-size:16px;padding:0 12px;min-height:46px;border:1px solid #c9d2de;border-radius:8px}}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{{outline:2px solid #F5B400;outline-offset:2px}}
 summary{{cursor:pointer;font-size:14px;min-height:32px;line-height:32px;color:#2458c6}}
 .keep{{flex-direction:row;align-items:center;font-weight:400;min-height:32px}}.keep input{{width:18px;height:18px;margin:0}}
 .go{{font:inherit;font-weight:600;font-size:16px;min-height:46px;display:grid;place-items:center;border-radius:8px;border:1px solid #14202f;background:#14202f;color:#fff;text-decoration:none;cursor:pointer}}
@@ -1810,9 +1844,17 @@ def type_of(device_id: str) -> str:
 @app.get("/api/events/{event_id}")
 async def one_event(event_id: int):
     """The whole story of one change: what it was, what it means, how long it lasted, and what else happened then."""
+    story = story_of(event_id)
+    if not story:
+        raise HTTPException(404, "That's too old to look up.")
+    return story
+
+
+def story_of(event_id: int) -> dict | None:
+    """One change's story, for its box on the dashboard and for an AI assistant. None if it's too old to have been kept."""
     event = store.event(event_id)
     if not event:
-        raise HTTPException(404, "That's too old to look up.")
+        return None
     now = time.time()
     story = episode(event, store.events(2000, event["device_id"]), store.events_between, type_of, network.place_of(event["device_id"]), now)
     device = store.devices.get(event["device_id"])
@@ -2574,6 +2616,14 @@ app.include_router(api_keys.routes(keys, changes, read_json=json_object))
 app.include_router(api_outside.routes(
     state=state_payload, mac_of=lambda device_id: mac_of(store.devices[device_id]), place_of=network.place_of, about=written.about, issues=lambda: issues.listing(),
     switches=lambda: network.switches_view()["switches"], internet=lambda days: internet_record.view(days=days), version=__version__))
+looks = Looks(SimpleNamespace(  # what an AI assistant's questions are answered from. Only what app/assistant_tools.py names in each is ever given out
+    state=state_payload, history=history, store=store, issues=issues, internet=internet_record, power_cuts=power_cuts.view, building=building, cloud=cloud, written=written, place_of=network.place_of,
+    patches=lambda: patches.view(classified(), every_report()), too_old=lambda: too_old.rows(classified(), made_by), certificates=lambda: site_certificates.rows(), hosts=lambda: containers.hosts_view(classified(), every_report()),
+    switches=lambda: network.switches_view()["switches"], story=story_of, meaning=lambda issue: explain(issue["check_name"], issue["detail"], type_of(issue["device_id"])),
+    people=lambda: {*(p["name"] for p in users.people.values()), *([UI_USER] if UI_USER else [])}, version=__version__))
+app.include_router(assistant_talk.routes(assistants, looks, __version__))
+app.include_router(assistant_sign_in.routes(assistant_sign_ins, page=lambda *given, **more: signin_page(*given, **more)))
+app.include_router(api_assistants.routes(assistants, through_cloudflare=SSO is not None, read_json=json_object))
 app.include_router(api_internet.routes(settings, internet_record, watch_changed=apply_settings, read_json=json_object))
 app.include_router(api_cloud.routes(settings, cloud, read_json=json_object, close_issues=issues.forget_device))
 app.include_router(api_people.routes(

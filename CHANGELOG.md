@@ -9,6 +9,29 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.5] - 2026-12-30
+
+Connect an AI assistant when you want one to work something out for you.
+
+### Added
+
+- **AI assistants**, in Settings: let the assistant you already use look at your logs, readings,
+  events, issues, switches and internet record, and ask it why something happened. It works with any
+  that can use an MCP server. **Nothing is connected until you connect it**, and you choose for how
+  long: an hour, a day, a week, or until you press **Stop**. Next time is one press of **Connect**.
+- **Nothing to copy but the address**: paste it into your assistant, and it brings you back to Box Beacon
+  to sign in and say yes. Assistants that would rather have a key can have one.
+- **It can only look.** It can't change, switch, restart or delete anything. It's never told passwords,
+  keys, hardware addresses, who uses Box Beacon or the wall screen's address, and the page lists what
+  it has looked at.
+- **What's unusual?** An assistant can have the last few hours of every graph compared with the same
+  hours on the seven days before, so it finds things that are odd before they're a problem.
+
+### Fixed
+
+- A name with half an emoji in it, which some programs send, could stop a change being saved. It's now
+  kept, with a question mark in its place.
+
 ## [2.4.4] - 2026-12-29
 
 Smart plugs, lights and heating by the names you gave them, with whether they're on, and a
