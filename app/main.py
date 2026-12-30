@@ -66,6 +66,7 @@ Endpoints:
     app/assistant_sign_in.py  how an assistant asks to be connected, and the page where an admin says yes
     app/api_office.py       what's too old, Cyber Essentials, stickers, and the pages an office prints
     app/api_building.py     the plan of the building, and the makes of smart things
+    app/api_update_controller.py   when each machine is updated, and how it went
 
   Secure agents for Windows and Mac (see app/secure_agents.py; the reports themselves use their own port, app/agent_listener.py):
     GET    /api/agents                      what Settings → Agents shows
@@ -125,7 +126,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, api_alerts, api_assistants, api_building, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_watch, arrivals as who_is_that, assistant_sign_in, assistant_talk, containers, printers_3d, weekly
+from . import __version__, api_alerts, api_assistants, api_building, api_cloud, api_help_desk, api_internet, api_keys, api_network, api_new_devices, api_office, api_outside, api_patches, api_people, api_reports, api_update_controller, api_watch, arrivals as who_is_that, assistant_sign_in, assistant_talk, containers, printers_3d, weekly
 from .agent_listener import AgentListener, build_app
 from .agent_updates import AgentUpdates
 from .wall import CHANGES_SHOWN, Screens, WallListener, build_wall_app, check_frame_host, short_key, wall_view
@@ -181,6 +182,8 @@ from .settings import Settings
 from .timing import DOWN_CHECKS, STAGE_RANK, good_share, is_down, scale, stage
 from .too_old import TooOld, end_of, system_of
 from .two_step import StartAgain, TooManyCodes, TwoStep
+from .update_controller import Facts as UpdateFacts, UpdateController
+from .update_helpers import UpdateHelpers
 from .passwords import matches
 from .users import MAIN_ADMIN, SavedSessions, SlowDown, TooManyTries, Users, may
 from .smart_things import EVERY as SMART_EVERY, SmartThings
@@ -296,7 +299,42 @@ def take_pc_report(pc: dict, message: dict, received: float) -> dict | None:
     return answer_agent(device, kind_of(pc["id"]), report)
 
 
-listener = AgentListener(secure, build_app(secure, take_pc_report),
+def machines_with_updates() -> list[tuple]:
+    """Every machine that could let Box Beacon update it: (id, name, the kind of system, its system in words)."""
+    out = []
+    for device_id, report in every_report().items():
+        device, waiting = store.devices.get(device_id), report.get("updates")
+        if device and isinstance(waiting, dict) and waiting.get("by") == "apt":
+            out.append((device_id, device.name, "linux", str(report.get("os") or "Linux")[:60]))
+    return sorted(out, key=lambda m: natural_key(m[1]))
+
+
+def not_answering(device_id: str) -> set[str]:
+    """What's wrong on one machine as seen from across the network: its own checks, and anything else watched at its address."""
+    machine = store.devices.get(device_id)
+    if not machine:
+        return set()
+    here = host_of(machine)
+    beside = {d.name for d in store.devices.values() if d.id != device_id and here and host_of(d) == here and d.status == Status.CRIT}
+    return beside | {c.name for c in machine.checks if c.status == Status.CRIT and c.name != "Agent"}
+
+
+def tell_admins(subject: str, detail: str, link: str, level: str) -> None:
+    """News about updates. It goes to everyone who's told about anything, because it can't wait and nobody can have muted it."""
+    now, story = time.time(), Story(subject, detail, level, f"{settings.link()}/#{link}" if settings.link() else "")
+    channels.news(subject, [story], now)
+    if settings.values["email"]["enabled"]:
+        outbox.add([(person["email"], subject, *letter([story])) for person in settings.values["email"]["recipients"]], now)
+
+
+update_helpers = UpdateHelpers(secure)
+update_controller = UpdateController(store.db, settings, update_helpers, UpdateFacts(
+    name=lambda d: store.devices[d].name if d in store.devices else d.split(":", 1)[-1], system=lambda d: "windows" if d.startswith("pc:") else "linux",
+    first_seen=lambda d, name: patches.first_seen(d, name), not_answering=not_answering,
+    hosts_us=lambda d: any("boxbeacon" in f"{c.get('name')} {c.get('image')}".lower().replace("-", "") for c in every_report().get(d, {}).get("containers") or [] if isinstance(c, dict)),
+    server=lambda d: d in store.devices and sort_device(store.devices[d], settings.values["device_types"]).type == "server"), tell_admins)
+
+listener = AgentListener(secure, build_app(secure, take_pc_report, update_helpers, update_controller.asked),
                          port=int(os.environ.get("BOXBEACON_AGENT_LISTEN_PORT") or 8443))
 
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
@@ -423,7 +461,7 @@ async def watchdog() -> None:
     most: whatever goes wrong with the others, the alerts still go out.
     """
     while True:
-        for part in (look_at_agents, record_areas, look_for_issues, look_for_arrivals, look_for_power_cuts, store.write_reports):
+        for part in (look_at_agents, record_areas, look_for_issues, look_for_arrivals, look_for_power_cuts, update_controller.tick, store.write_reports):
             try:
                 part()
             except Exception as problem:
@@ -445,6 +483,7 @@ async def housekeeping() -> None:
                 store.retention_days = keep
                 store.prune()
                 issues.prune(keep)
+                update_controller.prune()
                 cloud.prune()
                 internet_record.prune(keep)
                 power_cuts.prune(keep)
@@ -1083,7 +1122,7 @@ UI_PASS = os.environ.get("UI_PASSWORD", "")
 # healthz is for Docker; the logo is public. These are whole addresses, never the start of one:
 # /static/logo.svg/../app.js starts like the logo, but it isn't the logo.
 OPEN_PATHS = frozenset({"/api/agent/report", "/api/updater/instructions", "/api/updater/report", "/healthz", "/static/logo.svg",
-                        "/api/enrol", "/api/enrol/windows", "/api/enrol/mac", "/api/enrol/linux"})
+                        "/api/enrol", "/api/enrol/windows", "/api/enrol/mac", "/api/enrol/linux", "/api/enrol/updates", "/api/enrol/updates/linux"})
 # The sign-in pages themselves: they can't need a login to show (see "sign-in pages" below).
 SIGNIN_PATHS = ("/auth/signin", "/auth/password", "/auth/entra/start", "/auth/entra/callback", "/password-signin", "/auth/signout", "/auth/code")
 PASSWORD_COOKIE = "bb_login"
@@ -1923,6 +1962,8 @@ def forget_everything(dev_id: str) -> None:
     patches.forget(dev_id)
     book.forget(dev_id)
     issues.forget_device(dev_id)
+    update_helpers.take_back(dev_id)
+    update_controller.forget(dev_id)
     settings.forget_behind(dev_id)
     written.forget(dev_id)
 
@@ -2608,6 +2649,7 @@ app.include_router(api_network.routes(
     unifi_addresses=lambda: {host_of(device) for device in store.devices.values() if device.id.startswith("unifi:")} - {""},
     hosts=lambda: containers.hosts_view(classified(), every_report())))
 app.include_router(api_building.routes(settings, building, smart, read_now=look_at_smart_things, read_json=json_object))
+app.include_router(api_update_controller.routes(update_controller, update_helpers, could=machines_with_updates, two_step=two_step, read_json=json_object))
 app.include_router(api_patches.routes(settings, patches, everything=lambda: classified(), reports=every_report, read_json=json_object))
 lists = Lists(classified, issues, store, lambda: patches.view(classified(), every_report()), network, building, internet_record, history, made_by, mac_of)
 app.include_router(api_reports.routes(settings, week=lambda: write_weekly_report(), power_cuts=power_cuts.view, lists=lists.all(), read_json=json_object))

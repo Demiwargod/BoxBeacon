@@ -77,6 +77,11 @@ class Patches:
             self.db.commit()
         return min((known.get(n, now) for n in names), default=now)
 
+    def first_seen(self, device_id: str, name: str) -> float | None:
+        """When an update was first seen waiting on a machine, if it was."""
+        row = self.db.execute("SELECT at FROM patches_seen WHERE device = ? AND name = ?", (device_id, name)).fetchone()
+        return row[0] if row else None
+
     def forget(self, device_id: str) -> None:
         """A device has been removed."""
         self.db.execute("DELETE FROM patches_seen WHERE device = ?", (device_id,))
