@@ -321,6 +321,7 @@ def apply() -> None:
     """Install this turn's updates. What apt prints goes in apply.log, and how it ended in applied.json."""
     names = [u["name"] for u in (load("state.json").get("turn") or {}).get("updates", []) if NAME.match(str(u.get("name")))]
     code = 0
+    (FOLDER / "apply.log").touch(mode=0o600)
     with open(FOLDER / "apply.log", "w", encoding="utf-8") as log:
         if names:
             # Settings somebody has changed are kept. New packages come along only if one of these needs them.
@@ -497,6 +498,7 @@ def newer_helper(update) -> bool:
         if hashlib.sha256(data).hexdigest() != update["sha256"]:
             raise ValueError("The newer version on GitHub isn't the one Box Beacon expects, so it wasn't used.")
         step = "try"
+        new.touch(mode=0o600)
         new.write_bytes(data)
         if subprocess.run([sys.executable, str(new), "hello"], capture_output=True, timeout=60).returncode != 0:
             raise ValueError("The newer version didn't work here, so this one was kept.")
@@ -620,6 +622,10 @@ def install(server: str, code: str, fingerprint: str, program: str = "") -> None
             raise Problem("The fingerprints don't match, so this isn't your Box Beacon. Nothing was installed. Check the address in the line, and take this machine back in Update controller, Machines.")
         (working / "config.json").write_text(json.dumps({"report_url": joined["report_url"]}), encoding="utf-8")
         tell(working, message({}, [], 0, only_hello=True))
+        # Only root may read or change any of it. Said outright, because a folder can have rules of its own for new files.
+        os.chmod(working, 0o700)
+        for file in working.iterdir():
+            os.chmod(file, 0o600)
         shutil.rmtree(FOLDER, ignore_errors=True)
         working.replace(FOLDER)
     except BaseException:
@@ -653,7 +659,6 @@ def main() -> None:
     for name in ("server", "code", "fingerprint", "program"):
         parser.add_argument(f"--{name}", default="")
     given = parser.parse_args()
-    os.umask(0o022)   # some machines let a whole group change new files, and nobody but root may change these
     try:
         if given.command == "install":
             install(given.server, given.code, given.fingerprint, given.program)
