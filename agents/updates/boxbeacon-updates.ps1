@@ -564,7 +564,7 @@ function Install-Turn {
                     $number = if ($one.HResult) { $one.HResult } else { $fetched.GetUpdateResult($n).HResult }
                     $good = $one.ResultCode -in 2, 3    # succeeded, or succeeded with something to say
                     $id = $these.Item($n).Identity
-                    $results += @{ new = "$($id.UpdateID).$($id.RevisionNumber)"; name = "$($these.Item($n).Title)"; ok = $good; code = $(if (-not $good) { '0x{0:x8}' -f $number }) }
+                    $results += @{ new = "$($id.UpdateID).$($id.RevisionNumber)"; name = "$($these.Item($n).Title)"; ok = $good; code = $(if ($good) { '' } else { '0x{0:x8}' -f $number }) }
                 }
             }
         }
@@ -626,7 +626,7 @@ function Get-Result {
     param([hashtable]$State, [long]$Now)
     $after = Get-Picture
     $isInstalled = { param([string]$Id) Test-InstalledUpdate $Id }
-    $code = "$(@($State.applied.results | Where-Object { $_ -and $_.code } | ForEach-Object { $_.code }) | Select-Object -First 1)"
+    $code = "$(@($State.applied.results | Where-Object { $_ -and -not $_.ok } | ForEach-Object { $_.code }) | Select-Object -First 1)"
     if (-not $code -and $State.applied.problem) { $code = "$($State.applied.problem)".Split(' ')[0] }
     $whole = @($State.applied.results | Where-Object { $_ } | ForEach-Object { "$(if ($_.ok) { 'Installed' } else { "Failed with $($_.code)" }): $($_.name)" }) + @("$($State.applied.problem)" | Where-Object { $_ })
     return @{

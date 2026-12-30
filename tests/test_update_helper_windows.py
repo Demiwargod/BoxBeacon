@@ -133,7 +133,7 @@ Test-WentIn $kept.turn @{ results = @() } 'b' 'b' { $false }""")
 @needs_powershell
 def test_a_failure_carries_windows_own_code(pc):
     got = pc(TURN + """
-Save-Kept $AppliedFile @{ results = @(@{ new = $id; name = 'x'; ok = $false; code = '0x80070070' }); restart = $false; problem = ''; ended = 1200 }
+Save-Kept $AppliedFile @{ results = @(@{ new = 'other'; name = 'went in'; ok = $true; code = '' }, @{ new = $id; name = 'x'; ok = $false; code = '0x80070070' }); restart = $false; problem = ''; ended = 1200 }
 Step-Turn $state 1200; Step-Turn $state 1260
 $state.result""")
     from app.update_reasons import why
