@@ -437,7 +437,7 @@ function Test-WentIn {
     <# 1. Did it go in? Windows' own list of what's installed, looked at afresh, and never what the installer said. #>
     param($Turn, $Applied, [string]$BuildBefore, [string]$BuildNow, [scriptblock]$IsInstalled)
     $items = @()
-    foreach ($update in @($Turn.updates)) {
+    foreach ($update in @($Turn.updates | Where-Object { $_ })) {
         $there = [bool](& $IsInstalled "$($update.new)")
         $said = @($Applied.results | Where-Object { $_ -and $_.new -eq $update.new }) | Select-Object -First 1
         $after = if ($there) { 'Installed' } elseif ($said -and $said.code) { "Not installed: $($said.code)" } else { 'Not installed' }
@@ -448,9 +448,15 @@ function Test-WentIn {
         }
         $items += @{ name = $update.name; before = 'Not installed'; wanted = 'Installed'; after = $after; ok = $there }
     }
+    $gone = @($Turn.gone | Where-Object { $_ })
+    $also = if ($gone.Count) { "$($gone.Count) $(if ($gone.Count -eq 1) { "wasn't" } else { "weren't" }) offered any more by the time its turn came" } else { '' }
     $missing = @($items | Where-Object { -not $_.ok })
-    if ($missing.Count) { return @{ ok = $false; why = "$($missing.Count) of $($items.Count) didn't go in: $((@($missing | Select-Object -First 3 | ForEach-Object { $_.name })) -join ', ')"; items = $items } }
-    $why = if ($items.Count -eq 1) { 'It is in' } else { "All $($items.Count) are in" }
+    $items += @($gone | ForEach-Object { @{ name = "$_"; before = 'Not installed'; wanted = ''; after = 'Not offered any more'; ok = $true } })
+    if (-not @($Turn.updates | Where-Object { $_ }).Count) { return @{ ok = $true; why = "Nothing went in. $(if ($also) { $also } else { 'It only had to restart' })"; items = $items } }
+    if ($missing.Count) { return @{ ok = $false; why = "$($missing.Count) of $($items.Count - $gone.Count) didn't go in: $((@($missing | Select-Object -First 3 | ForEach-Object { $_.name })) -join ', ')"; items = $items } }
+    $many = $items.Count - $gone.Count
+    $why = if ($many -eq 1) { 'It is in' } else { "All $many are in" }
+    if ($also) { $why += ". $also" }
     if ($BuildBefore -and $BuildNow -ne $BuildBefore) { $why += ", and Windows went from build $BuildBefore to $BuildNow" }
     return @{ ok = $true; why = $why; items = $items }
 }
@@ -515,10 +521,13 @@ function Get-LogEntries {
 function Start-Turn {
     <# Its turn has come. Only updates that Windows found for itself count, whatever Box Beacon named. #>
     param([hashtable]$State, $Turn, $Found)
-    $wanted = @()
-    foreach ($one in @($Turn.updates)) { $wanted += @(@($Found) | Where-Object { $_ -and $one -and $_.name -eq "$($one.name)" }) }
+    $wanted = @(); $gone = @()
+    foreach ($one in @($Turn.updates | Where-Object { $_ })) {
+        $mine = @(@($Found) | Where-Object { $_ -and $_.name -eq "$($one.name)" })
+        if ($mine.Count) { $wanted += $mine } else { $gone += Format-Line "$($one.name)" }    # it went in some other way, or a newer one has taken its place
+    }
     foreach ($old in 'restarted_at', 'back_at', 'applied', 'result', 'restart_left', 'asked', 'said') { $State.Remove($old) }
-    $State.turn = @{ id = "$($Turn.id)".Substring(0, [math]::Min(60, "$($Turn.id)".Length)); updates = $wanted; restart_by = [double]$Turn.restart_by }
+    $State.turn = @{ id = "$($Turn.id)".Substring(0, [math]::Min(60, "$($Turn.id)".Length)); updates = $wanted; gone = $gone; restart_by = [double]$Turn.restart_by }
     $State.stage = 'installing'
     $State.before = Get-Picture
     $State.installing_at = Get-Now

@@ -122,6 +122,15 @@ def test_installed_is_not_believed_until_the_build_is_running(pc):
 
 
 @needs_powershell
+def test_nothing_is_never_called_everything(pc):
+    got = pc("""$state = @{}
+Start-Turn $state ([pscustomobject]@{ id = 't1'; restart_by = 5; updates = @([pscustomobject]@{ name = 'Went in by itself' }) }) (Get-Waiting $Offered)
+$kept = Read-Kept $StateFile
+Test-WentIn $kept.turn @{ results = @() } 'b' 'b' { $false }""")
+    assert got["ok"] and got["why"] == "Nothing went in. 1 wasn't offered any more by the time its turn came" and [i["after"] for i in got["items"]] == ["Not offered any more"]
+
+
+@needs_powershell
 def test_a_failure_carries_windows_own_code(pc):
     got = pc(TURN + """
 Save-Kept $AppliedFile @{ results = @(@{ new = $id; name = 'x'; ok = $false; code = '0x80070070' }); restart = $false; problem = ''; ended = 1200 }

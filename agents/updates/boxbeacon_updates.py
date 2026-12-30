@@ -196,12 +196,17 @@ def went_in(turn: dict, now: dict[str, tuple[str, str]], restart_left: bool = Fa
     for update in turn["updates"]:
         version, status = now.get(update["name"], ("", ""))
         items.append({"name": update["name"], "before": update.get("now", ""), "wanted": update["new"], "after": version, "ok": status.startswith("ii") and at_least(version, update["new"])})
-    missing, (running, newest) = [i["name"] for i in items if not i["ok"]], kernels()
+    missing, (running, newest), many = [i["name"] for i in items if not i["ok"]], kernels(), len(items)
+    gone = turn.get("gone") or []
+    also = f"{len(gone)} {'was' if len(gone) == 1 else 'were'}n't offered any more by the time its turn came" if gone else ""
+    items += [{"name": name, "before": "", "wanted": "", "after": "Not offered any more", "ok": True} for name in gone]
     if missing:
-        return {"ok": False, "why": f"{len(missing)} of {len(items)} didn't go in: {', '.join(missing[:5])}", "items": items}
+        return {"ok": False, "why": f"{len(missing)} of {many} didn't go in: {', '.join(missing[:5])}", "items": items}
     if running != newest and not restart_left:
         return {"ok": False, "why": f"The new kernel, {newest}, is installed, but it's still running {running}", "items": items}
-    return {"ok": True, "why": f"{'It is' if len(items) == 1 else f'All {len(items)} are'} the new version" + (f", and it's running the newest kernel, {running}" if any(i["name"].startswith("linux-image") for i in items) else ""), "items": items}
+    if not many:
+        return {"ok": True, "why": f"Nothing went in. {also or 'It only had to restart'}", "items": items}
+    return {"ok": True, "why": f"{'It is' if many == 1 else f'All {many} are'} the new version" + (f", and it's running the newest kernel, {running}" if any(i["name"].startswith("linux-image") for i in items) else "") + (f". {also}" if also else ""), "items": items}
 
 
 def came_back(state: dict) -> dict:
@@ -297,7 +302,9 @@ def begin(state: dict, turn: dict, found: list[dict]) -> None:
     """Its turn has come. Only updates this machine found for itself count, whatever Box Beacon named."""
     mine = {u["name"]: u for u in found}
     wanted = [mine[u["name"]] for u in turn.get("updates", []) if isinstance(u, dict) and u.get("name") in mine]
-    state.update(turn={"id": str(turn["id"])[:60], "updates": wanted, "restart_by": float(turn.get("restart_by") or 0)}, stage="installing", before=picture(), installing_at=time.time(),
+    # One that isn't on its list any more went in some other way, or a newer one has taken its place.
+    gone = [u["name"] for u in turn.get("updates", []) if isinstance(u, dict) and NAME.match(str(u.get("name"))) and u["name"] not in mine]
+    state.update(turn={"id": str(turn["id"])[:60], "updates": wanted, "gone": gone, "restart_by": float(turn.get("restart_by") or 0)}, stage="installing", before=picture(), installing_at=time.time(),
                  restarted_at=None, back_at=None, applied=None, result=None, restart_left=False)
     for old in ("applied.json", "apply.log"):
         (FOLDER / old).unlink(missing_ok=True) if sys.version_info >= (3, 8) else (FOLDER / old).exists() and (FOLDER / old).unlink()

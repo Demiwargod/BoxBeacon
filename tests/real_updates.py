@@ -131,18 +131,19 @@ def only_admins_can_change_it() -> str:
         return powershell("$fine = 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'; Get-ChildItem 'C:\\Program Files\\Box Beacon Update Helper' -Recurse | ForEach-Object { $_.FullName } | "
                           "ForEach-Object { $path = $_; (Get-Acl $path).Access | Where-Object { $_.AccessControlType -eq 'Allow' -and \"$($_.FileSystemRights)\" -match 'Write|Modify|FullControl|Delete|ChangePermissions|TakeOwnership|Create' } | "
                           "ForEach-Object { $sid = $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value; if ($fine -notcontains $sid) { \"$path $($_.IdentityReference) $($_.FileSystemRights)\" } } }").strip()
-    return run("sudo", "find", str(FOLDER), "(", "!", "-user", "root", "-o", "-perm", "/022", ")").strip()
+    return run("sudo", "find", str(FOLDER), "(", "!", "-user", "root", "-o", "-perm", "/022", ")", "-ls").strip()
 
 
-def press(button: str) -> bool:
-    """Press a button on the question, the way somebody at the PC would. False if it isn't on the screen."""
-    return "pressed" in powershell(f"""Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+def press(button: str) -> str:
+    """Press a button on the question, the way somebody at the PC would. Gives back what the question said, or "" if it isn't on the screen."""
+    said = powershell(f"""Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $name = [Windows.Automation.AutomationElement]::NameProperty
 $window = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition $name, 'Box Beacon'))
 if (-not $window) {{ 'not there'; exit }}
-$window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object {{ $_.Current.Name }}
+$window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object {{ "$($_.Current.Name)  [$($_.Current.BoundingRectangle)]" }}
 $button = $window.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition $name, '{button}'))
 if ($button) {{ $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); 'pressed' }}""", wrong_is_fine=True)
+    return said if "pressed" in said else ""
 
 
 def picture(name: str) -> None:
@@ -203,12 +204,16 @@ def one_goes_in(site: Site) -> None:
         if until("it starts, or somebody is asked first", lambda: site.plan()["asking"] or site.plan()["results"], 300) and site.plan()["asking"]:
             time.sleep(8)
             picture("question")
-            until("the question is on the screen, and Start now can be pressed", lambda: press("Start now"), 120)
+            say(until("the question is on the screen, and Start now can be pressed", lambda: press("Start now"), 120))
     done = until("its turn is over", lambda: next((r for r in site.plan()["results"] if r["status"] != "going"), None), 2400)
     say(json.dumps({"status": done["status"], "checks": {k: [c["ok"], c["why"]] for k, c in done["checks"].items()}, "updates": [u["name"] for u in done["updates"]], "reason": done.get("reason")}, indent=1))
     say(json.dumps(done["log"][:12], indent=1))
-    check("only the one that was sent went in", [u["name"] for u in done["updates"]] == [name], done["updates"])
+    say(json.dumps(done["checks"]["in"]["rows"], indent=1))
+    show_logs()
+    check("only the one that was sent went in", [u["name"] for u in done["updates"]] == [name] and len(done["checks"]["in"]["rows"]) == 1, done)
     check("it went in", done["checks"]["in"]["ok"], done["checks"]["in"])
+    if done["checks"]["in"]["rows"][0]["after"] == "Not offered any more":
+        say("It had gone in some other way by the time its turn came, and it says so. So nothing was installed today.")
     if done["checks"]["back"]["ok"]:
         check("and it passed", done["status"] == "passed" and not site.plan()["block"], done)
     else:

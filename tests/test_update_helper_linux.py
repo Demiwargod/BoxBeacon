@@ -77,7 +77,7 @@ def test_it_only_installs_what_it_found_for_itself(helper, monkeypatch):
     monkeypatch.setattr(helper, "picture", well)
     state = {}
     helper.begin(state, {"id": "t1", "updates": [{"name": "nano", "new": "99-from-somebody-else"}, {"name": "rootkit"}, "junk", {"name": "--reinstall"}], "restart_by": 5}, helper.upgradable(LISTING, set()))
-    assert [(u["name"], u["new"]) for u in state["turn"]["updates"]] == [("nano", "8.4-1")]
+    assert [(u["name"], u["new"]) for u in state["turn"]["updates"]] == [("nano", "8.4-1")] and state["turn"]["gone"] == ["rootkit"]
     assert any(command[0] == "systemd-run" for command in helper.commands), "apt has a service of its own"
 
 
@@ -149,6 +149,14 @@ def test_a_package_that_is_only_half_installed_did_not_go_in(helper):
     assert helper.went_in(turn, {"nano": ("8.4-1", "ii")})["why"] == "It is the new version"
     assert not helper.went_in(turn, {"nano": ("8.4-1", "iF")})["ok"], "unpacked and not set up"
     assert not helper.went_in(turn, {"nano": ("8.3-1", "ii")})["ok"] and not helper.went_in(turn, {})["ok"]
+
+
+def test_nothing_is_never_called_everything(helper):
+    said = helper.went_in({"updates": [], "gone": ["nano"]}, {})
+    assert said["ok"] and said["why"] == "Nothing went in. 1 wasn't offered any more by the time its turn came" and said["items"][0]["after"] == "Not offered any more"
+    both = helper.went_in({"updates": [{"name": "nano", "now": "8.3-1", "new": "8.4-1"}], "gone": ["curl", "jq"]}, {"nano": ("8.4-1", "ii")})
+    assert both["why"] == "It is the new version. 2 weren't offered any more by the time its turn came" and len(both["items"]) == 3
+    assert helper.went_in({"updates": []}, {})["why"] == "Nothing went in. It only had to restart"
 
 
 def test_a_new_kernel_that_is_not_running_is_noticed(helper, monkeypatch):
