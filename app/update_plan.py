@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from itertools import islice
 from typing import Iterator
 from zoneinfo import ZoneInfo, available_timezones
@@ -59,9 +60,15 @@ def clock(text: str) -> time:
     return datetime.strptime(str(text), "%H:%M").time()
 
 
+@lru_cache(1)
+def every_zone() -> frozenset[str]:
+    """The names of all of them. Looking takes a moment, because it goes through the disk, so it's done once."""
+    return frozenset(available_timezones())
+
+
 def zone(name: str) -> ZoneInfo:
     """A time zone by its name, such as "Europe/London". ValueError if there isn't one called that."""
-    if name not in available_timezones():
+    if name not in every_zone():
         raise ValueError(f"There's no time zone called {str(name)[:40]}.")
     return ZoneInfo(name)
 

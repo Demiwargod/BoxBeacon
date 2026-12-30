@@ -33,10 +33,11 @@ from cryptography import x509
 
 from . import pki
 from .files import read_json
-from .pi_installer import checked_line, fingerprint_of
+from .pi_installer import NOT_OURS, checked_line, fingerprint_of
 from .secure_agents import CODE_LIFETIME, MAX_WRONG_CODES, WRONG_CODE_WINDOW, AgentError, SecureAgents, _hash, tidy_one_time_code
 
-PROGRAMS = {"linux": Path(__file__).parent.parent / "agents" / "updates" / "boxbeacon_updates.py"}
+FOLDER = Path(__file__).parent.parent / "agents" / "updates"
+PROGRAMS = {"linux": FOLDER / "boxbeacon_updates.py", "windows": FOLDER / "boxbeacon-updates.ps1"}
 MOST = 500
 
 
@@ -87,7 +88,7 @@ class UpdateHelpers:
         if not self.secure.state.get("address"):
             raise AgentError("First save the address machines use to reach Box Beacon, in Settings, Agents.", 409)
         if system not in PROGRAMS:
-            raise AgentError("Box Beacon can't update this kind of machine yet. It can update a Raspberry Pi, and Linux machines that use apt, such as Debian and Ubuntu.", 409)
+            raise AgentError("Box Beacon can't update this kind of machine yet. It can update a Windows PC, a Raspberry Pi, and Linux machines that use apt, such as Debian and Ubuntu.", 409)
         if self.of(device_id):
             raise AgentError(f"{name} has already said yes.", 409)
         if len(self.all) >= MOST:
@@ -105,6 +106,10 @@ class UpdateHelpers:
     def line(self, code: str, system: str) -> str:
         """The line to paste on the machine. It holds the program's fingerprint, and Box Beacon's own, so it can't be fooled into joining something else."""
         server, own, sent = self.secure.dashboard_url(), self.secure.state["fingerprint"], fingerprint_of(self.program(system))
+        if system == "windows":   # the file name is in double quotes because the Windows temp folder can contain spaces
+            return (f"$c='{code}'; $f=\"$env:TEMP\\boxbeacon-updates.ps1\"; iwr {server}/api/enrol/updates/windows -Headers @{{'X-Enrol-Code'=$c}} -UseBasicParsing "
+                    f"-OutFile $f; if ((Get-FileHash $f).Hash -eq '{sent}') {{ powershell -ExecutionPolicy Bypass -File $f "
+                    f"-Install -Server {server} -Code $c -Fingerprint '{own}' }} else {{ throw '{NOT_OURS}' }}")
         return checked_line(f"{server}/api/enrol/updates/{system}", code, sent) + f" install --server {server} --code {code} --fingerprint '{own}' --program {sent}"
 
     @staticmethod

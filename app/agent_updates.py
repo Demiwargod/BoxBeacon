@@ -30,7 +30,8 @@ import time
 from pathlib import Path
 
 FOLDER = Path(__file__).parent.parent / "agents"
-FILES = {"windows": "windows/boxbeacon-secure-agent.ps1", "mac": "mac/boxbeacon_mac_agent.py", "linux": "python/boxbeacon_agent.py"}
+FILES = {"windows": "windows/boxbeacon-secure-agent.ps1", "mac": "mac/boxbeacon_mac_agent.py", "linux": "python/boxbeacon_agent.py",
+         "helper-linux": "updates/boxbeacon_updates.py", "helper-windows": "updates/boxbeacon-updates.ps1"}   # the last two install updates (app/update_helpers.py)
 OFFICIAL = "https://raw.githubusercontent.com/Demiwargod/BoxBeacon/refs/tags"
 VERSION_LINE = re.compile(r"""^\$?VERSION = ['"](\d+\.\d+\.\d+)['"]""", re.MULTILINE | re.IGNORECASE)
 WAIT_FOR_THE_FIRST = 15 * 60  # if the first one isn't back by then (a laptop that was closed, say), another goes first

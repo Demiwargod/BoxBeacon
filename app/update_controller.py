@@ -34,11 +34,12 @@ from datetime import datetime, timedelta, timezone
 from itertools import islice
 from typing import Callable
 
+from . import update_asking as asking
 from . import update_plan as plans
 from .thresholds import number
 from .update_reasons import why
 
-SILENT_AFTER = 45 * 60          # half way through a turn, and nothing heard for this long
+SILENT_AFTER = {"windows": 90 * 60, "linux": 45 * 60}   # half way through a turn, and nothing heard for this long. Windows can sit on "Working on updates" for an hour
 OUTSIDE_AFTER = 10 * 60         # how long things on it are given to answer again
 LOOK_AFTER = 3600
 STUCK = 28 * 86400              # an update that keeps changing has never waited long enough: after this it goes in anyway
@@ -71,6 +72,7 @@ class UpdateController:
         db.commit()
         self.heard: dict[str, dict] = self._get("heard", {})      # device -> its last message, and when
         self.block: dict | None = self._get("block", None)
+        self.asking: dict[str, dict] = self._get("asking", {})    # device -> what the person at it has been asked, and how often it was put off
         self.done: dict[str, float] = self._get("done", {})       # device -> the start of the last window it's finished with
 
     # ------------------------------------------------------------------ remembering
@@ -216,8 +218,8 @@ class UpdateController:
         if isinstance(result, dict):
             answer["got"] = self._take(device, result, now)
         elif str(message.get("stage") or "idle") == "idle":
-            if turn := self._turn(device, now):
-                answer["turn"] = turn
+            if turn := self._turn(device, now, message.get("person")):
+                answer.update(turn if "ask" in turn else {"turn": turn})
             elif look := self._look_due(device, now):
                 answer["look"] = look
         return answer
@@ -234,11 +236,16 @@ class UpdateController:
             updates, looked = before.get("waiting", []), before.get("looked", 0)
         self.db.executemany("INSERT OR IGNORE INTO update_seen VALUES (?,?,?)", [(u["name"], u["new"], now) for u in updates])
         self.heard[device] = {"at": now, "looked": min(now, looked), "stage": str(message.get("stage") or "idle")[:20], "waiting": updates, "restart_wanted": message.get("restart_wanted") is True,
-                              "helper": str(message.get("helper") or "")[:40], "kernel": str(message.get("kernel") or "")[:80], "own_updates": message.get("own_updates") is True, "zone": self._zone(message.get("zone")), "written": before.get("written", 0)}
+                              "helper": str(message.get("helper") or "")[:40], "kernel": str(message.get("kernel") or "")[:80], "own_updates": message.get("own_updates") is True, "zone": self._zone(message.get("zone")), "problem": self._problem(message.get("update_problem")), "written": before.get("written", 0)}
         about = {k: v for k, v in self.heard[device].items() if k not in ("at", "looked", "written")}
         if about != {k: v for k, v in before.items() if k not in ("at", "looked", "written")} or now - before.get("written", 0) > 600:   # writing wears an SD card out
             self.heard[device]["written"] = now
             self._keep("heard", self.heard)
+
+    @staticmethod
+    def _problem(said) -> dict | None:
+        """What went wrong when the helper tried a newer version of itself, if anything did."""
+        return {k: str(said.get(k) or "")[:300] for k in ("version", "step", "why")} if isinstance(said, dict) and said.get("version") else None
 
     @staticmethod
     def _zone(name) -> str:
@@ -248,8 +255,8 @@ class UpdateController:
         except ValueError:
             return ""
 
-    def _turn(self, device: str, now: float) -> dict | None:
-        """This machine's turn, if it's now."""
+    def _turn(self, device: str, now: float, person=None) -> dict | None:
+        """This machine's turn, if it's now, or {"ask": …} if the person at it has to be asked first."""
         plan, mine = self.plan, self.machine(device)
         if not plan["on"] or plan["paused"] or self.block or self.going(device):
             return None
@@ -258,10 +265,22 @@ class UpdateController:
             return None
         early = any(u["name"] in plan["early"] for u in self.waiting(device))
         window = self.next_turn(device, now, early)
-        if not window or window.start.timestamp() > now:
+        asks = isinstance(person, dict)        # only a helper that can put a question on the screen says who's there
+        if not window or window.start.timestamp() > now and not (asks and self.missed(device, now)):
             return None
         ahead = [r for r in self.going() if plans.GROUPS.index(r["group"]) < plans.GROUPS.index(mine["group"]) or mine["group"] == r["group"] == "platinum"]
         if ahead or self._early_ahead(device, plan, now):
+            return None
+        pressed = False
+        if asks and (self.ready(device, now) or self.heard[device]["restart_wanted"]):
+            verdict = self._ask_first(device, now, person, window)
+            if not verdict.get("go"):
+                return verdict or None
+            pressed = verdict.get("pressed", False)
+            if pressed or window.start.timestamp() > now:     # not in its window: somebody pressed Start now, or it has been put off as often as it may be
+                start = datetime.fromtimestamp(now, timezone.utc)
+                window = plans.Window(start, start + timedelta(hours=4), window.again)
+        elif window.start.timestamp() > now:
             return None
         updates = self.ready(device, window.start.timestamp())
         if early and not self.missed(device, now) and window.again and not any(w.start == window.start for w in self._windows(device, now)):
@@ -273,14 +292,39 @@ class UpdateController:
         run = {"id": f"{datetime.fromtimestamp(now, timezone.utc):%Y%m%d-%H%M}-{secrets.token_hex(3)}", "device": device, "name": self.facts.name(device), "group": mine["group"], "window": window.start.timestamp(), "started": now, "ended": None,
                "status": "going", "updates": updates, "heard": now, "outside": sorted(self.facts.not_answering(device)), "looks": [], "again": window.again}
         self._save_run(run)
+        self._asked_no_more(device)
         shuts = next((opens for opens, _ in plans.working(plan["places"][mine["place"]], window.end, window.end + timedelta(days=4))), window.end + timedelta(hours=6))
-        return {"id": run["id"], "updates": [{"name": u["name"], "new": u["new"]} for u in updates], "until": window.end.timestamp(), "restart_by": min(shuts, window.end + timedelta(hours=2)).timestamp()}
+        return {"id": run["id"], "updates": [{"name": u["name"], "new": u["new"]} for u in updates], "until": window.end.timestamp(), "restart_by": (window.end + timedelta(hours=2)).timestamp() if pressed else min(shuts, window.end + timedelta(hours=2)).timestamp()}
+
+    def _ask_first(self, device: str, now: float, person: dict, window: plans.Window) -> dict:
+        """What app/update_asking.py makes of it, with the numbers the machine needs for its question."""
+        plan, mine = self.plan, self.machine(device)
+        when = datetime.fromtimestamp(now, timezone.utc)
+        shuts = next((end.timestamp() for opens, end in plans.working(plan["places"][mine["place"]], when, when + timedelta(minutes=1)) if opens <= when < end), None)
+        said = person.get("said") if isinstance(person.get("said"), dict) else None
+        verdict, kept = asking.decide(self.asking.get(device), said, asking.Moment(now, person.get("there") is True, window.start.timestamp() <= now, window.start.timestamp(), shuts), plan["delay"])
+        if asking.keeps_missing(kept, now):
+            kept["told"] = True
+            name = self.facts.name(device)
+            self.tell(f"{name} keeps missing its updates", f"It's been put off, or switched off, every time for {round((now - kept['since']) / 86400)} days. Ask whoever uses it to leave it on one evening, or let it restart in working hours: that's under Working hours.", "assist/hours", "warn")
+        before, self.asking[device] = self.asking.get(device, {}), kept
+        if {**before, "seen": 0} != {**kept, "seen": 0}:     # it's asked every minute, and writing wears an SD card out
+            self._keep("asking", self.asking)
+        if "ask" in verdict:
+            updates = self.ready(device, now)
+            verdict["ask"].update(count=len(updates), restart=self.heard[device]["restart_wanted"] or any(u["restart"] for u in updates))
+        return verdict
+
+    def _asked_no_more(self, device: str) -> None:
+        """Its turn has started, or it isn't updated here any more."""
+        if self.asking.pop(device, None):
+            self._keep("asking", self.asking)
 
     def _early_ahead(self, device: str, plan: dict, now: float) -> bool:
         """Whether an update that was sent early is still waiting on a machine in a group that goes first."""
         mine = plans.GROUPS.index(self.machine(device)["group"])
         wanted = {u["name"] for u in self.heard[device]["waiting"]} & set(plan["early"])
-        return bool(wanted) and any(wanted & {u["name"] for u in self.heard.get(other, {}).get("waiting", [])} for other in self.helpers.allowed()
+        return bool(wanted) and any(wanted & {u["name"] for u in self.heard.get(other, {}).get("waiting", [])} and not self.asking.get(other, {}).get("used") for other in self.helpers.allowed()
                                     if plans.GROUPS.index(self.machine(other)["group"]) < mine and now - self.heard.get(other, {}).get("at", 0) < 86400)
 
     def _finish(self, device: str, window: float) -> None:
@@ -403,7 +447,7 @@ class UpdateController:
         now = now or time.time()
         for run in self.going():
             heard = self.heard.get(run["device"], {}).get("at", 0)
-            if now - max(heard, run["started"]) > SILENT_AFTER:
+            if now - max(heard, run["started"]) > SILENT_AFTER[self.facts.system(run["device"])]:
                 run.update(silent=True, was_silent=True, checks={"in": self._check({"ok": True, "why": "It hasn't said yet"}), "back": self._check({"ok": False, "why": "It hasn't been heard from since it started"}), "well": self._check({"ok": True, "why": "It hasn't said yet"})}, log=[], ended=now)
                 self._judge(run, now)
         for run in self.runs("status = 'passed' AND ended > ?", (now - 5 * 86400,)):
@@ -451,6 +495,7 @@ class UpdateController:
         """A machine isn't updated by Box Beacon any more. What happened to it is kept."""
         self.heard.pop(device, None)
         self.done.pop(device, None)
+        self._asked_no_more(device)
         self._keep("heard", self.heard)
         self._keep("done", self.done)
         for run in self.going(device):

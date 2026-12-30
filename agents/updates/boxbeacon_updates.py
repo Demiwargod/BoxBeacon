@@ -61,6 +61,8 @@ OFFICIAL = "https://raw.githubusercontent.com/Demiwargod/BoxBeacon/refs/tags"
 LOOK_EVERY = 3600               # how often apt is asked to look for updates
 ALONE_FOR = 14 * 86400          # without a word from Box Beacon for this long, the machine updates itself again
 SETTLE = 120                    # after a restart, how long things are given to start
+TRY_AGAIN = 86400               # a newer version of this program that didn't work is left alone for a day
+GIVE_UP = 900                   # and how long before one that hasn't started counts as a problem
 MOST_SENT = 400                 # updates listed
 NAME = re.compile(r"^[a-z0-9][a-z0-9.+-]{1,120}(:[a-z0-9-]{2,20})?$")   # what a package may be called
 QUIET = {"DEBIAN_FRONTEND": "noninteractive", "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "a", "NEEDRESTART_SUSPEND": "", "LC_ALL": "C"}
@@ -354,6 +356,8 @@ def carry_on(state: dict, now: float) -> None:
         return
     elif state["stage"] == "checking" and (not state.get("restarted_at") or now - state["back_at"] >= SETTLE):
         after = picture()
+        if state.get("restarted_at") and now - state["back_at"] < GIVE_UP and not still_well(state["before"], after)["ok"]:
+            return  # some things take their time after a restart
         lines, whole = log_entries(state)
         state["result"] = {"turn": state["turn"]["id"], "started": state["installing_at"], "ended": now, "code": state["applied"]["code"], "log": lines, "whole": whole,
                            "restart_left": bool(state.get("restart_left")),
@@ -447,7 +451,8 @@ def tell(folder: Path, message: dict, where: str = "") -> dict:
 def message(state: dict, found: list[dict], looked: float, only_hello: bool = False) -> dict:
     """Everything that's sent, and nothing else is. A hello is never answered with a turn."""
     return {"helper": f"linux {VERSION}", "hello": only_hello, "boot": boot_id(), "stage": state.get("stage") or "idle", "turn": (state.get("turn") or {}).get("id"), "looked": looked, "waiting": found,
-            "restart_wanted": restart_wanted(), "kernel": os.uname().release, "zone": time_zone(), "own_updates": not NOT_BY_ITSELF.exists(), "result": state.get("result")}
+            "restart_wanted": restart_wanted(), "kernel": os.uname().release, "zone": time_zone(), "own_updates": not NOT_BY_ITSELF.exists(), "result": state.get("result"),
+            "update_problem": load("update-problem.json") or None}
 
 
 def swap_certificate() -> None:
@@ -474,21 +479,26 @@ def newer_helper(update) -> bool:
     """
     if not isinstance(update, dict) or parts_of(update.get("version")) <= parts_of(VERSION) or not parts_of(update.get("release")) or not re.fullmatch(r"[0-9a-f]{64}", str(update.get("sha256"))):
         return False
-    new = FOLDER / "new-updates.py"
+    before = load("update-problem.json")
+    if before.get("version") == update["version"] and time.time() - float(before.get("at") or 0) < TRY_AGAIN and update.get("again") is not True:
+        return False
+    new, step = FOLDER / "new-updates.py", "fetch"
     try:
         with urllib.request.urlopen(f"{OFFICIAL}/v{update['release']}/agents/updates/boxbeacon_updates.py", timeout=30) as answer:
             data = answer.read(2_000_000)
+        step = "check"
         if hashlib.sha256(data).hexdigest() != update["sha256"]:
-            print("The newer version on GitHub isn't the one Box Beacon expects, so it wasn't used.")
-            return False
+            raise ValueError("The newer version on GitHub isn't the one Box Beacon expects, so it wasn't used.")
+        step = "try"
         new.write_bytes(data)
         if subprocess.run([sys.executable, str(new), "hello"], capture_output=True, timeout=60).returncode != 0:
-            print("The newer version didn't work here, so this one was kept.")
-            return False
+            raise ValueError("The newer version didn't work here, so this one was kept.")
         new.replace(FOLDER / "updates.py")
         return True
     except (OSError, subprocess.SubprocessError, ValueError) as problem:
-        print(f"Couldn't fetch the newer version ({problem}).")
+        why = f"Couldn't fetch the newer version ({problem})." if step == "fetch" else str(problem)
+        print(why)
+        private_file(FOLDER / "update-problem.json", json.dumps({"version": update["version"], "step": step, "why": why[:300], "at": time.time()}))
         return False
 
 

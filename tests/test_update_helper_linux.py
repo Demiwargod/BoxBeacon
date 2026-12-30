@@ -231,7 +231,19 @@ def test_a_newer_helper_has_to_be_the_one_box_beacon_expects(helper, monkeypatch
     monkeypatch.setattr(helper.urllib.request, "urlopen", lambda url, timeout: asked.append(url) or Answer())
     offer = {"version": "1.0.1", "release": "9.9.9", "sha256": hashlib.sha256(good).hexdigest()}
     assert helper.newer_helper({**offer, "sha256": "0" * 64}) is False and not (tmp_path / "updates.py").exists()
-    assert helper.newer_helper(offer) is True and (tmp_path / "updates.py").read_bytes() == good
+    assert helper.message({}, [], 0)["update_problem"]["step"] == "check"
+    assert helper.newer_helper(offer) is False, "it's left alone for a day"
+    assert helper.newer_helper({**offer, "again": True}) is True and (tmp_path / "updates.py").read_bytes() == good
     assert asked[-1] == "https://raw.githubusercontent.com/Demiwargod/BoxBeacon/refs/tags/v9.9.9/agents/updates/boxbeacon_updates.py"
     for wrong in ({**offer, "version": helper.VERSION}, {**offer, "release": "../../evil/1.0.0"}, {**offer, "version": "latest"}, "1.0.1", None):
         assert helper.newer_helper(wrong) is False
+
+
+def test_something_slow_to_start_is_given_a_quarter_of_an_hour(helper, monkeypatch, tmp_path):
+    state, now = started(helper, monkeypatch, tmp_path), time.time()
+    monkeypatch.setattr(helper, "picture", lambda: well(boot="boot-1", containers=[]))
+    state.update(stage="checking", restarted_at=now, back_at=now, applied={"code": 0})
+    helper.carry_on(state, now + helper.SETTLE + 5)
+    assert state["stage"] == "checking", "it may only be slow"
+    helper.carry_on(state, now + helper.GIVE_UP + 5)
+    assert state["stage"] == "done" and "till" in state["result"]["checks"]["well"]["why"]

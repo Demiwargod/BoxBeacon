@@ -9,6 +9,7 @@ shown on.
 What uses it: pytest.
 """
 
+import hashlib
 import re
 import ssl
 import time
@@ -20,9 +21,11 @@ from app.update_helpers import TakenBack, UpdateHelpers
 from app.update_reasons import why
 from tests.conftest import AGENT_PORT, TOKEN_HEADER
 from tests.test_secure_agents import pc_connection, pc_key_and_request, write_pc_files
-from tests.test_two_step import browser, next_code, switch_on  # noqa: F401  (browser is a fixture)
+from tests.test_two_step import browser as somebodys_browser
+from tests.test_two_step import next_code, switch_on
 
 DER = ssl.PEM_cert_to_DER_cert
+browser = somebodys_browser   # a fixture
 SSL = {"name": "openssl", "new": "3.5.4", "now": "3.5.1", "security": True}
 
 
@@ -104,6 +107,16 @@ def test_starting_the_key_again_forgets_them_all(helpers):
     helpers.join(helpers.ask("agent:sign", "Sign", "linux"), pc_key_and_request()[1])
     helpers.secure.start_over()
     assert helpers.allowed() == set()
+
+
+def test_the_line_for_a_windows_pc_checks_the_program_before_it_runs(helpers):
+    code = helpers.ask("pc:pc-1", "Till PC", "windows")
+    line = helpers.line(code, "windows")
+    sent = hashlib.sha256(helpers.program("windows").encode()).hexdigest()
+    assert line.index("iwr ") < line.index(f"if ((Get-FileHash $f).Hash -eq '{sent}')") < line.index("powershell -ExecutionPolicy")
+    assert "/api/enrol/updates/windows" in line and code in line and '"$env:TEMP\\boxbeacon-updates.ps1"' in line
+    with pytest.raises(AgentError):
+        helpers.ask("pc:mac", "Mac", "mac")
 
 
 # ------------------------------------------------------------------ why it failed

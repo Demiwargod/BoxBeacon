@@ -112,7 +112,7 @@ def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, r
         for update, turn in zip(waiting, control.goes_in(device, waiting, now)):
             held = plan["held"].get(update["name"])
             line = {"name": update["name"], "count": 1, "security": update["security"], "days": max(0, int((now - update["seen"]) // 86400)), "goes": window(turn), "held": held, "early": update["name"] in plan["early"],
-                    "late": bool(turn and update["security"] and turn.start.timestamp() - update["seen"] > plans.AT_MOST * 86400), "new": update["new"]}
+                    "late": bool(turn and update["security"] and turn.start.timestamp() - update["seen"] > plans.AT_MOST * 86400), "new": update["new"] if control.facts.system(device) != "windows" else ""}   # Windows only has a long code for it
             if (update["security"] and len(out) < NAMED) or held or line["early"]:
                 out.append(line)
             else:
@@ -176,7 +176,15 @@ def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, r
                            "machines": [{"id": m["id"], "name": m["name"], "words": m["words"], "place": m["place"], "again": control.machine(m["id"])["again"]} for m in inside[name]]})
         return {"on": plan["on"], "paused": plan["paused"], "wait_days": plan["wait_days"], "security_waits": plan["security_waits"], "groups": groups, "covered": covered(rows, plan), "delay": plan["delay"],
                 "places": [{"id": key, **p, "now": f"{datetime.fromtimestamp(now, plans.zone(p['zone'])):%H:%M}", "overlaps": plans.overlaps(plan, p), "machines": [m["name"] for m in rows if m["allowed"] and control.machine(m["id"])["place"] == key]} for key, p in plan["places"].items()],
-                "worked_out": "places" not in settings.values["update_plan"], "report": rows, "updates": come_out(rows), "results": [shown(r) for r in control.runs(most=60)], "block": blocked(now), "next": soonest(now)}
+                "worked_out": "places" not in settings.values["update_plan"], "report": rows, "updates": come_out(rows), "results": [shown(r) for r in control.runs(most=60)], "block": blocked(now), "next": soonest(now), "asking": put_off(plan, now), "delay_choices": {"hours": DELAYS, "times": TIMES}}
+
+    def put_off(plan: dict, now: float) -> list[dict]:
+        """The machines somebody has put off, or been asked at: how often, how many are left, and when it asks again."""
+        out = []
+        for device, kept in control.asking.items():
+            if device in helpers.allowed() and (kept["used"] or kept["shown"]):
+                out.append({"id": device, "name": control.facts.name(device), "used": kept["used"], "left": max(0, plan["delay"]["times"] - kept["used"]), "again": kept["until"] if kept["until"] > now else None, "since": kept["since"]})
+        return sorted(out, key=lambda m: m["name"].casefold())
 
     def covered(rows: list[dict], plan: dict) -> dict:
         """How old a security update can be before it goes in, on machines whose updates can come out on any day."""

@@ -109,6 +109,7 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import platform
 import re
 import secrets
 import sqlite3
@@ -304,8 +305,10 @@ def machines_with_updates() -> list[tuple]:
     out = []
     for device_id, report in every_report().items():
         device, waiting = store.devices.get(device_id), report.get("updates")
-        if device and isinstance(waiting, dict) and waiting.get("by") == "apt":
-            out.append((device_id, device.name, "linux", str(report.get("os") or "Linux")[:60]))
+        # A PC counts even before Windows has answered its agent: the helper asks for itself.
+        system = "windows" if device_id.startswith("pc:") and kind_of(device_id[3:]) == "windows" else "linux" if isinstance(waiting, dict) and waiting.get("by") == "apt" else ""
+        if device and system:
+            out.append((device_id, device.name, system, str(report.get("os") or system.title())[:60]))
     return sorted(out, key=lambda m: natural_key(m[1]))
 
 
@@ -331,10 +334,23 @@ update_helpers = UpdateHelpers(secure)
 update_controller = UpdateController(store.db, settings, update_helpers, UpdateFacts(
     name=lambda d: store.devices[d].name if d in store.devices else d.split(":", 1)[-1], system=lambda d: "windows" if d.startswith("pc:") else "linux",
     first_seen=lambda d, name: patches.first_seen(d, name), not_answering=not_answering,
-    hosts_us=lambda d: any("boxbeacon" in f"{c.get('name')} {c.get('image')}".lower().replace("-", "") for c in every_report().get(d, {}).get("containers") or [] if isinstance(c, dict)),
+    hosts_us=lambda d: str(every_report().get(d, {}).get("hostname") or "?").lower() == platform.node().lower() or any("boxbeacon" in f"{c.get('name')} {c.get('image')}".lower().replace("-", "") for c in every_report().get(d, {}).get("containers") or [] if isinstance(c, dict)),
     server=lambda d: d in store.devices and sort_device(store.devices[d], settings.values["device_types"]).type == "server"), tell_admins)
 
-listener = AgentListener(secure, build_app(secure, take_pc_report, update_helpers, update_controller.asked),
+
+def answer_helper(helper: dict, message: dict, received: float) -> dict:
+    """What an update helper hears back: whether it's its turn, and if there's nothing else for it, a newer version of itself."""
+    answer = update_controller.asked(helper, message, received)
+    if not {"turn", "ask", "look", "got"} & answer.keys() and (message.get("stage") or "idle") == "idle" and message.get("hello") is not True:
+        kind = f"helper-{helper['system']}"
+        everyone = {f"up:{d}": {"agent_version": h.get("helper"), "can_update": True, "update_problem": h.get("problem")} for d, h in update_controller.heard.items() if str(h.get("helper")).startswith(helper["system"])}
+        me = f"up:{helper['device']}"
+        if me in everyone and (update := updates.offer(me, kind, everyone[me], everyone)):
+            answer["helper"] = update
+    return answer
+
+
+listener = AgentListener(secure, build_app(secure, take_pc_report, update_helpers, answer_helper),
                          port=int(os.environ.get("BOXBEACON_AGENT_LISTEN_PORT") or 8443))
 
 # The wall screen. Inside Docker its port is always 8082; BOXBEACON_WALL_PORT is the
@@ -1122,7 +1138,7 @@ UI_PASS = os.environ.get("UI_PASSWORD", "")
 # healthz is for Docker; the logo is public. These are whole addresses, never the start of one:
 # /static/logo.svg/../app.js starts like the logo, but it isn't the logo.
 OPEN_PATHS = frozenset({"/api/agent/report", "/api/updater/instructions", "/api/updater/report", "/healthz", "/static/logo.svg",
-                        "/api/enrol", "/api/enrol/windows", "/api/enrol/mac", "/api/enrol/linux", "/api/enrol/updates", "/api/enrol/updates/linux"})
+                        "/api/enrol", "/api/enrol/windows", "/api/enrol/mac", "/api/enrol/linux", "/api/enrol/updates", "/api/enrol/updates/linux", "/api/enrol/updates/windows"})
 # The sign-in pages themselves: they can't need a login to show (see "sign-in pages" below).
 SIGNIN_PATHS = ("/auth/signin", "/auth/password", "/auth/entra/start", "/auth/entra/callback", "/password-signin", "/auth/signout", "/auth/code")
 PASSWORD_COOKIE = "bb_login"

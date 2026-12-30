@@ -72,7 +72,7 @@ def why(system: str, result: dict) -> dict:
                 line = next((one for one in text.splitlines() if re.search(pattern, one)), found[0])
                 return words(problem, fix, line)
         if package := PACKAGE.search(text):
-            return words(f"{package[1]} stopped while it was being set up", f"The log entries say why. Run *sudo dpkg --configure -a* on it to see it happen again.", package[0])
+            return words(f"{package[1]} stopped while it was being set up", "The log entries say why. Run *sudo dpkg --configure -a* on it to see it happen again.", package[0])
         if result.get("code") == -1:
             return words("it was cut off part way through", "A power cut does this. What was left half done has been finished. Clear the block to try again.")
         if "kernel" in str(checks["in"].get("why")):
