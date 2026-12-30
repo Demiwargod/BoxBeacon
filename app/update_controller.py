@@ -170,10 +170,10 @@ class UpdateController:
         return plans.windows(plan["groups"][mine["group"]], plan["places"][mine["place"]], mine["again"], datetime.fromtimestamp(now, timezone.utc))
 
     def last_window(self, device: str, now: float) -> plans.Window | None:
-        """The last turn that's over."""
+        """The last turn that's over, or so nearly over that nothing new may start in it."""
         over = None
         for window in self._windows(device, now - 45 * 86400):
-            if window.end.timestamp() > now:
+            if (window.end - plans.LAST_START).timestamp() > now:
                 break
             over = window
         return over

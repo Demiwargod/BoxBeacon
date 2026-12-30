@@ -84,6 +84,11 @@ def test_nobody_goes_before_their_window(office):
     assert office.turn("deskpc", at(20, 19, 1)) is None, "Silver is tomorrow"
 
 
+def test_one_that_turns_up_in_the_last_half_hour_goes_the_next_night(office):
+    assert office.turn("sign", at(20, 22, 45)) is None and office.control.missed("sign", at(20, 22, 45))
+    assert office.control.next_turn("sign", at(20, 22, 45)).start.timestamp() == at(21, 19), "and the page says so already"
+
+
 def test_it_is_not_given_the_same_turn_twice(office):
     office.finish("sign", office.turn("sign", at(20, 19)), at(20, 19, 30))
     assert office.turn("sign", at(20, 19, 31)) is None

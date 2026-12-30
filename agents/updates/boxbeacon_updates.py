@@ -646,6 +646,7 @@ def main() -> None:
     for name in ("server", "code", "fingerprint", "program"):
         parser.add_argument(f"--{name}", default="")
     given = parser.parse_args()
+    os.umask(0o022)   # some machines let a whole group change new files, and nobody but root may change these
     try:
         if given.command == "install":
             install(given.server, given.code, given.fingerprint, given.program)

@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,7 +42,9 @@ from tests import real_machine as machine  # noqa: E402 - found once the line ab
 from tests.real_machine import SYSTEM, check, paste, run, say, until  # noqa: E402
 
 HELPER = {"windows": "agents/updates/boxbeacon-updates.ps1", "linux": "agents/updates/boxbeacon_updates.py"}[SYSTEM]
-FOLDER = Path("C:/Program Files/Box Beacon Updates") if SYSTEM == "windows" else Path("/opt/boxbeacon-updates")
+FOLDER = Path("C:/Program Files/Box Beacon Update Helper") if SYSTEM == "windows" else Path("/opt/boxbeacon-updates")
+# A virus list is the one update there always is on GitHub's Windows machine. It's left out for people, because it looks after itself, so the copy under test has that changed too.
+VIRUS_LISTS = [(b"$LeaveOut = 'e0789628-ce08-4437-be74-2495b842f43b', ", b"$LeaveOut = "), (b"    if ($Now - [long]$State.virus_at -lt 43200) { return }", b"    return")]
 RESTART = {"windows": (b"    & shutdown.exe /r /t 60 /d p:2:17", b"    & cmd.exe /c echo /d p:2:17"), "linux": (b'["systemctl", "reboot"]', b'["true"]')}[SYSTEM]
 PICTURES = Path("pictures")
 
@@ -76,6 +79,9 @@ def make_site() -> Site:
     machine.SITE = site
     check("the helper restarts in one place", site.this_one.count(RESTART[0]) == 1)
     site.this_one = site.this_one.replace(*RESTART)
+    for before, after in VIRUS_LISTS if SYSTEM == "windows" else ():
+        check("and leaves virus lists alone in one place", site.this_one.count(before) == 1, before)
+        site.this_one = site.this_one.replace(before, after)
     (site.folder / HELPER).write_bytes(site.this_one)
     machine.play_github(site)
     return site
@@ -87,7 +93,7 @@ def show_logs() -> None:
         if (FOLDER / name).exists():
             print(f"--- {name}\n{run('cmd', '/c', 'type', str(FOLDER / name), wrong_is_fine=True)[-3000:] if SYSTEM == 'windows' else run('sudo', 'cat', str(FOLDER / name), wrong_is_fine=True)[-3000:]}")
     if SYSTEM == "windows":
-        print(powershell("Get-ScheduledTask 'Box Beacon Updates*' | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; \"$($_.TaskName): $($_.State), last $($i.LastTaskResult) at $($i.LastRunTime)\" }", wrong_is_fine=True))
+        print(powershell("Get-ScheduledTask 'Box Beacon Update Helper*' | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; \"$($_.TaskName): $($_.State), last $($i.LastTaskResult) at $($i.LastRunTime)\" }", wrong_is_fine=True))
     else:
         print(run("sudo", "journalctl", "-u", "boxbeacon-updates", "-u", "boxbeacon-apply", "--no-pager", "-n", "60", wrong_is_fine=True))
     print(machine.SITE.data.with_name("server.log").read_text(errors="replace")[-3000:])
@@ -104,6 +110,7 @@ def own_updates_are_off() -> bool:
 def ready_this_machine() -> None:
     """GitHub switches these machines' own updates off. Switch on what a normal one has."""
     if SYSTEM == "windows":
+        subprocess.Popen(["explorer.exe"])    # the desktop of somebody who's signed in, which GitHub's machine starts without
         say(powershell("Set-Service wuauserv -StartupType Manual; Remove-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU' -Name NoAutoUpdate -ErrorAction SilentlyContinue; "
                        "Get-ChildItem 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate' -Recurse -ErrorAction SilentlyContinue | Out-String; (Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate' -ErrorAction SilentlyContinue | Out-String); "
                        "\"Update rules from a company: $(Test-Path HKLM:\\SOFTWARE\\Microsoft\\PolicyManager\\current\\device\\Update)\"; Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Id, SessionId | Out-String; (Get-Process -Id $PID).SessionId", wrong_is_fine=True).strip())
@@ -112,7 +119,7 @@ def ready_this_machine() -> None:
 def left_behind() -> str:
     """Anything of the helper's that's still on this machine."""
     if SYSTEM == "windows":
-        tasks = powershell("(Get-ScheduledTask 'Box Beacon Updates*' -ErrorAction SilentlyContinue | Measure-Object).Count").strip()
+        tasks = powershell("(Get-ScheduledTask 'Box Beacon Update Helper*' -ErrorAction SilentlyContinue | Measure-Object).Count").strip()
         keys = powershell("(Get-ChildItem Cert:\\LocalMachine\\My, Cert:\\LocalMachine\\REQUEST | Where-Object { $_.Subject -like 'CN=up-*' -or $_.Subject -eq 'CN=Box Beacon updates' } | Measure-Object).Count").strip()
         return " ".join(filter(None, [f"{tasks} tasks" if tasks != "0" else "", f"{keys} certificates" if keys != "0" else "", "its folder" if FOLDER.exists() else "", "the rule for Windows" if own_updates_are_off() else ""]))
     return " ".join(filter(None, ["the service" if Path("/etc/systemd/system/boxbeacon-updates.service").exists() else "", "its folder" if FOLDER.exists() else "", "the rule for apt" if own_updates_are_off() else ""]))
@@ -121,7 +128,7 @@ def left_behind() -> str:
 def only_admins_can_change_it() -> str:
     """Who, apart from administrators and Windows itself, can change something in the helper's folder. It runs as the system, so it has to be nobody."""
     if SYSTEM == "windows":
-        return powershell("$fine = 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'; Get-ChildItem 'C:\\Program Files\\Box Beacon Updates' -Recurse | ForEach-Object { $_.FullName } | "
+        return powershell("$fine = 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'; Get-ChildItem 'C:\\Program Files\\Box Beacon Update Helper' -Recurse | ForEach-Object { $_.FullName } | "
                           "ForEach-Object { $path = $_; (Get-Acl $path).Access | Where-Object { $_.AccessControlType -eq 'Allow' -and \"$($_.FileSystemRights)\" -match 'Write|Modify|FullControl|Delete|ChangePermissions|TakeOwnership|Create' } | "
                           "ForEach-Object { $sid = $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value; if ($fine -notcontains $sid) { \"$path $($_.IdentityReference) $($_.FileSystemRights)\" } } }").strip()
     return run("sudo", "find", str(FOLDER), "(", "!", "-user", "root", "-o", "-perm", "/022", ")").strip()
@@ -192,6 +199,7 @@ def one_goes_in(site: Site) -> None:
     everything_now(site)
     site.ask("POST", "/api/updates-plan/early", {"name": name, "early": True})
     if SYSTEM == "windows":
+        check("somebody's signed in", powershell("(Get-Process explorer -ErrorAction SilentlyContinue | Measure-Object).Count").strip() != "0")
         if until("it starts, or somebody is asked first", lambda: site.plan()["asking"] or site.plan()["results"], 300) and site.plan()["asking"]:
             time.sleep(8)
             picture("question")

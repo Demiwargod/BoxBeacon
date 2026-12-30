@@ -9,6 +9,37 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+Box Beacon looks. Now it can assist too, when you want it to: updates that go in when you choose, and
+are checked afterwards.
+
+### Added
+
+- **Update controller**, under **Assist** (paid edition): choose when your Windows PCs, Raspberry Pis and Linux
+  machines are updated. Put each one in **Bronze, Silver, Gold or Platinum**. They go in that order, and each
+  group has a week of the month, a day and its hours, every month.
+- **Nothing is updated until it says yes itself.** Paste a line on a machine to allow it. From then on it
+  doesn't update itself at other times. Box Beacon has no password for any of your machines, and can't
+  send them a program or a command.
+- **Repeat 2 weeks later**, a button on each machine for a second turn every month. It's on for Raspberry Pi and
+  Linux, whose security updates come out on any day.
+- **If one fails, everything stops**, and everyone who gets alerts is told why in plain words, with what to do and
+  the lines from the machine's own log. It carries on when an admin clears the block, or accepts the risk
+  and says why.
+- **Checks afterwards**: did it go in, did it come back, and is it still well? As soon as it's back, an hour
+  later, and the next working morning.
+- **Patch report**: what every machine is missing, and the day and time it goes in. It says so if one would be
+  later than the 14 days Cyber Essentials allows.
+- **Working hours and time zones** for each place. Nothing starts or restarts while people are working.
+- **A PC asks whoever is using it first.** They can start it, or press **Not for 8 hours**. You choose how long and
+  how often. After that it says when it has to restart.
+- **Hold** one update everywhere, **send one early**, or **pause** everything with one button.
+
+### Fixed
+
+- Something that makes no sense in "Who to call" or when adding a person gets a clear refusal. It used to
+  be an error.
+- "Quiet until" on a device's page is as wide as its words again.
+
 ## [2.4.5] - 2026-12-30
 
 Connect an AI assistant when you want one to work something out for you.

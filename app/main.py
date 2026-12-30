@@ -300,15 +300,21 @@ def take_pc_report(pc: dict, message: dict, received: float) -> dict | None:
     return answer_agent(device, kind_of(pc["id"]), report)
 
 
+def as_count(waiting, name: str) -> int:
+    """A number of updates from an agent's report, or 0 if it doesn't say."""
+    value = waiting.get(name) if isinstance(waiting, dict) else 0
+    return value if type(value) is int and value > 0 else 0
+
+
 def machines_with_updates() -> list[tuple]:
-    """Every machine that could let Box Beacon update it: (id, name, the kind of system, its system in words)."""
+    """Every machine that could let Box Beacon update it: (id, name, the kind of system, its system in words, how many updates its agent says it's missing, and how many are for security)."""
     out = []
     for device_id, report in every_report().items():
         device, waiting = store.devices.get(device_id), report.get("updates")
         # A PC counts even before Windows has answered its agent: the helper asks for itself.
         system = "windows" if device_id.startswith("pc:") and kind_of(device_id[3:]) == "windows" else "linux" if isinstance(waiting, dict) and waiting.get("by") == "apt" else ""
         if device and system:
-            out.append((device_id, device.name, system, str(report.get("os") or system.title())[:60]))
+            out.append((device_id, device.name, system, str(report.get("os") or system.title())[:60], *(as_count(waiting, k) for k in ("count", "security"))))
     return sorted(out, key=lambda m: natural_key(m[1]))
 
 

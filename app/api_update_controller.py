@@ -82,7 +82,7 @@ def check_places(given) -> dict:
 
 
 def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, read_json) -> APIRouter:
-    """The routes. `could()` gives every machine that could say yes: (id, name, "linux" or "windows", its system in words)."""
+    """The routes. `could()` gives every machine that could say yes: (id, name, "linux" or "windows", its system in words, how many updates its agent sees, how many for security)."""
     api, settings = APIRouter(), control.settings
 
     def choose(**changes) -> None:
@@ -129,7 +129,7 @@ def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, r
     def report(now: float) -> list[dict]:
         """The patch report: every machine, what it's missing, and when that goes in."""
         said_yes, plan, out = helpers.allowed(), control.plan, []
-        for device, name, system, words in could():
+        for device, name, system, words, seen, security in could():
             allowed, heard = device in said_yes, control.heard.get(device, {})
             mine, missing = control.machine(device), lines(device, now) if allowed else []
             last = next(iter(control.runs("device = ? AND ended IS NOT NULL", (device,), 1)), None)
@@ -139,7 +139,7 @@ def routes(control: UpdateController, helpers: UpdateHelpers, could, two_step, r
                      else "planned" if any(m["goes"] for m in missing) else "held")
             first = min((m["goes"] for m in missing if m["goes"]), key=lambda g: g["at"], default=None)
             out.append({"id": device, "name": name, "system": system, "words": words, "allowed": allowed, "state": state, "group": mine["group"], "place": plan["places"][mine["place"]]["name"], "missing": missing,
-                        "count": sum(m["count"] for m in missing), "security": sum(m["count"] for m in missing if m["security"]), "days": max((m["days"] for m in missing), default=0), "goes": first, "heard": heard.get("at"),
+                        "count": sum(m["count"] for m in missing) if allowed else seen, "security": sum(m["count"] for m in missing if m["security"]) if allowed else security, "days": max((m["days"] for m in missing), default=0), "goes": first, "heard": heard.get("at"),
                         "stage": heard.get("stage", ""), "last": {"id": last["id"], "status": last["status"], "ended": last["ended"], "count": len(last["updates"])} if last else None})
         order = ("failed", "accepted", "not allowed", "quiet", "late", "planned", "held", "none")
         return sorted(out, key=lambda m: (order.index(m["state"]), m["name"].casefold()))

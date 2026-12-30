@@ -85,7 +85,7 @@ Start-Turn $state ([pscustomobject]@{ id = 't1'; restart_by = 5; updates = @([ps
 $kept = Read-Kept $StateFile
 @{ updates = @($kept.turn.updates); stage = $kept.stage; did = $Did }""")
     assert [(u["name"], u["new"]) for u in got["updates"]] == [("Printer - 4/21/2009 - 10.0", "11111111-0000-0000-0000-000000000001.200")]
-    assert got["stage"] == "installing" and got["did"] == ["start Box Beacon Updates - Install"]
+    assert got["stage"] == "installing" and got["did"] == ["start Box Beacon Update Helper - Install"]
 
 
 # ------------------------------------------------------------------ one turn
@@ -242,3 +242,11 @@ def test_it_shares_the_agents_own_tested_parts():
 def test_it_can_be_read_by_the_powershell_that_comes_with_windows():
     assert TEXT.isascii(), "Windows PowerShell 5.1 reads a file without a mark as an older alphabet"
     assert " ?? " not in TEXT and "?." not in TEXT.replace("?.'", "") and "&&" not in TEXT, "newer PowerShell only"
+
+
+def test_its_tasks_and_folder_are_not_the_ones_box_beacon_uses_for_itself():
+    """Box Beacon on Windows has a task that updates Box Beacon. With the same name, one would take the other's place."""
+    from installer.windows import windows
+    name = re.search(r"\$TaskName = '([^']+)'", TEXT)[1]
+    assert not windows.TASK.startswith(name) and not name.startswith(windows.TASK)
+    assert re.search(r"\$InstallDir = Join-Path \$env:ProgramFiles '([^']+)'", TEXT)[1] == name

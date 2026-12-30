@@ -31,6 +31,13 @@ Beacon and its agents on it.
   them in Settings.
 - Box Beacon only reads from your devices. It never sends them commands. The one
   thing it can tell its own agents is that a newer version of the agent is out.
+- The Update controller only reaches machines where an administrator has pasted a
+  line. Those machines ask it whether it's their turn, over an encrypted
+  connection with a certificate each. It can say which of the updates a machine
+  has found for itself may go in, and nothing else: never a program, a command or
+  words for the screen. Someone who took over your Box Beacon could have those
+  machines install their own updates, and restart, at a bad time. They could not
+  run anything of their own.
 - An AI assistant sees nothing until an admin signs in and says yes, or gives it
   a key, and nothing once its time is up or someone presses Stop. It can only ask
   questions. No question changes anything, and none of the answers has a password

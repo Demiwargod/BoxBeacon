@@ -33,7 +33,7 @@
     -Question   puts the question on the screen, as the person who's signed in. A task uses this
     (none)      one go, every minute. A task uses this
 
-  What uses it: the Scheduled Task "Box Beacon Updates", as SYSTEM.
+  What uses it: the Scheduled Task "Box Beacon Update Helper", as SYSTEM.
   app/update_controller.py decides what it's told.
 
   What it needs: Windows 10 or 11, or Windows Server 2016 or later, with the
@@ -54,11 +54,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Version = '1.0.0'
-$TaskName = 'Box Beacon Updates'                     # every minute
-$InstallTask = 'Box Beacon Updates - Install'        # one turn's updates
-$QuestionTask = 'Box Beacon Updates - Question'      # the question on the screen
+$TaskName = 'Box Beacon Update Helper'                     # every minute
+$InstallTask = 'Box Beacon Update Helper - Install'        # one turn's updates
+$QuestionTask = 'Box Beacon Update Helper - Question'      # the question on the screen
 # In Program Files, where only administrators can change anything. Everybody can read it, and there's nothing secret in it.
-$InstallDir = Join-Path $env:ProgramFiles 'Box Beacon Updates'
+$InstallDir = Join-Path $env:ProgramFiles 'Box Beacon Update Helper'
 $Program = Join-Path $InstallDir 'boxbeacon-updates.ps1'
 $ConfigFile = Join-Path $InstallDir 'config.json'
 $StateFile = Join-Path $InstallDir 'state.json'              # where it's got to. It has to know after a restart
