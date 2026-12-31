@@ -9,6 +9,8 @@ features, and PATCH fixes bugs.
 
 ## [Unreleased]
 
+## [2.4.6] - 2026-12-31
+
 Box Beacon looks. Now it can assist too, when you want it to: updates that go in when you choose, and
 are checked afterwards.
 
