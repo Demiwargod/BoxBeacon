@@ -1,6 +1,8 @@
 # Test 1 on real machines, for every pull request:
 #   * the agent installed, updated and removed for real on Windows, macOS and
 #     Linux (tests/real_machine.py);
+#   * the update helper on Windows and Linux: saying yes, one update for real,
+#     and taking it back (tests/real_updates.py);
 #   * Box Beacon built and started with Docker, by hand, the way the guide says
 #     (tests/docker_setup.py);
 #   * and with the one-line installer (tests/real_install.py).
@@ -8,12 +10,16 @@ name: real machines
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Just one of them: agent, updates, docker or installer. Empty for all"
 
 permissions:
   contents: read
 
 jobs:
   agent:
+    if: ${{ !inputs.only || inputs.only == 'agent' }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +38,32 @@ jobs:
       - name: Install, update and remove the agent
         run: python tests/real_machine.py
 
+  updates:
+    if: ${{ !inputs.only || inputs.only == 'updates' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Say yes to the update helper, put one update in, and take it back
+        run: python tests/real_updates.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: question-${{ matrix.os }}
+          path: pictures
+          if-no-files-found: ignore
+
   docker:
+    if: ${{ !inputs.only || inputs.only == 'docker' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -41,6 +72,7 @@ jobs:
         run: python3 tests/docker_setup.py
 
   installer:
+    if: ${{ !inputs.only || inputs.only == 'installer' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

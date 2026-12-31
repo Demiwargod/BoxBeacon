@@ -95,6 +95,7 @@ DEFAULTS = {
     "switches": {"snmp": "", "also": [], "watch": [], "told": [], "not_switches": [], "named": [], "way_out": {}},
     # The Updates page (app/patches.py): lines skipped until there's something newer, and when a person last looked by hand.
     "patches": {"skipped": {}, "looked": {}},
+    "update_plan": {},  # which machines are updated when (app/update_controller.py says what it starts with)
     "keys": {"all": []},  # keys for other programs, as fingerprints (app/keys.py)
     # AI assistants that may look (app/assistants.py). None until someone connects one.
     "assistants": {"all": []},

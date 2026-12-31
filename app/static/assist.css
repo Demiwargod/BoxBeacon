@@ -1,0 +1,81 @@
+/*
+  Box Beacon dashboard - the look of the Update controller's pages.
+
+  What it does: the four groups in their own colours, the month as weeks of
+  days, the lists that unfold, the log entries, and the line across the top
+  while everything is stopped.
+  What uses it: app/static/index.html, for the pages in assist.js.
+  What it needs: front.css, style.css and network.css, loaded before it, for the
+  colours and everything shared.
+*/
+:root { --bronze: #8a5a2b; --silver: #66717f; --gold-team: #f2b01e; --platinum: #37587f; }
+.assist { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.assist .line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.assist .team-bronze { background: var(--bronze); color: #fff; } .assist .team-silver { background: var(--silver); color: #fff; } .assist .team-platinum { background: var(--platinum); color: #fff; }
+.assist .team-gold { background: var(--gold-team); color: var(--text); }
+.assist .team { display: inline-flex; align-items: center; gap: 7px; }
+.assist .plain, .assist p.s { margin: 0; } .assist .plain .s, .assist .line > .s { display: block; } .assist .box > .pad > :first-child { margin-top: 0; }
+.assist :is(.plain, .s, .duty-rules p) a, .assist p a:not(.btn) { text-decoration: underline; }
+.assist .pad { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---- stopped */
+.assist .stopped { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 14px 16px; border-radius: 10px; background: #fbe9e8; border: 1px solid #e5a9a6; color: #7d1f1b; }
+.assist .stopped p { margin: 0; flex: 1 1 380px; } .assist .stopped.amber { background: #fdf3d9; border-color: #e8cc85; color: #6b4900; }
+
+/* ---- the plan */
+.assist .teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 16px; align-items: start; }
+.assist .team-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 16px; border-radius: 9px 9px 0 0; } .assist .team-top h2 { margin: 0; font-size: 17px; color: inherit; } .assist .team-top span { font-size: 13px; text-align: right; }
+.assist .team-box { overflow: hidden; }
+.assist .picks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .assist .one-pick { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.assist .picks select, .assist .team-list select, .assist .duty-where select, .assist .line select { width: 100%; min-height: 40px; padding: 6px 2px 6px 8px; }
+.assist .line select { width: auto; }
+.assist .team-list { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; } .assist .team-list > p { margin: 0; }
+.assist .team-list > div { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 6px 8px; align-items: center; } .assist .team-list .s { display: block; } .assist .team-list .btn { grid-column: 1 / -1; }
+.assist .btn.small { min-height: 34px; padding: 0 11px; font-size: 13.5px; } .assist .btn[aria-pressed="true"] { background: #e3f2e9; border-color: #8cc4a0; color: #1d6439; }
+.assist .duty-month h2 { margin: 0; }
+.assist .duty-weeks { width: 100%; min-width: 660px; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
+.assist .duty-weeks th { text-align: left; font-weight: 600; font-size: 13px; color: var(--muted); padding: 2px 4px; border: 0; background: none; } .assist .duty-weeks thead td { border: 0; padding: 0; }
+.assist .duty-weeks td { height: 50px; vertical-align: top; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); font-size: 12.5px; } .assist .duty-weeks thead td, .assist .duty-weeks thead th { height: auto; }
+.assist .duty-weeks td span, .assist .duty-weeks td b { display: block; } .assist .duty-weeks td b { font-weight: 600; }
+.assist .duty-weeks td.is-patch { background: #eaf0fb; color: #1f4fae; } .assist .duty-weeks td.is-wait { background: #f1f4f8; color: var(--muted); } .assist .duty-weeks td.is-limit { background: #fdf3d9; color: #7a5300; }
+.assist .duty-weeks td.again { background: #fff; color: var(--text); border-width: 2px; padding: 4px 7px; }
+.assist .duty-weeks td.again.team-bronze { border-color: var(--bronze); } .assist .duty-weeks td.again.team-silver { border-color: var(--silver); } .assist .duty-weeks td.again.team-gold { border-color: var(--gold-team); } .assist .duty-weeks td.again.team-platinum { border-color: var(--platinum); }
+.assist .duty-weeks td.today { box-shadow: 0 0 0 2px var(--link); }
+.assist .duty-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px 24px; } .assist .duty-rules p { margin: 0; }
+.assist .duty-key, .assist .duty-weeks td i { display: none; }
+
+/* ---- the lists */
+.assist .duty-table tbody + tbody tr:first-child > * { border-top: 1px solid var(--line); } .assist .duty-table td, .assist .duty-table th { vertical-align: top; }
+.assist .duty-table th .s, .assist .duty-table td > .s { display: block; font-weight: 400; } .assist .duty-table th button.text { text-align: left; font-weight: 600; color: var(--text); } .assist .duty-table th .flat { padding-left: 0; }
+.assist .duty-table tr.open > * { background: #f7f9fc; } .assist .duty-table tr.inner td:first-child { padding-left: 34px; } .assist .duty-table .late { color: #7a5300; }
+.assist .duty-table .is-good { color: #1d6439; } .assist .duty-table .is-bad { color: #a82722; font-weight: 600; }
+.assist .cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; } .assist .cols > * { flex: 1 1 320px; min-width: 0; }
+.assist .duty-proof { display: flex; flex-wrap: wrap; gap: 16px 28px; } .assist .duty-proof section { flex: 1 1 340px; min-width: 0; } .assist .duty-proof h3, .assist .duty-log h3 { margin: 0 0 6px; font-size: 14.5px; }
+.assist .duty-long { max-height: 320px; overflow: auto; }
+
+/* ---- why it stopped */
+.assist .duty-log { margin-top: 14px; } .assist .box > .duty-log { margin-top: 0; } .assist .duty-log .line { justify-content: space-between; margin-bottom: 8px; }
+.assist .duty-log .scroll { background: #0e1a2b; border-radius: 8px; max-height: 420px; overflow: auto; padding: 8px 0; } .assist .duty-log table { min-width: 620px; }
+.assist .duty-log td { border: 0; padding: 3px 14px; color: #dce6f2; font: 12.5px/1.5 ui-monospace, "SF Mono", Consolas, monospace; background: none; vertical-align: top; } .assist .duty-log td:nth-child(-n+2) { white-space: nowrap; color: #a9b8cc; } .assist .duty-log td:last-child { width: 100%; overflow-wrap: anywhere; }
+.assist .duty-table .duty-log tr > *, .assist .duty-table .open .duty-log td { background: none; } .assist .duty-log tr.is-bad td:last-child { color: #ffb4ae; font-weight: 600; }
+.assist .duty-marks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; } .assist .duty-marks li { display: flex; gap: 10px; } .assist .duty-marks span { flex: 0 0 14px; font-weight: 700; } .assist .duty-marks .is-good { color: #1d6439; } .assist .duty-marks .is-bad { color: #a82722; }
+.assist .duty-why dl { margin: 0; } .assist .duty-why dl > div { justify-content: flex-start; align-items: baseline; } .assist .duty-why dt { flex: 0 0 128px; white-space: normal; } .assist .duty-why dd { text-align: left; }
+
+/* ---- machines and hours */
+.assist .under-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.assist .duty-where { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px 28px; } .assist .duty-where .line { justify-content: space-between; }
+
+/* On a phone a wide list becomes a card for each machine, and the month shrinks to its colours. */
+@media (max-width: 700px) {
+  .assist .duty-table { min-width: 0 !important; } .assist .duty-table, .assist .duty-table > tbody, .assist .duty-table > tbody > tr { display: block; } .assist .duty-table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .assist .duty-table > tbody > tr { padding: 12px 14px; border-top: 1px solid var(--line); } .assist .duty-table > tbody:first-of-type > tr:first-child { border-top: 0; }
+  .assist .duty-table > tbody > tr > * { display: block; padding: 0; border: 0 !important; text-align: left; } .assist .duty-table > tbody > tr > * + *:not(:empty) { margin-top: 8px; } .assist .duty-table > tbody > tr > [data-is]:not(:empty) { display: grid; grid-template-columns: 108px minmax(0, 1fr); column-gap: 10px; }
+  .assist .duty-table [data-is]:not(:empty)::before { content: attr(data-is); color: var(--muted); font-size: 13px; grid-row: 1 / 9; } .assist .duty-table [data-is] > * { grid-column: 2; justify-self: start; } .assist .duty-table tr.inner { padding-left: 34px; } .assist .duty-table tr.inner td:first-child { padding-left: 0; }
+  .assist .duty-table tr.open { background: #f7f9fc; } .assist .duty-table .duty-table > tbody > tr { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; } .assist .duty-table .duty-table > tbody > tr > * { margin: 0; flex: 1; }
+  .assist .duty-weeks { min-width: 0; border-spacing: 2px; } .assist .duty-weeks tbody th { font-size: 11.5px; font-weight: 500; padding: 2px 0; line-height: 1.2; } .assist .duty-weeks thead th { padding: 2px 0; text-align: center; font-size: 12px; } .assist .duty-weeks tr > :first-child { width: 58px; }
+  .assist .duty-weeks td { height: 40px; padding: 4px 2px; text-align: center; font-size: 12px; line-height: 1.2; } .assist .duty-weeks td.again { padding: 3px 1px; } .assist .duty-weeks td b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .assist .duty-weeks td i { display: block; font-style: normal; }
+  .assist .duty-log table { min-width: 0; } .assist .duty-log td { padding: 3px 8px; }
+  .assist .duty-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; font-size: 13px; }
+}
+
+@media print { .assist .duty-table { min-width: 0 !important; } .assist .tiles, .assist .duty-table button span { display: none; } }

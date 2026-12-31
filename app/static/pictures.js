@@ -53,6 +53,7 @@ const PICTURES = {
   cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 10.6a4 4 0 0 1-.6 7.9z"/>',
   other: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
   issues: '<path d="M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-9l-4.5 4v-4H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z"/><path d="M12 8v3.5M12 14v.1"/>',
+  assist: '<path d="M20 11.5A8 8 0 0 0 6 6.8L4 9M4 4.5V9h4.5M4 12.5a8 8 0 0 0 14 4.7l2-2.2M20 19.5V15h-4.5"/><path d="m9.3 12 2 2 3.6-3.8"/>',
   maintenance: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M12 12.5v3l2 1.2"/>',
   new: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   report: '<path d="M6 2.8h8.5L19 7.3v13.9H6z"/><path d="M14 3v5h5M9 12.5h7M9 16.5h5"/>',

@@ -311,6 +311,7 @@ function drawMenu() {
     m.arrivals ? entry("new", "New devices", "new", m.arrivals, "warn", "just joined") : entry("new", "New devices", "new", m.new_devices || "", "", "found"),
     entry("certificates", "Certificates", "certificate", m.certificates || "", m.certificates_worst, "running out"),
     group("reports", "Reports", "report", Object.entries(REPORTS).filter(([, one]) => !one[3]).map(([key, [name]]) => [key, name])),
+    can.admin ? `<span class="part-name">Assist</span>${group("assist", "Update controller", "assist", [["plan", "Plan"], ["report", "Patch report"], ["updates", "Updates"], ["results", "Results", m.assist.stopped, "crit"], ["machines", "Machines"], ["hours", "Working hours"]], m.assist.stopped, "crit", "stopped the updates")}` : "",
     '<span class="fill"></span>', can.admin ? entry("settings", "Settings", "settings") : ""].join("");
   const menu = document.getElementById("menu");
   if (menu.dataset.html !== html) { keepFocus(menu, () => { menu.innerHTML = html; }); menu.dataset.html = html; }
@@ -326,7 +327,7 @@ function drawMenu() {
 function markMenu(menu) {
   const [first, second] = parts(), [page, ...rest] = second.split("/"), id = first === "device" ? second : rest.join("/");
   const device = id ? state.devices.find((d) => d.id === id || id.startsWith(`${d.id}/`)) : null; // its area opens, at its type
-  const on = first === "device" && device ? device.area : first, inside = first === "device" && device ? device.type : page.replace(/^find$/, "switch");
+  const on = first === "device" && device ? device.area : first, inside = first === "device" && device ? device.type : page.replace(/^find$/, "switch").replace(/^blocked$/, "results");
   let now = menu.querySelector(`:scope > a[href="#${CSS.escape(on)}"]`);
   menu.querySelectorAll(".part").forEach((part) => {
     const open = part.dataset.part === on, pages = [...part.querySelectorAll(".sub")];
@@ -359,7 +360,7 @@ function keepFocus(inside, redraw) {
   let find = null;
   if (now && inside.contains(now)) {
     const name = ["id", "href", "data-device", "data-reading", "data-span", "data-tile", "data-show", "data-port", "data-found", "data-spot", "data-why", "data-patch", "data-patch-kind", "data-fold", "data-add", "data-place",
-      "data-thing", "data-room", "data-plan-kind", "data-smart-show", "data-make-open", "data-shape", "data-sketch", "data-sketch-floor", "data-sketch-add"].find((n) => now.getAttribute(n));
+      "data-thing", "data-room", "data-plan-kind", "data-smart-show", "data-make-open", "data-shape", "data-sketch", "data-sketch-floor", "data-sketch-add", "data-duty-set", "data-duty-again", "data-duty-show", "data-duty-open", "data-duty-month", "data-duty-place"].find((n) => now.getAttribute(n));
     if (name) find = `[${name}="${CSS.escape(now.getAttribute(name))}"]`;
   }
   redraw();

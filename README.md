@@ -347,7 +347,7 @@ sudo python3 "/Library/Application Support/BoxBeacon/agent.py" uninstall
 
 Watching hundreds of computers? Raise `stale_minutes` in `config/config.yaml`, for example to 15. Box Beacon then waits that long before it says one has gone quiet, and agents with nothing new say hello every 6 minutes.
 
-**They say which updates are waiting.** Four times a day an agent asks its own system which updates it has found and not installed: Windows Update, macOS, or `apt` on a Pi or Linux machine. It reads the list that's already there. It never looks for, downloads or installs anything. The answer is on the [Updates](#updates-and-downtime) page.
+**They say which updates are waiting.** Four times a day an agent asks its own system which updates it has found and not installed: Windows Update, macOS, or `apt` on a Pi or Linux machine. It reads the list that's already there. The agent never looks for, downloads or installs anything. The answer is on the [Updates](#updates-and-downtime) page.
 
 **They update themselves.** After Box Beacon updates, one agent of each kind fetches its new version, checks it and tries it out. Once it's working there, the others follow. If it doesn't work, that agent keeps the version it had, the others stay as they are, and **Settings → Agents** says why, with a **Try again** button. To stop agents updating, untick **Let agents update themselves** there.
 
@@ -638,7 +638,7 @@ Issues, comments and mutes are part of the free edition.
 
 ## Updates and downtime
 
-**Maintenance → Updates** lists everything that's waiting to be updated, on all your hardware and software. Box Beacon tells you; it never installs anything.
+**Maintenance → Updates** lists everything that's waiting to be updated, on all your hardware and software. This page only tells you. To have Box Beacon install them, see [Update controller](#update-controller).
 
 ![The Updates page: security updates first, then restarts, then the rest, with one open to show what to do](docs/updates.png)
 
@@ -667,6 +667,18 @@ Where the answers come from:
 - **Mute something now**, for up to 8 hours.
 
 Checks carry on during planned downtime; only the alerts stop. If something is still wrong when it ends, you're told then.
+
+### Update controller
+
+**Assist → Update controller** installs the updates on your Windows PCs, Raspberry Pis and Linux machines, in the order and at the times you choose, and checks afterwards that they went in and nothing broke. It's part of the paid edition, and only admins see it.
+
+1. Under **Machines**, press **Allow it** and paste the line on that machine. Nothing is updated until you do.
+2. On the **Plan**, put it in **Bronze**, **Silver**, **Gold** or **Platinum**. They go in that order. Give each group a week of the month, a day and its hours.
+3. Under **Working hours**, say when people are working. Nothing starts or restarts then.
+
+If one machine fails, every update stops, on every machine, until an admin decides. The page says why, what to do, and shows the machine's own log entries.
+
+[Letting it install updates](https://boxbeacon.co.uk/guide/assist) has the rest: the 2-week repeat, what somebody at a PC sees, holding an update back, and how it's kept safe.
 
 ### Too old
 
@@ -1252,7 +1264,8 @@ Agents on other computers follow by themselves: see [How agents talk, and stay u
 - **Keys for other programs can only look.** Box Beacon keeps a fingerprint of each one, never the key, and none of them opens anything but the addresses made for programs.
 - **AI assistants can only look, and only while you've connected them.** None is connected until an admin signs in and says yes, or gives it a key, and each stops by itself when its time is up. What it's given opens one address, `/mcp`, where there are questions and nothing that acts. The addresses an assistant uses to ask are the only others that work without signing in. They're only there over https, they give nothing away, and the page where you say yes shows whose assistant it is. What it may be told is a fixed list, and passwords, keys and email addresses are taken out of log lines on the way. Text from your network could have been written to mislead an assistant, so it's told to treat all of it as information; even if one were fooled, there's nothing here for it to press.
 - **Nothing on your network can run code in the dashboard.** Names come from whatever is plugged in, so each one is made safe before it's shown. As a second lock, the page tells your browser to run nothing but Box Beacon's own scripts.
-- **Read-only.** Box Beacon only reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
+- **It only looks, unless you ask it to assist.** Box Beacon reads from your devices and never sends them commands. Use read-only or dedicated accounts wherever you can.
+- **The Update controller can't send a command either.** Machines ask whether it's their turn, and are told yes or no. Each has said yes for itself, has a certificate of its own, and only installs updates that it found for itself. Box Beacon has no password for any of them.
 - **Agents can only report.** They need your `AGENT_TOKEN` or a certificate of their own, and can't read anything back. The one thing Box Beacon can tell an agent is that a newer version of it is out. The agent then fetches that from the official releases itself, and only uses it if its fingerprint is right.
 - **The lines you paste check what they fetch.** Each one has the program's fingerprint in it. If the program was changed on its way to that computer, it isn't run.
 - **Windows and Mac agents use a certificate each.** Their reports are encrypted, and both ends check each other: Box Beacon only accepts computers you added, and each only talks to your Box Beacon. Box Beacon never keeps your recovery code, only a fingerprint of it.

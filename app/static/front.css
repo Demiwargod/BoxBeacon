@@ -64,7 +64,7 @@ h2 { margin: 0; font-size: .9375rem; font-weight: 600; }
 .pill.purple { background: #eee9fb; color: #5230b0; }
 .pill.off { padding-left: .5rem; }
 .pill.unknown, .pill.offline, .pill.off { background: #e9edf2; color: #445064; }
-.pill.info { background: #e6eefb; color: #1f4fae; padding-left: .5rem; }
+.pill.info { background: #e6eefb; color: #1f4fae; padding-left: .5rem; display: inline-flex; flex-direction: row; } /* .info further down is the front page's own */
 .pill.lock { background: var(--navy); color: #dce6f2; padding-left: .5rem; }
 .dot { width: 1.5rem; height: 1.5rem; border-radius: .375rem; display: inline-grid; place-items: center; flex: none; }
 .dot.ok { background: var(--ok); color: #fff; } .dot.warn { background: var(--warn); color: var(--text); }

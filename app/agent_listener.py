@@ -12,6 +12,10 @@ What it does:
         GET  /v1/hello    the PC checks the connection works
         POST /v1/report   the PC sends its hardware readings, or only what has changed since last time
         POST /v1/renew    the PC asks for a new certificate before its old one runs out
+        POST /v1/updates  the update helper on a machine asks if it's its turn, and says how it went
+        POST /v1/updates/renew   the same as /v1/renew, for a helper
+    A certificate only opens its own doors: an agent's can't ask about updates,
+    and a helper's can't send readings.
 
 What uses it: app/main.py starts and stops it.
 What it needs: uvicorn's h11 protocol (installed with uvicorn), and the
@@ -31,6 +35,7 @@ from uvicorn.server import ServerState
 
 from .incoming import json_object
 from .secure_agents import AgentError, SecureAgents
+from .update_helpers import UpdateHelpers
 
 MAX_REPORT_BYTES = 256 * 1024
 
@@ -57,21 +62,26 @@ class CertificateProtocol(H11Protocol):
         self.app = with_certificate
 
 
-def build_app(secure: SecureAgents, on_report) -> FastAPI:
+def build_app(secure: SecureAgents, on_report, helpers: UpdateHelpers | None = None, on_updates=None) -> FastAPI:
     """The small web app behind the agent port.
 
     `on_report(pc, message, received)` keeps a report and gives the answer for
     the PC, or None if the message only holds changes to a report it hasn't got.
+    `on_updates(helper, message, received)` does the same for an update helper.
     """
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
-    def which_pc(request: Request) -> dict:
-        """The PC whose certificate came with this request, or a refusal saying why."""
+    def whose(request: Request, who_is) -> dict:
+        """Whose certificate came with this request, or a refusal saying why."""
         certificate = request.scope.get("extensions", {}).get("tls", {}).get("client_cert")
         try:
-            return secure.who_is(certificate)
+            return who_is(certificate)
         except AgentError as problem:
             raise HTTPException(problem.status, str(problem))
+
+    def which_pc(request: Request) -> dict:
+        """The PC that's asking."""
+        return whose(request, secure.who_is)
 
     @api.get("/v1/hello")
     async def hello(request: Request):
@@ -99,6 +109,25 @@ def build_app(secure: SecureAgents, on_report) -> FastAPI:
             return {"certificate": secure.renew(pc, payload.get("csr", ""))}
         except AgentError as problem:
             raise HTTPException(problem.status, str(problem))
+
+    if helpers:
+        @api.post("/v1/updates")
+        async def updates(request: Request):
+            """An update helper says how its machine is, and is told whether it's its turn."""
+            helper = whose(request, helpers.who_is)
+            message = await json_object(request, MAX_REPORT_BYTES)
+            received = time.time()
+            return {"renew": helpers.renew_due(helper, received), **on_updates(helper, message, received)}
+
+        @api.post("/v1/updates/renew")
+        async def renew_helper(request: Request):
+            """A new certificate for a helper that is already trusted."""
+            helper = whose(request, helpers.who_is)
+            payload = await json_object(request, MAX_REPORT_BYTES)
+            try:
+                return {"certificate": helpers.renew(helper, payload.get("csr", ""))}
+            except AgentError as problem:
+                raise HTTPException(problem.status, str(problem))
 
     return api
 

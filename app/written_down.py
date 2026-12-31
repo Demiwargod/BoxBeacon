@@ -75,7 +75,7 @@ class WrittenDown:
     def set_away(self, given: dict) -> None:
         """Who to call, the internet provider's number, what to say first, and whether the wall screen's address goes on the page."""
         people = [{"name": words(p.get("name"), 40, "A name"), "phone": phone(p.get("phone")), "about": words(p.get("about"), 80, "What they do")}
-                  for p in given.get("people") or [] if isinstance(p, dict) and any(str(p.get(k) or "").strip() for k in ("name", "phone", "about"))]
+                  for p in (given["people"] if isinstance(given.get("people"), list) else []) if isinstance(p, dict) and any(str(p.get(k) or "").strip() for k in ("name", "phone", "about"))]
         if len(people) > MOST_PEOPLE:
             raise ValueError(f"Up to {MOST_PEOPLE} people fit on the page.")
         if any(not p["name"] or not p["phone"] for p in people):

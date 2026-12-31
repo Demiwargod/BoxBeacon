@@ -169,7 +169,7 @@ class Users:
             raise ValueError("Give them a name of 1 to 40 characters, without a colon, e.g. Sam.")
         if email and not EMAIL.match(email):
             raise ValueError(f"'{email}' isn't an email address. Use one like sam@example.com, or leave it empty.")
-        if role not in ROLES:
+        if not isinstance(role, str) or role not in ROLES:
             raise ValueError("Choose a role: Admin, Power user or Reader.")
         for other in self.people.values():
             if other["id"] == except_id:
